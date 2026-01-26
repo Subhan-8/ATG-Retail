@@ -1,0 +1,104 @@
+import React, { useState, useEffect } from 'react';
+import './ProductList.css';
+
+const { ipcRenderer } = window.require('electron');
+
+function ProductList({ onViewDetails }) {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  useEffect(() => {
+    loadProducts();
+  }, []);
+
+  const loadProducts = async () => {
+    setLoading(true);
+    const allProducts = await ipcRenderer.invoke('get-all-products');
+    setProducts(allProducts);
+    setLoading(false);
+  };
+
+  const filteredProducts = products.filter(p => {
+    const search = searchTerm.toLowerCase();
+    return (
+      (p.item_no && p.item_no.toLowerCase().includes(search)) ||
+      (p.sku && p.sku.toLowerCase().includes(search)) ||
+      (p.description && p.description.toLowerCase().includes(search))
+    );
+  });
+
+  return (
+    <div className="product-list-dashboard">
+      <div className="dashboard-header">
+        <h2 className="title">Stock List</h2>
+        
+        <div className="header-actions">
+           <div className="search-box">
+            <span className="search-icon">🔍</span>
+            <input 
+              type="text" 
+              placeholder="Search items, SKU, description..." 
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="search-input"
+            />
+          </div>
+          <button onClick={loadProducts} className="btn btn-secondary sm">
+            🔄 Refresh
+          </button>
+        </div>
+      </div>
+
+      <div className="table-wrapper">
+        {loading ? (
+          <div className="loading-state">Loading inventory...</div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="empty-state">
+            <p>No products found matching your search.</p>
+          </div>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{width: '100px'}}>Item No</th>
+                <th>Description</th>
+                <th style={{width: '60px'}}>Size</th>
+                <th style={{width: '60px'}}>Pk Qty</th>
+                <th className="right-text">Purchase</th>
+                <th className="right-text">Sale (Avg)</th>
+                <th style={{width: '100px'}}>Date</th>
+                <th style={{width: '80px'}}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.map(product => (
+                <tr 
+                  key={product.id} 
+                  className="product-row"
+                  onClick={() => onViewDetails(product)}
+                >
+                  <td className="font-bold">{product.item_no}</td>
+                  <td>
+                    <div className="cell-desc-main">{product.description}</div>
+                    <div className="cell-sku-sub">{product.sku}</div>
+                  </td>
+                  <td><span className="badge-gray">{product.sizing}</span></td>
+                  <td className="center-text">{product.packing_quantity}</td>
+                  <td className="right-text">PKR {Math.round(product.purchase_rate)}</td>
+                  <td className="right-text rate-green">PKR {Math.round(product.sale_rate)}</td>
+                  <td className="text-muted">{new Date(product.created_at).toLocaleDateString()}</td>
+                  <td className="center-text">
+                     <button className="btn-icon">➡️</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default ProductList;
