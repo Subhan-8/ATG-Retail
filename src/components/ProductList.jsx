@@ -61,14 +61,15 @@ function ProductList({ onViewDetails }) {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{width: '100px'}}>Item No</th>
+                <th style={{width: '90px'}}>Item No</th>
+                <th style={{width: '70px'}}>Cat</th>
                 <th>Description</th>
-                <th style={{width: '60px'}}>Size</th>
-                <th style={{width: '60px'}}>Pk Qty</th>
+                <th style={{width: '100px'}}>Range</th>
+                <th style={{width: '50px'}}>Qty</th>
                 <th className="right-text">Purchase</th>
                 <th className="right-text">Sale (Avg)</th>
-                <th style={{width: '100px'}}>Date</th>
-                <th style={{width: '80px'}}></th>
+                <th style={{width: '90px'}}>Date</th>
+                <th style={{width: '60px'}}></th>
               </tr>
             </thead>
             <tbody>
@@ -80,10 +81,15 @@ function ProductList({ onViewDetails }) {
                 >
                   <td className="font-bold">{product.item_no}</td>
                   <td>
+                    <span className={`badge-gray ${product.category === 'Boy' ? 'cat-boy' : product.category === 'Girl' ? 'cat-girl' : ''}`}>
+                      {product.category ? product.category[0] : '-'}
+                    </span>
+                  </td>
+                  <td>
                     <div className="cell-desc-main">{product.description}</div>
                     <div className="cell-sku-sub">{product.sku}</div>
                   </td>
-                  <td><span className="badge-gray">{product.sizing}</span></td>
+                  <td><span className="text-sm">{product.size_range || product.sizing}</span></td>
                   <td className="center-text">{product.packing_quantity}</td>
                   <td className="right-text">PKR {Math.round(product.purchase_rate)}</td>
                   <td className="right-text rate-green">PKR {Math.round(product.sale_rate)}</td>

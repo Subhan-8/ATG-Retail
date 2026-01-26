@@ -6,9 +6,12 @@ const { ipcRenderer } = window.require('electron');
 function ProductDetails({ product, onBack }) {
   const [variants, setVariants] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [photo, setPhoto] = useState(null);
+  const [photoLoading, setPhotoLoading] = useState(false);
 
   useEffect(() => {
     loadVariants();
+    loadPhoto();
   }, [product]);
 
   const loadVariants = async () => {
@@ -16,6 +19,13 @@ function ProductDetails({ product, onBack }) {
     const result = await ipcRenderer.invoke('get-product-variants', product.id);
     setVariants(result);
     setLoading(false);
+  };
+
+  const loadPhoto = async () => {
+    setPhotoLoading(true);
+    const photoData = await ipcRenderer.invoke('get-product-photo', product.id);
+    setPhoto(photoData);
+    setPhotoLoading(false);
   };
 
   return (
@@ -35,6 +45,16 @@ function ProductDetails({ product, onBack }) {
       </div>
 
       <div className="details-grid">
+        {/* Photo Card */}
+        {photo && (
+          <div className="detail-card photo-section">
+            <h3 className="card-title">📸 Product Photo</h3>
+            <div className="photo-display">
+              <img src={photo} alt="Product" className="product-photo" />
+            </div>
+          </div>
+        )}
+
         {/* Info Card */}
         <div className="detail-card info-section">
           <h3 className="card-title">General Information</h3>
@@ -48,8 +68,12 @@ function ProductDetails({ product, onBack }) {
               <div className="value">{product.sku || '—'}</div>
             </div>
             <div className="info-row">
-              <label>Sizing</label>
-              <div className="value">{product.sizing}</div>
+              <label>Category</label>
+              <div className="value">{product.category || '—'}</div>
+            </div>
+            <div className="info-row">
+              <label>Size Range</label>
+              <div className="value">{product.size_range || product.sizing}</div>
             </div>
             <div className="info-row">
               <label>Packing Qty</label>

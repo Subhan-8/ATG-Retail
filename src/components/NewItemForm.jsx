@@ -4,24 +4,60 @@ import './NewItemForm.css';
 const { ipcRenderer } = window.require('electron');
 
 function NewItemForm() {
-  const SIZES = ['S', 'M', 'L'];
   const PACKING_QUANTITY = 6;
-  const FIELDS_PER_SIZE = 2;
+  const SIZE_CONFIG = {
+    'Boy': {
+      'Zero': ['Zero'],
+      '1-2': ['1', '2'],
+      '1-2-3': ['1', '2', '3'],
+      'S-M-L': ['S', 'M', 'L'],
+      '20-22-24': ['20', '22', '24']
+    },
+    'Girl': {
+      'Zero': ['Zero'],
+      '1-2': ['1', '2'],
+      '1-2-3': ['1', '2', '3'],
+      'S-M-L': ['S', 'M', 'L'],
+      '24-26-28': ['24', '26', '28'],
+      '30-32-34': ['30', '32', '34']
+    }
+  };
+
+  const [category, setCategory] = useState('Boy');
+  const [sizeRange, setSizeRange] = useState('S-M-L');
+  const [sizes, setSizes] = useState(['S', 'M', 'L']);
+  
+  // Update sizes when category or range changes
+  useEffect(() => {
+    if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
+      setSizes(SIZE_CONFIG[category][sizeRange]);
+      // Reset rate and description fields when sizes change
+      setSaleRates({});
+      setDescriptionFields({});
+    } else {
+      // Fallback if range doesn't exist in new category
+      const firstRange = Object.keys(SIZE_CONFIG[category])[0];
+      setSizeRange(firstRange);
+      setSizes(SIZE_CONFIG[category][firstRange]);
+    }
+  }, [category, sizeRange]);
 
   const [itemNo, setItemNo] = useState('Loading...');
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
-  const [saleRates, setSaleRates] = useState({ S: '', M: '', L: '' });
-  const [descriptionFields, setDescriptionFields] = useState({
-    'S-0': '', 'S-1': '',
-    'M-0': '', 'M-1': '',
-    'L-0': '', 'L-1': ''
-  });
+  const [saleRates, setSaleRates] = useState({});
+  const [descriptionFields, setDescriptionFields] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(null);
   const [successMsg, setSuccessMsg] = useState('');
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const fileInputRef = React.useRef(null);
 
-  const skuPreview = SIZES
-    .flatMap((size) => Array.from({ length: FIELDS_PER_SIZE }, (_, i) => descriptionFields[`${size}-${i}`] || ''))
+  const fieldsPerSize = Math.floor(PACKING_QUANTITY / (sizes.length || 1));
+
+  const skuPreview = sizes
+    .flatMap((size) => Array.from({ length: fieldsPerSize }, (_, i) => descriptionFields[`${size}-${i}`] || ''))
     .join('') || '—';
 
   // Load next item number on mount
@@ -39,8 +75,8 @@ function NewItemForm() {
     const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
     let letterIndex = 0;
 
-    SIZES.forEach(size => {
-      for (let i = 0; i < FIELDS_PER_SIZE; i++) {
+    sizes.forEach(size => {
+      for (let i = 0; i < fieldsPerSize; i++) {
         const fieldId = `${size}-${i}`;
         const letter = letters[letterIndex] || '';
         const detail = descriptionFields[fieldId] || letter;
@@ -75,23 +111,53 @@ function NewItemForm() {
     }));
   };
 
+  // Handle photo upload
+  const handlePhotoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      setPhotoFile(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setPhotoPreview(reader.result);
+      };
+      reader.onerror = () => {
+        setSuccessMsg('❌ Error reading file');
+      };
+      reader.readAsDataURL(file);
+    } else if (file) {
+      setSuccessMsg('❌ Please select an image file');
+    }
+  };
 
-  const handleVariantChange = (id, value) => {
-    setVariantFields(prev => 
-      prev.map(field => 
-        field.id === id ? { ...field, value } : field
-      )
-    );
+  // Remove photo
+  const handleRemovePhoto = () => {
+    setPhotoFile(null);
+    setPhotoPreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
     
-    if (!description || !purchaseRate || !Object.values(saleRates).some(rate => rate)) {
-      // Simple validation feedback without alert
+    // Check if all needed rates are filled
+    const allRatesFilled = sizes.every(size => saleRates[size]);
+
+    if (!description || !purchaseRate || !allRatesFilled) {
       setSuccessMsg('❌ Please fill in all required fields');
       setTimeout(() => setSuccessMsg(''), 3000);
+      return;
+    }
+
+    // Validate that Sale Rate is not less than Purchase Rate
+    const pRate = parseFloat(purchaseRate);
+    const lowSaleRates = sizes.filter(size => parseFloat(saleRates[size]) < pRate);
+
+    if (lowSaleRates.length > 0) {
+      setSuccessMsg(`❌ Sale rate for size ${lowSaleRates.join(', ')} cannot be less than Purchase Rate`);
+      setTimeout(() => setSuccessMsg(''), 5000);
       return;
     }
 
@@ -109,11 +175,13 @@ function NewItemForm() {
     const productData = {
       itemNo,
       description,
+      category,
+      sizeRange,
       purchaseRate: Math.round(parseFloat(purchaseRate)),
       saleRates: Object.fromEntries(
         Object.entries(saleRates).map(([size, rate]) => [size, Math.round(parseFloat(rate) || 0)])
       ),
-      sizing: SIZES.join(','),
+      sizing: sizes.join(','),
       packingQuantity: PACKING_QUANTITY,
       variants
     };
@@ -122,6 +190,14 @@ function NewItemForm() {
       const result = await ipcRenderer.invoke('save-product', productData);
       
       if (result.success) {
+        // Save photo if uploaded
+        if (photoFile) {
+          await ipcRenderer.invoke('save-product-photo', {
+            productId: result.productId,
+            photoData: photoPreview
+          });
+        }
+
         setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}`);
         setTimeout(() => setSuccessMsg(''), 3000);
         handleReset();
@@ -138,12 +214,10 @@ function NewItemForm() {
   const handleReset = () => {
     setDescription('');
     setPurchaseRate('');
-    setSaleRates({ S: '', M: '', L: '' });
-    setDescriptionFields({
-      'S-0': '', 'S-1': '',
-      'M-0': '', 'M-1': '',
-      'L-0': '', 'L-1': ''
-    });
+    setSaleRates({});
+    setDescriptionFields({});
+    setPhotoFile(null);
+    setPhotoPreview(null);
     loadNextItemNo();
   };
 
@@ -177,12 +251,83 @@ function NewItemForm() {
       </header>
       
       <div className="dashboard-grid">
-        {/* Left Column: Data Entry */}
+        {/* LEFT: Photo Upload Column */}
+        <div className="dashboard-col photo-col">
+          <section className="dashboard-card photo-card-compact">
+            <h3 className="card-title">📸 Photo</h3>
+            <div className="photo-upload-area">
+              {photoPreview ? (
+                <div className="photo-preview-container">
+                  <img 
+                    src={photoPreview} 
+                    alt="Product preview" 
+                    className="photo-preview"
+                    onClick={() => setShowPhotoModal(true)}
+                    style={{cursor: 'pointer'}}
+                  />
+                  <button 
+                    type="button" 
+                    onClick={handleRemovePhoto}
+                    className="btn-remove-photo"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : (
+                <div style={{position: 'relative', width: '100%', height: '100%'}}>
+                  <input 
+                    ref={fileInputRef}
+                    type="file" 
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    style={{display: 'none'}}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="photo-input-label"
+                    style={{border: 'none', background: 'none', width: '100%', height: '100%'}}
+                  >
+                    <div className="upload-icon">📁</div>
+                    <div className="upload-text">Click</div>
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* MIDDLE: Data Entry Column */}
         <div className="dashboard-col inputs-col">
           {/* Card 1: Main Info */}
           <section className="dashboard-card main-info-card">
             <h3 className="card-title">Basic Information</h3>
             <div className="form-grid">
+              {/* Category & Range Selection */}
+              <div className="form-group span-half">
+                <label>Category</label>
+                <select 
+                  value={category} 
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="form-input"
+                >
+                  <option value="Boy">Boy</option>
+                  <option value="Girl">Girl</option>
+                </select>
+              </div>
+              <div className="form-group span-half">
+                <label>Size Range</label>
+                <select 
+                  value={sizeRange} 
+                  onChange={(e) => setSizeRange(e.target.value)}
+                  className="form-input"
+                >
+                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category]).map(range => (
+                    <option key={range} value={range}>{range}</option>
+                  ))}
+                </select>
+              </div>
+
               <div className="form-group span-half">
                 <label>Item No</label>
                 <input 
@@ -228,13 +373,13 @@ function NewItemForm() {
           <section className="dashboard-card pricing-card">
             <h3 className="card-title">Sale Rates (PKR)</h3>
             <div className="sale-rates-compact">
-              {SIZES.map(size => (
+              {sizes.map(size => (
                 <div key={size} className="rate-field">
                   <label>{size}</label>
                   <input 
                     type="text" 
                     inputMode="numeric"
-                    value={saleRates[size]}
+                    value={saleRates[size] || ''}
                     onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
                     placeholder="0"
                     className="form-input center-text"
@@ -277,6 +422,21 @@ function NewItemForm() {
           </section>
         </div>
       </div>
+
+      {/* Photo Preview Modal */}
+      {showPhotoModal && (
+        <div className="photo-modal-overlay" onClick={() => setShowPhotoModal(false)}>
+          <div className="photo-modal-content" onClick={(e) => e.stopPropagation()}>
+            <button 
+              className="photo-modal-close"
+              onClick={() => setShowPhotoModal(false)}
+            >
+              ✕
+            </button>
+            <img src={photoPreview} alt="Full preview" className="photo-modal-image" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -41,6 +41,24 @@ async function initDatabase() {
     db.run('ALTER TABLE products ADD COLUMN sku TEXT;');
   }
 
+  // Add category column
+  const hasCategory = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'category');
+  if (!hasCategory) {
+    db.run('ALTER TABLE products ADD COLUMN category TEXT;');
+  }
+
+  // Add size_range column
+  const hasSizeRange = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'size_range');
+  if (!hasSizeRange) {
+    db.run('ALTER TABLE products ADD COLUMN size_range TEXT;');
+  }
+
+  // Add photo_path column
+  const hasPhotoPath = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'photo_path');
+  if (!hasPhotoPath) {
+    db.run('ALTER TABLE products ADD COLUMN photo_path TEXT;');
+  }
+
   db.run(`
     CREATE TABLE IF NOT EXISTS product_variants (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,7 +150,7 @@ ipcMain.handle('get-next-item-no', async () => {
 
 ipcMain.handle('save-product', async (event, productData) => {
   try {
-    const { description, purchaseRate, saleRates, sizing, packingQuantity, variants, itemNo: providedItemNo } = productData;
+    const { description, purchaseRate, saleRates, sizing, packingQuantity, variants, itemNo: providedItemNo, category, sizeRange } = productData;
     
     // Use provided item number or generate new one
     let itemNo = providedItemNo;
@@ -151,14 +169,14 @@ ipcMain.handle('save-product', async (event, productData) => {
     const sku = `${itemNo}-${description}`.toUpperCase();
 
     // Aggregate sale_rate as average of provided sale rates (Integer)
-    const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / 3;
+    const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(saleRates).length || 1);
     const saleRate = Math.round(avgRate);
     const roundedPurchaseRate = Math.round(purchaseRate);
 
     db.run(`
-      INSERT INTO products (item_no, sku, description, purchase_rate, sale_rate, sizing, packing_quantity, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `, [itemNo, sku, description, roundedPurchaseRate, saleRate, sizing, packingQuantity]);
+      INSERT INTO products (item_no, sku, description, purchase_rate, sale_rate, sizing, packing_quantity, category, size_range, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `, [itemNo, sku, description, roundedPurchaseRate, saleRate, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '']);
     
     // Get the last inserted ID
     const idResult = db.exec('SELECT last_insert_rowid() as id');
@@ -217,5 +235,53 @@ ipcMain.handle('get-product-variants', async (event, productId) => {
   } catch (error) {
     console.error('Error fetching variants:', error);
     return [];
+  }
+});
+
+// Save product photo
+ipcMain.handle('save-product-photo', async (event, { productId, photoData }) => {
+  try {
+    const photosDir = path.join(app.getPath('userData'), 'photos');
+    if (!fs.existsSync(photosDir)) {
+      fs.mkdirSync(photosDir, { recursive: true });
+    }
+
+    const fileName = `product_${productId}_${Date.now()}.png`;
+    const filePath = path.join(photosDir, fileName);
+    
+    // photoData is base64 string
+    const buffer = Buffer.from(photoData.split(',')[1], 'base64');
+    fs.writeFileSync(filePath, buffer);
+
+    // Update product with photo path
+    db.run('UPDATE products SET photo_path = ? WHERE id = ?', [filePath, productId]);
+    saveDatabase();
+
+    return { success: true, photoPath: filePath };
+  } catch (error) {
+    console.error('Error saving photo:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Get product photo as base64
+ipcMain.handle('get-product-photo', async (event, productId) => {
+  try {
+    const result = db.exec('SELECT photo_path FROM products WHERE id = ?', [productId]);
+    if (result.length === 0 || !result[0].values[0]) {
+      return null;
+    }
+
+    const photoPath = result[0].values[0][0];
+    if (!photoPath || !fs.existsSync(photoPath)) {
+      return null;
+    }
+
+    const buffer = fs.readFileSync(photoPath);
+    const base64 = buffer.toString('base64');
+    return `data:image/png;base64,${base64}`;
+  } catch (error) {
+    console.error('Error retrieving photo:', error);
+    return null;
   }
 });
