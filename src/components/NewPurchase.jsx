@@ -1,0 +1,575 @@
+import React, { useState, useEffect } from 'react';
+import './NewPurchase.css';
+
+const { ipcRenderer } = window.require('electron');
+
+function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit }) {
+  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [invoiceNo, setInvoiceNo] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [notes, setNotes] = useState('');
+  const [items, setItems] = useState([
+    { id: 1, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }
+  ]);
+  const [products, setProducts] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
+  
+  // Password Modal State
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const passwordInputRef = React.useRef(null);
+
+  useEffect(() => {
+    loadProducts();
+  }, []);
+
+  useEffect(() => {
+    if (purchaseToEdit) {
+      setDate(purchaseToEdit.date || purchaseToEdit.purchase_date);
+      setSupplier(purchaseToEdit.supplier || purchaseToEdit.supplier_name);
+      setInvoiceNo(purchaseToEdit.invoice_no || '');
+      setNotes(purchaseToEdit.notes || '');
+
+      const loadItems = async () => {
+        try {
+          const fetchedItems = await ipcRenderer.invoke('get-purchase-items', purchaseToEdit.id);
+          if (fetchedItems && fetchedItems.length > 0) {
+            const mappedItems = await Promise.all(fetchedItems.map(async (item, idx) => {
+              let displayNo = item.item_code || item.item_no || '';
+              
+              // Smart Recovery: If item_code is missing (old data), try to derive 1A/1B from description
+              if (!item.item_code && item.item_no && item.product_id) {
+                try {
+                  const variants = await ipcRenderer.invoke('get-product-variants', item.product_id);
+                  if (variants && variants.length > 0) {
+                    // Try to match variant by description or size
+                    const match = variants.find(v => {
+                      if (v.value && item.item_description === v.value) return true;
+                      if (item.item_description.includes(`(${v.size})`)) return true;
+                      return false;
+                    });
+                    
+                    if (match) {
+                      const letter = String.fromCharCode(65 + (match.position !== undefined ? match.position : 0));
+                      displayNo = `${item.item_no}${letter}`;
+                    }
+                  }
+                } catch (err) {
+                  // Ignore error, fallback to displayNo
+                }
+              }
+
+              return {
+                id: idx + 1,
+                itemNo: displayNo,
+                productId: item.product_id,
+                description: item.item_description || item.description,
+                quantity: item.quantity.toString(),
+                rate: item.rate,
+                amount: item.amount
+              };
+            }));
+            
+            // Append an empty row manually
+            const newId = mappedItems.length > 0 ? Math.max(...mappedItems.map(i => i.id)) + 1 : 1;
+            mappedItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+            
+            setItems(mappedItems);
+          } else {
+             // If no items found, ensure at least one empty row
+             resetFormState();
+          }
+        } catch (error) {
+          console.error("Error loading purchase items:", error);
+          resetFormState(); // Fallback
+        }
+      };
+      loadItems();
+    } else {
+      // If creating new purchase, reset to initial state (which already has empty row)
+      resetFormState();
+    }
+  }, [purchaseToEdit]);
+
+  // Keyboard shortcut for Save (Ctrl+S)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSubmit();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [date, supplier, notes, items]); // Dependencies for closure to have latest state
+
+  const loadProducts = async () => {
+    const allProducts = await ipcRenderer.invoke('get-all-products');
+    setProducts(allProducts);
+  };
+
+  const addItem = (shouldFocus = false) => {
+    // Check if the last item is already empty to prevent duplicates
+    if (items.length > 0) {
+        const lastItem = items[items.length - 1];
+        if (!lastItem.description && !lastItem.itemNo) {
+             return;
+        }
+    }
+
+    setItems(prev => {
+        const newId = prev.length > 0 ? Math.max(...prev.map(i => i.id)) + 1 : 1;
+        return [...prev, { id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }];
+    });
+  };
+
+  // Handle Enter key in item fields
+  const handleItemKeyDown = (e, index) => {
+    // If Enter pressed on last item's last visible fields, add new row
+    if (e.key === 'Enter' && index === items.length - 1) {
+      e.preventDefault();
+      addItem(true);
+    }
+  };
+
+  const handleItemNoBlur = async (id, value) => {
+    if (!value) return;
+    
+    // Normalize input (handle "ITEM0001" or "1")
+    const cleanValue = value.replace(/[^0-9]/g, ''); 
+    const product = products.find(p => p.item_no.replace(/[^0-9]/g, '') === cleanValue);
+
+    // Prevent re-processing if this item is already set to this product
+    const currentItem = items.find(i => i.id === id);
+    if (currentItem && product && currentItem.productId === product.id) {
+      return;
+    }
+    
+    if (product) {
+      // Fetch variants
+      const variants = await ipcRenderer.invoke('get-product-variants', product.id);
+      
+      let nextRowId = null;
+
+      if (variants && variants.length > 0) {
+        // Expand to multiple rows
+        setItems(prevItems => {
+          const newItems = [...prevItems];
+          const index = newItems.findIndex(item => item.id === id);
+          if (index === -1) return prevItems;
+          
+          // Create variant rows
+          const variantRows = variants.map((v, idx) => {
+            // Generate Alias Letter: 0=A, 1=B, etc.
+            const letter = String.fromCharCode(65 + (v.position || idx));
+            
+            return {
+              id: index === 0 && idx === 0 ? id : Date.now() + idx, // Keep current ID for first one
+              itemNo: `${product.item_no}${letter}`,
+              productId: product.id,
+              description: v.value || `${product.description} (${v.size})`,
+              quantity: '1',
+              rate: product.purchase_rate,
+              amount: product.purchase_rate * 1
+            };
+          });
+          
+          // Replace current row with variant rows
+          newItems.splice(index, 1, ...variantRows);
+          
+          // Ensure there is always one empty row at the bottom
+          const lastItem = newItems[newItems.length - 1];
+          if (lastItem.description || lastItem.itemNo) {
+             const newId = Math.max(...newItems.map(i => i.id), id) + 1000 + Math.random(); // Unique
+             newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+          }
+
+          return newItems;
+        });
+      } else {
+        // Single product (no variants)
+        setItems(prevItems => {
+            const newItems = prevItems.map(item => {
+                if (item.id === id) {
+                    return {
+                        ...item,
+                        description: product.description,
+                        quantity: '1',
+                        rate: product.purchase_rate,
+                        amount: product.purchase_rate * 1,
+                        productId: product.id
+                    };
+                }
+                return item;
+            });
+
+            // Ensure there is always one empty row at the bottom
+            const lastItem = newItems[newItems.length - 1];
+            if (lastItem.description || lastItem.itemNo) {
+                 const newId = Math.max(...newItems.map(i => i.id)) + 1;
+                 newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+            }
+            return newItems;
+        });
+      }
+    }
+  };
+
+  const removeItem = (id) => {
+    if (items.length > 1) {
+      setItems(items.filter(item => item.id !== id));
+    }
+  };
+
+  const updateItem = (id, field, value) => {
+    setItems(items.map(item => {
+      if (item.id === id) {
+        const updated = { ...item, [field]: value };
+        
+        // Calculate amount if quantity or rate changes
+        if (field === 'quantity' || field === 'rate') {
+          const qty = parseFloat(field === 'quantity' ? value : updated.quantity) || 0;
+          const rate = parseFloat(field === 'rate' ? value : updated.rate) || 0;
+          updated.amount = qty * rate;
+        }
+        
+        return updated;
+      }
+      return item;
+    }));
+  };
+
+  const calculateTotal = () => {
+    return items.reduce((sum, item) => sum + (item.amount || 0), 0);
+  };
+
+  const calculateTotalQty = () => {
+    return items.reduce((sum, item) => sum + (parseFloat(item.quantity) || 0), 0);
+  };
+
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
+
+    if (!supplier.trim()) {
+      setSuccessMsg('Error: Supplier name required');
+      setTimeout(() => setSuccessMsg(''), 3000);
+      return;
+    }
+
+    const validItems = items.filter(item => 
+      item.description.trim() && 
+      parseFloat(item.quantity) > 0 && 
+      parseFloat(item.rate) > 0
+    );
+
+    if (validItems.length === 0) {
+      setSuccessMsg('Error: Add at least one valid item');
+      setTimeout(() => setSuccessMsg(''), 3000);
+      return;
+    }
+
+    // Open Password Modal
+    setAuthError('');
+    setPassword('');
+    setShowPasswordModal(true);
+    setTimeout(() => passwordInputRef.current?.focus(), 100);
+  };
+
+  const confirmSave = async (e) => {
+    e.preventDefault();
+    if (!password) {
+      setAuthError('Password required');
+      return;
+    }
+
+    setAuthError('');
+    setIsSubmitting(true);
+
+    try {
+      // 1. Verify Password
+      const loginResult = await ipcRenderer.invoke('login', { 
+        username: currentUser?.username || 'admin', // Fallback if no user context
+        password 
+      });
+
+      if (!loginResult.success) {
+        setAuthError('Incorrect Password');
+        setIsSubmitting(false);
+        return;
+      }
+
+      // 2. Save Purchase
+      const validItems = items.filter(item => 
+        item.description.trim() && 
+        parseFloat(item.quantity) > 0 && 
+        parseFloat(item.rate) > 0
+      );
+      
+      const purchaseData = {
+        id: purchaseToEdit?.id,
+        invoiceNo: invoiceNo.trim(),
+        date,
+        supplier: supplier.trim(),
+        notes: notes.trim(),
+        items: validItems.map(item => ({
+          productId: item.productId || null,
+          itemNo: item.itemNo, // Include itemNo in data sent to backend
+          description: item.description.trim(),
+          quantity: parseFloat(item.quantity),
+          rate: parseFloat(item.rate)
+        }))
+      };
+
+      const result = await ipcRenderer.invoke('save-purchase', purchaseData);
+      
+      if (result.success) {
+        setShowPasswordModal(false);
+        setSuccessMsg(purchaseToEdit ? '✅ Purchase updated successfully!' : '✅ Purchase saved successfully!');
+        setTimeout(() => {
+          setSuccessMsg('');
+          if (onSaveSuccess) {
+            onSaveSuccess();
+          } else {
+            resetFormState();
+          }
+        }, 2000);
+      } else {
+        setAuthError(`Save Error: ${result.error}`);
+      }
+    } catch (err) {
+      setAuthError(`System Error: ${err.message}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetFormState = () => {
+    setDate(new Date().toISOString().split('T')[0]);
+    setInvoiceNo('');
+    setSupplier('');
+    setNotes('');
+    setItems([{ id: 1, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }]);
+  };
+
+  const handleCancelBox = () => {
+    if (onCancelEdit) onCancelEdit();
+    resetFormState();
+  };
+
+  return (
+    <div className="new-purchase-page">
+      <header className="page-header">
+        <h2 className="title">{purchaseToEdit ? `Edit Purchase #${purchaseToEdit.id}` : 'New Purchase Entry'}</h2>
+        <div className="status-msg">
+          {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
+        </div>
+        <div className="header-actions">
+          <button type="button" onClick={handleCancelBox} className="btn btn-secondary sm" disabled={isSubmitting}>
+            {purchaseToEdit ? 'Cancel' : 'Reset'}
+          </button>
+          <button type="button" onClick={handleSubmit} className="btn btn-primary sm" disabled={isSubmitting}>
+            {isSubmitting ? 'Saving...' : (purchaseToEdit ? 'Update Purchase' : 'Save Purchase')}
+          </button>
+        </div>
+      </header>
+
+      <div className="purchase-form">
+        <section className="form-card">
+          <h3 className="card-title">Purchase Details</h3>
+          <div className="details-row">
+            <div className="form-group small-width">
+              <label>Date</label>
+              <input 
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="form-input"
+                required
+              />
+            </div>
+            <div className="form-group small-width">
+              <label>Invoice No</label>
+              <input 
+                type="text"
+                value={invoiceNo}
+                onChange={(e) => setInvoiceNo(e.target.value)}
+                placeholder="Inv#"
+                className="form-input"
+              />
+            </div>
+            <div className="form-group medium-width">
+              <label>Supplier Name</label>
+              <input 
+                type="text"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                placeholder="Enter supplier name..."
+                className="form-input"
+                required
+              />
+            </div>
+            <div className="form-group flex-grow">
+              <label>Notes</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Remarks..."
+                className="form-input"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="form-card">
+          <div className="card-header">
+            <h3 className="card-title">Purchase Items</h3>
+          </div>
+          
+          {/* Card 2: Items Table */}
+          <div className="items-table">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{width: '15%'}}>No. / Alias</th>
+                  <th style={{width: '40%'}}>Item Name</th>
+                  <th style={{width: '10%'}}>Qty</th>
+                  <th style={{width: '15%'}}>P. Price</th>
+                  <th style={{width: '15%'}}>Amount</th>
+                  <th style={{width: '5%'}}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>
+                      <input 
+                        type="text"
+                        value={item.itemNo || ''}
+                        onChange={(e) => updateItem(item.id, 'itemNo', e.target.value)}
+                        onBlur={(e) => handleItemNoBlur(item.id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.target.blur(); 
+                          }
+                        }}
+                        placeholder="Scan/Type"
+                        className="form-input center-text fast-entry"
+                        autoFocus={!item.description} 
+                      />
+                    </td>
+                    <td>
+                      <input 
+                        type="text"
+                        value={item.description}
+                        onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                        placeholder="Item Name"
+                        className="form-input"
+                        tabIndex="-1" 
+                      />
+                    </td>
+                    <td>
+                      <input 
+                        type="text"
+                        inputMode="numeric"
+                        value={item.quantity}
+                        onChange={(e) => updateItem(item.id, 'quantity', e.target.value.replace(/[^\d.]/g, ''))}
+                        onKeyDown={(e) => handleItemKeyDown(e, index)}
+                        placeholder="1"
+                        className="form-input center-text"
+                      />
+                    </td>
+                    <td>
+                      <input 
+                        type="text"
+                        inputMode="numeric"
+                        value={item.rate}
+                        onChange={(e) => updateItem(item.id, 'rate', e.target.value.replace(/[^\d.]/g, ''))}
+                        onKeyDown={(e) => handleItemKeyDown(e, index)}
+                        placeholder="0"
+                        className="form-input center-text"
+                      />
+                    </td>
+                    <td className="amount-cell">
+                      {item.amount > 0 ? item.amount.toFixed(2) : '-'}
+                    </td>
+                    <td className="action-cell">
+                      {item.description || item.itemNo ? (
+                        <button 
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          className="btn-remove"
+                          disabled={items.length === 1}
+                          title="Remove"
+                        >
+                          ✕
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan="2" className="total-label">Total:</td>
+                  <td className="center-text" style={{fontWeight: 'bold'}}>{calculateTotalQty()}</td>
+                  <td className="total-label">Amount:</td>
+                  <td className="total-amount">{calculateTotal().toFixed(2)}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      {/* Password Confirmation Modal */}
+      {showPasswordModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <h3 className="modal-title">Confirm Save</h3>
+            <p style={{marginBottom: '15px'}}>Please enter your password to save this purchase.</p>
+            
+            <form onSubmit={confirmSave}>
+              <div className="form-group">
+                <input 
+                  ref={passwordInputRef}
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter Password"
+                  className="form-input"
+                  disabled={isSubmitting}
+                />
+                {authError && <div className="error-text" style={{color: '#f64e60', marginTop: '5px', fontSize: '0.85rem'}}>{authError}</div>}
+              </div>
+              
+              <div className="modal-actions" style={{display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px'}}>
+                <button 
+                  type="button" 
+                  onClick={() => setShowPasswordModal(false)}
+                  className="btn btn-secondary sm"
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="submit" 
+                  className="btn btn-primary sm"
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Verifying...' : 'Confirm Save'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default NewPurchase;

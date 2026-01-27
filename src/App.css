@@ -30,17 +30,36 @@ body {
 }
 
 .sidebar-header {
-  height: 60px;
+  height: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  padding: 0 20px;
+  justify-content: center;
+  padding: 12px 20px;
   background-color: #1a1a27;
   border-bottom: 1px solid #2d2d3f;
+  gap: 6px;
 }
 
 .logo-text {
   display: flex;
   flex-direction: column;
+  align-items: center;
+}
+
+.user-info {
+  font-size: 0.75rem;
+  color: #7e8299;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  text-align: center;
+}
+
+.username {
+  display: block;
+  font-size: 0.8rem;
 }
 
 .brand-main {
@@ -61,6 +80,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.nav-divider {
+  height: 1px;
+  background: #2d2d3f;
+  margin: 10px 0;
 }
 
 .nav-item {
@@ -100,6 +125,9 @@ body {
   font-size: 0.7rem;
   color: #4a4a6aaa;
   border-top: 1px solid #2d2d3f;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* === Main Content Area === */
@@ -131,3 +159,26 @@ body {
 .btn:hover { opacity: 0.9; }
 .btn:disabled { opacity: 0.7; cursor: not-allowed; }
 
+/* Logout Button */
+.btn-logout {
+  width: 100%;
+  padding: 10px;
+  background: #f64e60;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  margin-bottom: 10px;
+}
+
+.btn-logout:hover {
+  background: #d93547;
+  transform: translateY(-1px);
+}
+
+.btn-logout:active {
+  transform: translateY(0);
+}

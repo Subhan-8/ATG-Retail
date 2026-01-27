@@ -2,11 +2,36 @@ import React, { useState } from 'react';
 import NewItemForm from './components/NewItemForm';
 import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
+import NewPurchase from './components/NewPurchase';
+import PurchaseList from './components/PurchaseList';
+import LoginPage from './components/LoginPage';
 import './App.css';
 
 function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
   const [activeTab, setActiveTab] = useState('new-item');
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [purchaseToEdit, setPurchaseToEdit] = useState(null);
+
+  // Handle login success
+  const handleLoginSuccess = (userId, username) => {
+    setIsAuthenticated(true);
+    setCurrentUser({ id: userId, username });
+  };
+
+  // Handle logout
+  const handleLogout = () => {
+    setIsAuthenticated(false);
+    setCurrentUser(null);
+    setPurchaseToEdit(null);
+    setActiveTab('new-item');
+  };
+
+  // Show login page if not authenticated
+  if (!isAuthenticated) {
+    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+  }
 
   // Function to handle switching to details view
   const handleViewDetails = (product) => {
@@ -20,6 +45,18 @@ function App() {
     setActiveTab('products');
   };
 
+  const handleEditPurchase = (purchase) => {
+    setPurchaseToEdit(purchase);
+    setActiveTab('new-purchase');
+  };
+
+  const handlePurchaseAction = (action) => {
+    setPurchaseToEdit(null);
+    if (action === 'saved' || action === 'cancel') {
+      setActiveTab('purchases');
+    }
+  };
+
   return (
     <div className="app-container">
       {/* Sidebar Navigation */}
@@ -28,6 +65,9 @@ function App() {
           <div className="logo-text">
             <span className="brand-main">ATG</span>
             <span className="brand-sub">Al-Touheed</span>
+          </div>
+          <div className="user-info">
+            <span className="username">👤 {currentUser?.username}</span>
           </div>
         </div>
         
@@ -44,9 +84,27 @@ function App() {
           >
             <span className="icon">📦</span> Stock List
           </button>
+          
+          <div className="nav-divider"></div>
+          
+          <button 
+            className={`nav-item ${activeTab === 'new-purchase' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('new-purchase'); setPurchaseToEdit(null); }}
+          >
+            <span className="icon">🛒</span> New Purchase
+          </button>
+          <button 
+            className={`nav-item ${activeTab === 'purchases' ? 'active' : ''}`}
+            onClick={() => setActiveTab('purchases')}
+          >
+            <span className="icon">📋</span> Purchase List
+          </button>
         </nav>
 
         <div className="sidebar-footer">
+          <button onClick={handleLogout} className="btn-logout">
+            🚪 Logout
+          </button>
           <small>v1.0.0</small>
         </div>
       </aside>
@@ -61,6 +119,15 @@ function App() {
             onBack={handleBackToList} 
           />
         )}
+        {activeTab === 'new-purchase' && (
+          <NewPurchase 
+            currentUser={currentUser} 
+            purchaseToEdit={purchaseToEdit}
+            onSaveSuccess={() => handlePurchaseAction('saved')}
+            onCancelEdit={() => handlePurchaseAction('cancel')}
+          />
+        )}
+        {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
       </main>
     </div>
   );

@@ -10,21 +10,27 @@
     "electron": "wait-on http://localhost:5173 && electron .",
     "package": "electron-builder"
   },
-  "keywords": ["inventory", "billing", "garments", "pos"],
+  "keywords": [
+    "inventory",
+    "billing",
+    "garments",
+    "pos"
+  ],
   "author": "Al-Touheed Garments",
   "license": "ISC",
   "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "electron-store": "^8.1.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "electron-store": "^8.1.0",
     "sql.js": "^1.10.2"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.1",
+    "concurrently": "^8.2.2",
     "electron": "^28.1.0",
     "electron-builder": "^24.9.1",
     "vite": "^5.0.8",
-    "concurrently": "^8.2.2",
     "wait-on": "^7.2.0"
   },
   "build": {
@@ -39,7 +45,9 @@
       "output": "release"
     },
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "icon": "assets/icon.png"
     }
   }

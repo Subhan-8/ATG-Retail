@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const initSqlJs = require('sql.js');
+const bcrypt = require('bcryptjs');
 
 let mainWindow;
 let db;
@@ -78,6 +79,59 @@ async function initDatabase() {
   if (!variantHasSaleRate) {
     db.run('ALTER TABLE product_variants ADD COLUMN sale_rate REAL;');
   }
+
+  // Create users table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Create purchases table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS purchases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_date DATE NOT NULL,
+      invoice_no TEXT,
+      supplier_name TEXT NOT NULL,
+      total_amount REAL NOT NULL,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Add invoice_no column for existing databases if missing
+  const purchaseColumns = db.exec("PRAGMA table_info(purchases);");
+  const hasInvoiceNo = Array.isArray(purchaseColumns) && purchaseColumns.length > 0 && purchaseColumns[0].values.some((row) => row[1] === 'invoice_no');
+  if (!hasInvoiceNo) {
+    db.run('ALTER TABLE purchases ADD COLUMN invoice_no TEXT;');
+  }
+
+  // Create purchase_items table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS purchase_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_id INTEGER NOT NULL,
+      product_id INTEGER,
+      item_code TEXT,
+      item_description TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      rate REAL NOT NULL,
+      amount REAL NOT NULL,
+      FOREIGN KEY (purchase_id) REFERENCES purchases(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+  `);
+
+  // Add item_code column to purchase_items if missing
+  const piColumns = db.exec("PRAGMA table_info(purchase_items);");
+  const hasItemCode = Array.isArray(piColumns) && piColumns.length > 0 && piColumns[0].values.some((row) => row[1] === 'item_code');
+  if (!hasItemCode) {
+    db.run('ALTER TABLE purchase_items ADD COLUMN item_code TEXT;');
+  }
   
   // Save database
   saveDatabase();
@@ -139,13 +193,23 @@ app.on('window-all-closed', () => {
 
 // IPC Handlers
 ipcMain.handle('get-next-item-no', async () => {
-  const result = db.exec('SELECT MAX(CAST(SUBSTR(item_no, 5) AS INTEGER)) as max_no FROM products');
-  let maxNo = 0;
-  if (result.length > 0 && result[0].values.length > 0) {
-    maxNo = result[0].values[0][0] || 0;
+  try {
+    if (!db) {
+      console.error('Database not initialized');
+      return '1';
+    }
+    // Select max item_no treating it as integer for numeric sorting
+    const result = db.exec('SELECT MAX(CAST(item_no AS INTEGER)) as max_no FROM products WHERE item_no GLOB \'[0-9]*\'');
+    let maxNo = 0;
+    if (result.length > 0 && result[0].values.length > 0) {
+      maxNo = result[0].values[0][0] || 0;
+    }
+    const nextNo = maxNo + 1;
+    return String(nextNo);
+  } catch (error) {
+    console.error('Error generating next item no:', error);
+    return 'Error';
   }
-  const nextNo = maxNo + 1;
-  return `ITEM${String(nextNo).padStart(4, '0')}`;
 });
 
 ipcMain.handle('save-product', async (event, productData) => {
@@ -155,13 +219,13 @@ ipcMain.handle('save-product', async (event, productData) => {
     // Use provided item number or generate new one
     let itemNo = providedItemNo;
     if (!itemNo) {
-      const result = db.exec('SELECT MAX(CAST(SUBSTR(item_no, 5) AS INTEGER)) as max_no FROM products');
+      const result = db.exec('SELECT MAX(CAST(item_no AS INTEGER)) as max_no FROM products WHERE item_no GLOB \'[0-9]*\'');
       let maxNo = 0;
       if (result.length > 0 && result[0].values.length > 0) {
         maxNo = result[0].values[0][0] || 0;
       }
       const nextNo = maxNo + 1;
-      itemNo = `ITEM${String(nextNo).padStart(4, '0')}`;
+      itemNo = String(nextNo);
     }
     
     // Insert product
@@ -283,5 +347,154 @@ ipcMain.handle('get-product-photo', async (event, productId) => {
   } catch (error) {
     console.error('Error retrieving photo:', error);
     return null;
+  }
+});
+
+// Purchase Handlers
+ipcMain.handle('save-purchase', async (event, purchaseData) => {
+  try {
+    const { id, date, invoiceNo, supplier, items, notes } = purchaseData;
+    
+    // Calculate total
+    const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
+    
+    let purchaseId = id;
+
+    if (purchaseId) {
+      // Update existing purchase
+      db.run(`
+        UPDATE purchases 
+        SET purchase_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?
+        WHERE id = ?
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', purchaseId]);
+
+      // Remove old items
+      db.run('DELETE FROM purchase_items WHERE purchase_id = ?', [purchaseId]);
+    } else {
+      // Insert new purchase
+      db.run(`
+        INSERT INTO purchases (purchase_date, invoice_no, supplier_name, total_amount, notes, created_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now'))
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+      
+      // Get the last inserted ID
+      const idResult = db.exec('SELECT last_insert_rowid() as id');
+      purchaseId = idResult[0].values[0][0];
+    }
+    
+    // Insert purchase items
+    items.forEach(item => {
+      const amount = item.quantity * item.rate;
+      db.run(`
+        INSERT INTO purchase_items (purchase_id, product_id, item_code, item_description, quantity, rate, amount)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [purchaseId, item.productId || null, item.itemNo || '', item.description, item.quantity, item.rate, amount]);
+    });
+    
+    saveDatabase();
+    
+    return { success: true, purchaseId };
+  } catch (error) {
+    console.error('Error saving purchase:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('get-all-purchases', async () => {
+  try {
+    const result = db.exec('SELECT * FROM purchases ORDER BY purchase_date DESC, id DESC');
+    if (result.length === 0) return [];
+    
+    const columns = result[0].columns;
+    const values = result[0].values;
+    
+    const purchases = values.map(row => {
+      const purchase = {};
+      columns.forEach((col, index) => {
+        purchase[col] = row[index];
+      });
+      return purchase;
+    });
+    
+    return purchases;
+  } catch (error) {
+    console.error('Error fetching purchases:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('get-purchase-items', async (event, purchaseId) => {
+  try {
+    const stmt = db.prepare(`
+      SELECT pi.*, p.item_no 
+      FROM purchase_items pi 
+      LEFT JOIN products p ON pi.product_id = p.id 
+      WHERE pi.purchase_id = $id
+    `);
+    const result = [];
+    stmt.bind({$id: purchaseId});
+    while(stmt.step()) {
+      result.push(stmt.getAsObject());
+    }
+    stmt.free();
+    return result;
+  } catch (error) {
+    console.error('Error fetching purchase items:', error);
+    return [];
+  }
+});
+
+// Authentication Handlers
+ipcMain.handle('register', async (event, { username, password }) => {
+  try {
+    if (!username || !password) {
+      return { success: false, error: 'Username and password required' };
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    db.run('INSERT INTO users (username, password_hash) VALUES (?, ?)', [username, hashedPassword]);
+    saveDatabase();
+
+    return { success: true, message: 'Registration successful' };
+  } catch (error) {
+    if (error.message.includes('UNIQUE constraint failed')) {
+      return { success: false, error: 'Username already exists' };
+    }
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('login', async (event, { username, password }) => {
+  try {
+    if (!username || !password) {
+      return { success: false, error: 'Username and password required' };
+    }
+
+    const result = db.exec('SELECT id, username, password_hash FROM users WHERE username = ?', [username]);
+    if (result.length === 0 || result[0].values.length === 0) {
+      return { success: false, error: 'Invalid username or password' };
+    }
+
+    const user = result[0].values[0];
+    const [userId, dbUsername, passwordHash] = user;
+    
+    const passwordMatch = await bcrypt.compare(password, passwordHash);
+    if (!passwordMatch) {
+      return { success: false, error: 'Invalid username or password' };
+    }
+
+    return { success: true, userId, username: dbUsername };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('check-auth', async (event) => {
+  try {
+    const result = db.exec('SELECT COUNT(*) as count FROM users');
+    const hasUsers = result.length > 0 && result[0].values[0][0] > 0;
+    return { hasUsers };
+  } catch (error) {
+    return { hasUsers: false };
   }
 });

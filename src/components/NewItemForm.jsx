@@ -4,11 +4,12 @@ import './NewItemForm.css';
 const { ipcRenderer } = window.require('electron');
 
 function NewItemForm() {
-  const PACKING_QUANTITY = 6;
+  const PACKING_OPTIONS = [4, 6, 8];
   const SIZE_CONFIG = {
     'Boy': {
       'Zero': ['Zero'],
       '1-2': ['1', '2'],
+      '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
       'S-M-L': ['S', 'M', 'L'],
       '20-22-24': ['20', '22', '24']
@@ -16,8 +17,9 @@ function NewItemForm() {
     'Girl': {
       'Zero': ['Zero'],
       '1-2': ['1', '2'],
+      '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
-      'S-M-L': ['S', 'M', 'L'],
+      '18-20-22': ['18', '20', '22'],
       '24-26-28': ['24', '26', '28'],
       '30-32-34': ['30', '32', '34']
     }
@@ -26,14 +28,14 @@ function NewItemForm() {
   const [category, setCategory] = useState('Boy');
   const [sizeRange, setSizeRange] = useState('S-M-L');
   const [sizes, setSizes] = useState(['S', 'M', 'L']);
+  const [packingQuantity, setPackingQuantity] = useState(6);
   
   // Update sizes when category or range changes
   useEffect(() => {
     if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
       setSizes(SIZE_CONFIG[category][sizeRange]);
-      // Reset rate and description fields when sizes change
+      // Reset rate fields when sizes change
       setSaleRates({});
-      setDescriptionFields({});
     } else {
       // Fallback if range doesn't exist in new category
       const firstRange = Object.keys(SIZE_CONFIG[category])[0];
@@ -46,7 +48,6 @@ function NewItemForm() {
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
   const [saleRates, setSaleRates] = useState({});
-  const [descriptionFields, setDescriptionFields] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -54,41 +55,49 @@ function NewItemForm() {
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const fileInputRef = React.useRef(null);
 
-  const fieldsPerSize = Math.floor(PACKING_QUANTITY / (sizes.length || 1));
-
-  const skuPreview = sizes
-    .flatMap((size) => Array.from({ length: fieldsPerSize }, (_, i) => descriptionFields[`${size}-${i}`] || ''))
-    .join('') || '—';
-
   // Load next item number on mount
   useEffect(() => {
     loadNextItemNo();
   }, []);
 
   const loadNextItemNo = async () => {
-    const nextNo = await ipcRenderer.invoke('get-next-item-no');
-    setItemNo(nextNo);
+    try {
+      const nextNo = await ipcRenderer.invoke('get-next-item-no');
+      if (nextNo === 'Error') {
+        throw new Error('Backend returned error');
+      }
+      setItemNo(nextNo);
+    } catch (error) {
+      console.error('Failed to load next item no:', error);
+      setItemNo('');
+      setSuccessMsg('⚠️ Manual Entry Required (Auto-load failed)');
+    }
   };
 
   const getGeneratedVariants = () => {
     const variants = [];
-    const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
-    let letterIndex = 0;
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    let globalIndex = 0;
+
+    // Calculate how many items per size to approximate the packing quantity
+    // E.g. Pack 6, Sizes 3 (S,M,L) -> 2 items are S, 2 items are M, 2 items are L
+    const perSize = Math.floor(packingQuantity / (sizes.length || 1));
 
     sizes.forEach(size => {
-      for (let i = 0; i < fieldsPerSize; i++) {
-        const fieldId = `${size}-${i}`;
-        const letter = letters[letterIndex] || '';
-        const detail = descriptionFields[fieldId] || letter;
-        const combinedValue = `${size}+${detail}+${description}`.trim();
+      for (let i = 0; i < perSize; i++) {
+        const letter = letters[globalIndex] || '?';
+        // Naming Format: "20 Cotton Suit A"
+        const name = `${size} ${description || 'DESC'} ${letter}`;
         
         variants.push({
           size,
-          id: fieldId,
-          value: combinedValue,
-          letter
+          id: `${size}-${i}`,
+          value: name,
+          letter,
+          itemNoSuffix: letter
         });
-        letterIndex++;
+        
+        globalIndex++;
       }
     });
     return variants;
@@ -99,15 +108,6 @@ function NewItemForm() {
     setSaleRates(prev => ({
       ...prev,
       [size]: value
-    }));
-  };
-
-  // Handle description field changes
-  const handleDescriptionChange = (fieldId, value) => {
-    const cleaned = value.toUpperCase().replace(/[^A-F]/g, '');
-    setDescriptionFields(prev => ({
-      ...prev,
-      [fieldId]: cleaned
     }));
   };
 
@@ -167,7 +167,7 @@ function NewItemForm() {
     const generated = getGeneratedVariants();
     const variants = generated.map(g => ({
       size: g.size,
-      label: `${g.size}+`,
+      label: g.letter,
       value: g.value,
       saleRate: saleRates[g.size]
     }));
@@ -182,7 +182,7 @@ function NewItemForm() {
         Object.entries(saleRates).map(([size, rate]) => [size, Math.round(parseFloat(rate) || 0)])
       ),
       sizing: sizes.join(','),
-      packingQuantity: PACKING_QUANTITY,
+      packingQuantity: packingQuantity,
       variants
     };
 
@@ -215,7 +215,6 @@ function NewItemForm() {
     setDescription('');
     setPurchaseRate('');
     setSaleRates({});
-    setDescriptionFields({});
     setPhotoFile(null);
     setPhotoPreview(null);
     loadNextItemNo();
@@ -251,8 +250,119 @@ function NewItemForm() {
       </header>
       
       <div className="dashboard-grid">
-        {/* LEFT: Photo Upload Column */}
-        <div className="dashboard-col photo-col">
+        {/* LEFT: Data Entry Column */}
+        <div className="dashboard-col inputs-col">
+          {/* Card 1: Main Info */}
+          <section className="dashboard-card main-info-card">
+            <h3 className="card-title">Basic Information</h3>
+            <div className="form-grid">
+              {/* Category & Range Selection */}
+              <div className="form-group span-half">
+                <label>Category</label>
+                <select 
+                  value={category} 
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="form-input"
+                >
+                  <option value="Boy">Boy</option>
+                  <option value="Girl">Girl</option>
+                </select>
+              </div>
+              <div className="form-group span-half">
+                <label>Size Range</label>
+                <select 
+                  value={sizeRange} 
+                  onChange={(e) => setSizeRange(e.target.value)}
+                  className="form-input"
+                >
+                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category]).map(range => (
+                    <option key={range} value={range}>{range}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group span-half">
+                <label>Item No</label>
+                <input 
+                  type="text"
+                  inputMode="numeric" 
+                  value={itemNo}
+                  onChange={(e) => setItemNo(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Auto"
+                  className="form-input"
+                />
+              </div>
+              <div className="form-group span-half">
+                <label>Packing Qty</label>
+                <select 
+                  value={packingQuantity}
+                  onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
+                  className="form-input"
+                >
+                  {PACKING_OPTIONS.map(qty => (
+                    <option key={qty} value={qty}>{qty}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group span-half">
+                <label>Purchase Rate (PKR)</label>
+                <input 
+                  type="text" 
+                  inputMode="numeric"
+                  value={purchaseRate}
+                  onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
+                  placeholder="0"
+                  className="form-input"
+                  required
+                />
+              </div>
+
+              {/* MOVED: Sale Rates here for better visibility */}
+              <div className="form-group span-full">
+                <label>Description</label>
+                <input 
+                  type="text" 
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Enter product name (e.g. Cotton Suit)..."
+                  className="form-input"
+                  required
+                />
+              </div>
+
+              <div className="form-group span-full">
+                <label>Sale Rates (PKR)</label>
+                <div className="sale-rates-compact" style={{ display: 'flex', gap: '8px' }}>
+                  {sizes.map(size => (
+                    <div key={size} style={{ flex: 1 }}>
+                      <input 
+                        type="text" 
+                        inputMode="numeric"
+                        value={saleRates[size] || ''}
+                        onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
+                        placeholder={size}
+                        className="form-input center-text"
+                        title={`Sale Rate for ${size}`}
+                        required
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="form-group span-full">
+                <label>SKU Preview</label>
+                <div className="read-only-field">
+                  {itemNo || ''}-{description || 'DESC'}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Right Column: Preview Table */}
+        <div className="dashboard-col preview-col">
+          {/* Photo Card */}
           <section className="dashboard-card photo-card-compact">
             <h3 className="card-title">📸 Photo</h3>
             <div className="photo-upload-area">
@@ -295,112 +405,15 @@ function NewItemForm() {
               )}
             </div>
           </section>
-        </div>
 
-        {/* MIDDLE: Data Entry Column */}
-        <div className="dashboard-col inputs-col">
-          {/* Card 1: Main Info */}
-          <section className="dashboard-card main-info-card">
-            <h3 className="card-title">Basic Information</h3>
-            <div className="form-grid">
-              {/* Category & Range Selection */}
-              <div className="form-group span-half">
-                <label>Category</label>
-                <select 
-                  value={category} 
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="form-input"
-                >
-                  <option value="Boy">Boy</option>
-                  <option value="Girl">Girl</option>
-                </select>
-              </div>
-              <div className="form-group span-half">
-                <label>Size Range</label>
-                <select 
-                  value={sizeRange} 
-                  onChange={(e) => setSizeRange(e.target.value)}
-                  className="form-input"
-                >
-                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category]).map(range => (
-                    <option key={range} value={range}>{range}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group span-half">
-                <label>Item No</label>
-                <input 
-                  type="text" 
-                  value={itemNo}
-                  onChange={(e) => setItemNo(e.target.value)}
-                  className="form-input"
-                />
-              </div>
-              <div className="form-group span-half">
-                <label>Purchase Rate (PKR)</label>
-                <input 
-                  type="text" 
-                  inputMode="numeric"
-                  value={purchaseRate}
-                  onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
-                  placeholder="0"
-                  className="form-input"
-                  required
-                />
-              </div>
-              <div className="form-group span-full">
-                <label>Description</label>
-                <input 
-                  type="text" 
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Enter product name..."
-                  className="form-input"
-                  required
-                />
-              </div>
-              <div className="form-group span-full">
-                <label>SKU Preview</label>
-                <div className="read-only-field">
-                  {itemNo || ''}-{description || 'DESC'}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Card 2: Pricing */}
-          <section className="dashboard-card pricing-card">
-            <h3 className="card-title">Sale Rates (PKR)</h3>
-            <div className="sale-rates-compact">
-              {sizes.map(size => (
-                <div key={size} className="rate-field">
-                  <label>{size}</label>
-                  <input 
-                    type="text" 
-                    inputMode="numeric"
-                    value={saleRates[size] || ''}
-                    onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
-                    placeholder="0"
-                    className="form-input center-text"
-                    required
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-
-        {/* Right Column: Preview Table */}
-        <div className="dashboard-col preview-col">
           <section className="dashboard-card full-height">
             <h3 className="card-title">Generated Variants Preview</h3>
             <div className="table-container">
               <table className="preview-table">
                 <thead>
                   <tr>
-                    <th>Ref</th>
-                    <th>Variant Description (Auto)</th>
+                    <th>Item No</th>
+                    <th>Variant Name</th>
                     <th>Rate</th>
                   </tr>
                 </thead>
@@ -408,7 +421,7 @@ function NewItemForm() {
                   {getGeneratedVariants().map((variant, idx) => (
                     <tr key={idx}>
                       <td className="center-text badge-cell">
-                        <span className="badge">{variant.size}-{variant.letter}</span>
+                        <span className="badge">{itemNo}{variant.letter}</span>
                       </td>
                       <td>{variant.value}</td>
                       <td className="right-text">
