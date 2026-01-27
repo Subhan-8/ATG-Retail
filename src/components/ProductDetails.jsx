@@ -34,21 +34,20 @@ function ProductDetails({ product, onBack }) {
         <div className="header-left">
           <button onClick={onBack} className="btn-back">⬅</button>
           <div className="header-titles">
-            <h2 className="title">{product.item_no}</h2>
-            <span className="subtitle">Product Details</span>
+            <h2 className="title">{product.description}</h2>
+            <div className="subtitle-badge">Item #{product.item_no}</div>
           </div>
         </div>
         <div className="header-actions">
-           {/* Placeholder for future edit/print actions */}
            <span className="date-badge">Added: {new Date(product.created_at).toLocaleDateString()}</span>
         </div>
       </div>
 
       <div className="details-grid">
-        {/* Photo Card */}
+        {/* Photo Card - Only renders if photo exists */}
         {photo && (
           <div className="detail-card photo-section">
-            <h3 className="card-title">📸 Product Photo</h3>
+            <h3 className="card-title">Product Photo</h3>
             <div className="photo-display">
               <img src={photo} alt="Product" className="product-photo" />
             </div>
@@ -57,15 +56,12 @@ function ProductDetails({ product, onBack }) {
 
         {/* Info Card */}
         <div className="detail-card info-section">
-          <h3 className="card-title">General Information</h3>
-          <div className="info-row type-main">
-            <label>Description</label>
-            <div className="value-lg">{product.description}</div>
-          </div>
+          <h3 className="card-title">Specification</h3>
+          
           <div className="info-grid-2">
             <div className="info-row">
-              <label>SKU</label>
-              <div className="value">{product.sku || '—'}</div>
+              <label>SKU / Code</label>
+              <div className="value monospace">{product.sku || '—'}</div>
             </div>
             <div className="info-row">
               <label>Category</label>
@@ -73,33 +69,26 @@ function ProductDetails({ product, onBack }) {
             </div>
             <div className="info-row">
               <label>Size Range</label>
-              <div className="value">{product.size_range || product.sizing}</div>
+              <div className="value highlight">{product.size_range || product.sizing}</div>
             </div>
             <div className="info-row">
               <label>Packing Qty</label>
               <div className="value">{product.packing_quantity}</div>
             </div>
+             <div className="info-row">
+              <label>Purchase Rate</label>
+              <div className="value font-bold">PKR {Math.round(product.purchase_rate)}</div>
+            </div>
+             <div className="info-row">
+              <label>Sale Rate (Avg)</label>
+              <div className="value font-bold green">PKR {Math.round(product.sale_rate)}</div>
+            </div>
           </div>
-        </div>
-
-        {/* Pricing Card */}
-        <div className="detail-card pricing-section">
-           <h3 className="card-title">Financials</h3>
-           <div className="stat-row">
-             <div className="stat-item">
-               <label>Purchase Rate</label>
-               <div className="stat-value">PKR {Math.round(product.purchase_rate)}</div>
-             </div>
-             <div className="stat-item">
-               <label>Avg Sale Rate</label>
-               <div className="stat-value green">PKR {Math.round(product.sale_rate)}</div>
-             </div>
-           </div>
         </div>
 
         {/* Variants Table - Full Width */}
         <div className="detail-card variants-section-full">
-          <h3 className="card-title">📦 Packet Contents / Variants</h3>
+          <h3 className="card-title">Packet Contents / Variants</h3>
           {loading ? (
             <div className="loading-sm">Loading variants...</div>
           ) : (
