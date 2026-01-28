@@ -12,13 +12,14 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
-  padding: 0 5px;
+  margin-bottom: 5px;
+  padding: 0 2px;
   flex-shrink: 0;
+  height: 40px; /* Force small height */
 }
 
 .dashboard-header .title {
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 700;
   color: #1e1e2d;
   margin: 0;
@@ -38,8 +39,11 @@
 }
 
 .btn.sm {
-  padding: 6px 16px;
+  padding: 4px 12px;
   font-size: 0.85rem;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* Main Grid */
@@ -95,7 +99,10 @@
 }
 
 .full-height {
-  height: 100%;
+  flex: 1;
+  min-height: 0; /* Important for scroll inside flex child */
+  display: flex;
+  flex-direction: column;
 }
 
 /* Form Styles */
@@ -383,11 +390,12 @@ select.form-input {
 /* Photo Upload Styles */
 .photo-card-compact {
   flex: 0 0 auto;
-  min-height: 140px;
-  margin-bottom: 15px;
+  min-height: 110px;
+  margin-bottom: 10px;
   display: flex;
   flex-direction: column;
-  max-height: 140px;
+  max-height: 110px;
+  overflow: hidden;
 }
 
 .photo-card {
@@ -399,7 +407,9 @@ select.form-input {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 100px;
+  height: 80px;
+  width: 100%;
+  overflow: hidden;
 }
 
 .photo-input-label {

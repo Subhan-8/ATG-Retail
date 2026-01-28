@@ -12,7 +12,7 @@ function NewItemForm() {
       '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
       'S-M-L': ['S', 'M', 'L'],
-      '20-22-24': ['20', '22', '24']
+      '20-22': ['20', '22']
     },
     'Girl': {
       'Zero': ['Zero'],
@@ -32,22 +32,53 @@ function NewItemForm() {
   
   // Update sizes when category or range changes
   useEffect(() => {
+    // If packing changes to 4/8 and current range is invalid, reset to allowed
+    if ((packingQuantity === 4 || packingQuantity === 8) && !['Zero', '1-2', '2-3'].includes(sizeRange)) {
+        setSizeRange('Zero');
+        return; // Next render will process the sizeRange change
+    }
+
     if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
-      setSizes(SIZE_CONFIG[category][sizeRange]);
+      const newSizes = SIZE_CONFIG[category][sizeRange];
+      setSizes(newSizes);
       // Reset rate fields when sizes change
       setSaleRates({});
+      
+      // Set default margin percentages based on size names and category
+      const defaultMargins = {};
+      newSizes.forEach(size => {
+        // Specific rules per size and category
+        if (size === 'Zero' || size === '1' || size === 'S' || size === '18' || size === '24' || size === '30') {
+          defaultMargins[size] = 10;
+        } else if (size === '2' || size === 'M' || size === '26' || size === '32') {
+          defaultMargins[size] = 20;
+        } else if (size === '3' || size === 'L' || size === '28' || size === '34') {
+          defaultMargins[size] = 30;
+        } else if (size === '20') {
+          // 20 for boys = 10%, 20 for girls = 20%
+          defaultMargins[size] = category === 'Boy' ? 10 : 20;
+        } else if (size === '22') {
+          // 22 for boys = 20%, 22 for girls = 30%
+          defaultMargins[size] = category === 'Boy' ? 20 : 30;
+        } else {
+          defaultMargins[size] = 20; // default fallback
+        }
+      });
+      setMarginPercentages(defaultMargins);
     } else {
       // Fallback if range doesn't exist in new category
       const firstRange = Object.keys(SIZE_CONFIG[category])[0];
       setSizeRange(firstRange);
       setSizes(SIZE_CONFIG[category][firstRange]);
     }
-  }, [category, sizeRange]);
+  }, [category, sizeRange, packingQuantity]); // Added packingQuantity dep
 
   const [itemNo, setItemNo] = useState('Loading...');
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
   const [saleRates, setSaleRates] = useState({});
+  const [marginPercentages, setMarginPercentages] = useState({});
+  const [showMarginPanel, setShowMarginPanel] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -79,19 +110,23 @@ function NewItemForm() {
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     let globalIndex = 0;
 
-    // Calculate how many items per size to approximate the packing quantity
-    // E.g. Pack 6, Sizes 3 (S,M,L) -> 2 items are S, 2 items are M, 2 items are L
-    const perSize = Math.floor(packingQuantity / (sizes.length || 1));
+    // Distribute packing quantity evenly across sizes
+    const numSizes = sizes.length || 1;
+    const basePerSize = Math.floor(packingQuantity / numSizes);
+    const remainder = packingQuantity % numSizes;
 
-    sizes.forEach(size => {
-      for (let i = 0; i < perSize; i++) {
+    sizes.forEach((size, index) => {
+      // Add one extra item to first 'remainder' sizes to distribute evenly
+      const countForThisSize = basePerSize + (index < remainder ? 1 : 0);
+      
+      for (let i = 0; i < countForThisSize; i++) {
         const letter = letters[globalIndex] || '?';
         // Naming Format: "20 Cotton Suit A"
         const name = `${size} ${description || 'DESC'} ${letter}`;
         
         variants.push({
           size,
-          id: `${size}-${i}`,
+          id: `${size}-${i}-${globalIndex}`,
           value: name,
           letter,
           itemNoSuffix: letter
@@ -110,6 +145,34 @@ function NewItemForm() {
       [size]: value
     }));
   };
+
+  // Handle margin percentage change
+  const handleMarginChange = (size, value) => {
+    setMarginPercentages(prev => ({
+      ...prev,
+      [size]: value
+    }));
+  };
+
+  // Auto-calculate sale rates dynamically when purchase rate or margins change
+  useEffect(() => {
+    if (!purchaseRate || sizes.length === 0) return;
+
+    const baseRate = parseFloat(purchaseRate);
+    if (isNaN(baseRate)) return;
+
+    const newSaleRates = {};
+
+    sizes.forEach(size => {
+      const margin = parseFloat(marginPercentages[size] || 20);
+      const calculated = baseRate * (1 + margin / 100);
+      // Round to nearest 10
+      const rounded = Math.round(calculated / 10) * 10;
+      newSaleRates[size] = String(rounded);
+    });
+
+    setSaleRates(newSaleRates);
+  }, [purchaseRate, marginPercentages, sizes]);
 
   // Handle photo upload
   const handlePhotoUpload = (e) => {
@@ -275,7 +338,15 @@ function NewItemForm() {
                   onChange={(e) => setSizeRange(e.target.value)}
                   className="form-input"
                 >
-                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category]).map(range => (
+                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
+                    .filter(range => {
+                      // Filter logic: If packing is 4 or 8, ONLY allow Zero, 1-2, 2-3
+                      if (packingQuantity === 4 || packingQuantity === 8) {
+                        return ['Zero', '1-2', '2-3'].includes(range);
+                      }
+                      return true;
+                    })
+                    .map(range => (
                     <option key={range} value={range}>{range}</option>
                   ))}
                 </select>
@@ -328,6 +399,38 @@ function NewItemForm() {
                   className="form-input"
                   required
                 />
+              </div>
+
+              {/* Margin Calculator Panel */}
+              <div className="form-group span-full">
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px'}}>
+                  <label style={{margin: 0}}>Profit Margin (%) - Auto-calculates Sale Rates</label>
+                  <button 
+                    type="button" 
+                    onClick={() => setShowMarginPanel(!showMarginPanel)} 
+                    className="btn-toggle"
+                    style={{fontSize: '0.75rem', padding: '4px 8px', background: '#e4e6ef', border: 'none', borderRadius: '4px', cursor: 'pointer'}}
+                  >
+                    {showMarginPanel ? '▼ Hide' : '▶ Show'}
+                  </button>
+                </div>
+                {showMarginPanel && (
+                  <div className="margin-panel" style={{ display: 'flex', gap: '8px', padding: '10px', background: '#f9fafb', borderRadius: '6px', border: '1px solid #e4e6ef' }}>
+                    {sizes.map(size => (
+                      <div key={size} style={{ flex: 1, textAlign: 'center' }}>
+                        <label style={{fontSize: '0.75rem', color: '#7e8299', display: 'block', marginBottom: '4px', fontWeight: '600'}}>{size}</label>
+                        <input 
+                          type="number" 
+                          value={marginPercentages[size] || ''}
+                          onChange={(e) => handleMarginChange(size, e.target.value)}
+                          placeholder="%"
+                          className="form-input center-text"
+                          style={{padding: '6px', fontSize: '0.9rem'}}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="form-group span-full">

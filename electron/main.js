@@ -110,6 +110,12 @@ async function initDatabase() {
     db.run('ALTER TABLE purchases ADD COLUMN invoice_no TEXT;');
   }
 
+  // Add is_posted column to purchases if missing
+  const hasIsPosted = Array.isArray(purchaseColumns) && purchaseColumns.length > 0 && purchaseColumns[0].values.some((row) => row[1] === 'is_posted');
+  if (!hasIsPosted) {
+    db.run('ALTER TABLE purchases ADD COLUMN is_posted INTEGER DEFAULT 0;');
+  }
+
   // Create purchase_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS purchase_items (
@@ -188,6 +194,26 @@ app.on('window-all-closed', () => {
     saveDatabase();
     db.close();
     app.quit();
+  }
+});
+
+// Print barcode handler
+ipcMain.handle('print-barcodes', async () => {
+  try {
+    if (mainWindow) {
+      await mainWindow.webContents.print({
+        silent: false,
+        printBackground: true,
+        margins: {
+          marginType: 'printableArea'
+        }
+      });
+      return { success: true };
+    }
+    return { success: false, error: 'No window found' };
+  } catch (error) {
+    console.error('Print error:', error);
+    return { success: false, error: error.message };
   }
 });
 
@@ -441,6 +467,114 @@ ipcMain.handle('get-purchase-items', async (event, purchaseId) => {
   } catch (error) {
     console.error('Error fetching purchase items:', error);
     return [];
+  }
+});
+
+ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
+  try {
+    // Fetch purchase items first
+    const itemsStmt = db.prepare(`
+      SELECT 
+        pi.item_code,
+        pi.item_description,
+        pi.quantity,
+        pi.product_id,
+        p.item_no
+      FROM purchase_items pi
+      LEFT JOIN products p ON pi.product_id = p.id
+      WHERE pi.purchase_id = $id
+      ORDER BY pi.id
+    `);
+    
+    const items = [];
+    itemsStmt.bind({$id: purchaseId});
+    while(itemsStmt.step()) {
+      items.push(itemsStmt.getAsObject());
+    }
+    itemsStmt.free();
+    
+    // For each item, find the sale rate from product_variants
+    const result = [];
+    for (const item of items) {
+      let saleRate = 0;
+      
+      if (item.product_id && item.item_code) {
+        // Extract variant letter from item_code (e.g., "1A" -> "A", "7B" -> "B")
+        const variantLetter = item.item_code.replace(/[0-9]/g, '').trim();
+        
+        if (variantLetter) {
+          // Find the variant sale rate
+          const variantStmt = db.prepare(`
+            SELECT sale_rate 
+            FROM product_variants 
+            WHERE product_id = $pid AND label = $label
+            LIMIT 1
+          `);
+          variantStmt.bind({ $pid: item.product_id, $label: variantLetter });
+          
+          if (variantStmt.step()) {
+            const variantData = variantStmt.getAsObject();
+            saleRate = variantData.sale_rate || 0;
+          }
+          variantStmt.free();
+        }
+      }
+      
+      result.push({
+        item_code: item.item_code || '-',
+        item_name: item.item_description || 'Unknown',
+        quantity: item.quantity || 0,
+        sale_rate: saleRate
+      });
+    }
+    
+    return result;
+  } catch (error) {
+    console.error('Error fetching barcode data:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
+  try {
+    // 1. Verify password
+    // Get all users to check password against (assuming any valid user can post)
+    const usersResult = db.exec('SELECT password_hash FROM users');
+    let isAuthenticated = false;
+    
+    if (usersResult.length > 0 && usersResult[0].values.length > 0) {
+      for (const row of usersResult[0].values) {
+        const hash = row[0];
+        if (await bcrypt.compare(password, hash)) {
+          isAuthenticated = true;
+          break;
+        }
+      }
+    }
+
+    if (!isAuthenticated) {
+      return { success: false, error: 'Invalid password' };
+    }
+
+    // 2. Update purchases
+    // Ensure IDs are integers
+    const start = parseInt(fromId);
+    const end = parseInt(toId);
+    
+    if (isNaN(start) || isNaN(end)) {
+       return { success: false, error: 'Invalid ID range' };
+    }
+
+    db.run('UPDATE purchases SET is_posted = 1 WHERE id >= ? AND id <= ?', [Math.min(start, end), Math.max(start, end)]);
+    saveDatabase();
+    
+    // Get count of updated
+    const changes = db.getRowsModified();
+    
+    return { success: true, count: changes };
+  } catch (error) {
+    console.error('Error posting purchases:', error);
+    return { success: false, error: error.message };
   }
 });
 

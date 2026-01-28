@@ -10,9 +10,28 @@ function PurchaseList({ onEditPurchase }) {
   const [selectedPurchase, setSelectedPurchase] = useState(null);
   const [purchaseItems, setPurchaseItems] = useState([]);
   const [showDetails, setShowDetails] = useState(false);
+  
+  // Post Purchase State
+  const [showPostModal, setShowPostModal] = useState(false);
+  const [postFromId, setPostFromId] = useState('');
+  const [postToId, setPostToId] = useState('');
+  const [postPassword, setPostPassword] = useState('');
+  const [postError, setPostError] = useState('');
+  const [isPosting, setIsPosting] = useState(false);
 
   useEffect(() => {
     loadPurchases();
+    
+    // Ctrl+E shortcut
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        openPostModal();
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   useEffect(() => {
@@ -23,6 +42,47 @@ function PurchaseList({ onEditPurchase }) {
     const data = await ipcRenderer.invoke('get-all-purchases');
     setPurchases(data);
     setFilteredPurchases(data);
+  };
+  
+  const openPostModal = () => {
+    setPostFromId('');
+    setPostToId('');
+    setPostPassword('');
+    setPostError('');
+    setShowPostModal(true);
+  };
+
+  const handlePostPurchases = async (e) => {
+    e.preventDefault();
+    setPostError('');
+    setIsPosting(true);
+    
+    if (!postFromId || !postToId || !postPassword) {
+      setPostError('All fields are required');
+      setIsPosting(false);
+      return;
+    }
+    
+    try {
+      const result = await ipcRenderer.invoke('post-purchases', {
+        fromId: postFromId,
+        toId: postToId,
+        password: postPassword
+      });
+      
+      if (result.success) {
+        setShowPostModal(false);
+        loadPurchases(); // Reload to see changes
+        // Optional: Show success toast
+      } else {
+        setPostError(result.error || 'Failed to post purchases');
+      }
+    } catch (err) {
+      setPostError('An unexpected error occurred');
+      console.error(err);
+    } finally {
+      setIsPosting(false);
+    }
   };
 
   const filterPurchases = () => {
@@ -64,6 +124,13 @@ function PurchaseList({ onEditPurchase }) {
       <header className="page-header">
         <h2 className="title">Purchase Records</h2>
         <div className="header-controls">
+          <button 
+            className="btn-primary" 
+            onClick={openPostModal}
+            title="Post Purchases (Ctrl+E)"
+          >
+            Post Purchases
+          </button>
           <div className="search-box">
             <span className="search-icon">🔍</span>
             <input 
@@ -91,6 +158,7 @@ function PurchaseList({ onEditPurchase }) {
                 <th>Inv#</th>
                 <th>Supplier</th>
                 <th>Total Amount</th>
+                <th>Status</th>
                 <th>Notes</th>
                 <th>Action</th>
               </tr>
@@ -98,18 +166,23 @@ function PurchaseList({ onEditPurchase }) {
             <tbody>
               {filteredPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="no-data">
+                  <td colSpan="8" className="no-data">
                     {searchTerm ? 'No purchases found matching your search' : 'No purchases recorded yet'}
                   </td>
                 </tr>
               ) : (
                 filteredPurchases.map((purchase) => (
-                  <tr key={purchase.id}>
+                  <tr key={purchase.id} className={purchase.is_posted ? 'row-posted' : ''}>
                     <td className="id-cell">#{purchase.id}</td>
                     <td>{formatDate(purchase.purchase_date)}</td>
                     <td>{purchase.invoice_no || '-'}</td>
                     <td className="supplier-cell">{purchase.supplier_name}</td>
                     <td className="amount-cell">PKR {parseFloat(purchase.total_amount).toFixed(2)}</td>
+                    <td>
+                      <span className={`status-badge ${purchase.is_posted ? 'status-posted' : 'status-draft'}`}>
+                        {purchase.is_posted ? 'Posted' : 'Not Posted'}
+                      </span>
+                    </td>
                     <td className="notes-cell">{purchase.notes || '-'}</td>
                     <td className="action-cell">
                       <button 
@@ -118,13 +191,15 @@ function PurchaseList({ onEditPurchase }) {
                       >
                         Details
                       </button>
-                      <button 
-                         onClick={() => onEditPurchase && onEditPurchase(purchase)}
-                         className="btn-edit" 
-                         style={{marginLeft: '8px', cursor: 'pointer', padding: '4px 8px'}}
-                      >
-                         Edit
-                      </button>
+                      {!purchase.is_posted && (
+                        <button 
+                           onClick={() => onEditPurchase && onEditPurchase(purchase)}
+                           className="btn-edit" 
+                           style={{marginLeft: '8px', cursor: 'pointer', padding: '4px 8px'}}
+                        >
+                           Edit
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -174,15 +249,17 @@ function PurchaseList({ onEditPurchase }) {
                 <table className="items-table">
                   <thead>
                     <tr>
+                      <th>Item No</th>
                       <th>Description</th>
-                      <th>Quantity</th>
-                      <th>Rate</th>
-                      <th>Amount</th>
+                      <th className="center-text">Quantity</th>
+                      <th className="right-text">Rate</th>
+                      <th className="right-text">Amount</th>
                     </tr>
                   </thead>
                   <tbody>
                     {purchaseItems.map((item) => (
                       <tr key={item.id}>
+                        <td className="item-no-cell">{item.item_code || item.item_no || '-'}</td>
                         <td>{item.item_description}</td>
                         <td className="center-text">{item.quantity}</td>
                         <td className="right-text">PKR {parseFloat(item.rate).toFixed(2)}</td>
@@ -193,6 +270,64 @@ function PurchaseList({ onEditPurchase }) {
                 </table>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post Purchase Modal */}
+      {showPostModal && (
+        <div className="modal-overlay">
+          <div className="modal-content post-modal" style={{ maxWidth: '400px' }}>
+            <div className="modal-header">
+              <h3>Post Purchases</h3>
+              <button onClick={() => setShowPostModal(false)} className="btn-close">✕</button>
+            </div>
+            <form onSubmit={handlePostPurchases}>
+              <div className="modal-body">
+                {postError && <div className="error-message" style={{color: 'red', marginBottom: '10px'}}>{postError}</div>}
+                
+                <div className="form-group" style={{marginBottom: '10px'}}>
+                  <label>From Purchase No</label>
+                  <input 
+                    type="number" 
+                    value={postFromId} 
+                    onChange={e => setPostFromId(e.target.value)} 
+                    className="form-input" 
+                    required 
+                    autoFocus
+                  />
+                </div>
+                
+                <div className="form-group" style={{marginBottom: '10px'}}>
+                  <label>To Purchase No</label>
+                  <input 
+                    type="number" 
+                    value={postToId} 
+                    onChange={e => setPostToId(e.target.value)} 
+                    className="form-input" 
+                    required 
+                  />
+                </div>
+                
+                <div className="form-group" style={{marginBottom: '20px'}}>
+                  <label>Password</label>
+                  <input 
+                    type="password" 
+                    value={postPassword} 
+                    onChange={e => setPostPassword(e.target.value)} 
+                    className="form-input" 
+                    required 
+                  />
+                </div>
+                
+                <div className="modal-actions" style={{display: 'flex', justifyContent: 'flex-end', gap: '10px'}}>
+                  <button type="button" onClick={() => setShowPostModal(false)} className="btn-secondary">Cancel</button>
+                  <button type="submit" className="btn-primary" disabled={isPosting}>
+                    {isPosting ? 'Posting...' : 'Post Purchases'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

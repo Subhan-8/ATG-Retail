@@ -1,0 +1,229 @@
+.barcode-sheet-container {
+  width: 100%;
+  height: 100vh;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.print-controls {
+  display: flex;
+  justify-content: space-between;
+  padding: 15px;
+  background: #f9fafb;
+  border-bottom: 1px solid #e4e6ef;
+  flex-shrink: 0;
+}
+
+.btn-back,
+.btn-print-now {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-back {
+  background: #f3f6f9;
+  color: #7e8299;
+}
+
+.btn-back:hover {
+  background: #e4e6ef;
+}
+
+.btn-print-now {
+  background: #1bc5bd;
+  color: white;
+}
+
+.btn-print-now:hover {
+  background: #0fa89e;
+}
+
+/* Barcode Sheet Layout - Scrollable */
+.barcode-sheet {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding: 20px;
+  max-width: 1200px;
+  margin: 0 auto;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.barcode-label {
+  border: 1px solid #e4e6ef;
+  border-radius: 4px;
+  padding: 10px;
+  background: white;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+
+.barcode-canvas {
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+}
+
+.label-item-code {
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-family: monospace;
+  color: #1e1e2d;
+  margin-top: 5px;
+}
+
+.label-item-name {
+  font-size: 0.8rem;
+  color: #3f4254;
+  text-align: center;
+  margin-top: 3px;
+  line-height: 1.2;
+}
+
+.label-price {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #1bc5bd;
+  margin-top: 5px;
+}
+
+/* Print Styles */
+@media print {
+  /* Hide non-print elements */
+  .no-print,
+  .print-controls,
+  .app-sidebar {
+    display: none !important;
+  }
+
+  /* Reset everything */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100%;
+    height: auto;
+    overflow: visible !important;
+    background: white;
+  }
+
+  body * {
+    overflow: visible !important;
+  }
+
+  .app-container,
+  .app-main-content,
+  .barcode-sheet-container {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  .barcode-sheet {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 5mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .barcode-label {
+    border: 1px solid #000 !important;
+    padding: 3mm !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    min-height: 40mm !important;
+    max-height: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background: white !important;
+    margin: 0 0 5mm 0 !important;
+    box-sizing: border-box !important;
+  }
+
+  .barcode-canvas {
+    width: 100% !important;
+    max-width: 50mm !important;
+    height: auto !important;
+  }
+
+  .label-item-code {
+    font-size: 10pt !important;
+    font-weight: bold !important;
+    margin-top: 2mm !important;
+    color: #000 !important;
+  }
+
+  .label-item-name {
+    font-size: 8pt !important;
+    margin-top: 1mm !important;
+    text-align: center !important;
+    color: #000 !important;
+    line-height: 1.2 !important;
+  }
+
+  .label-price {
+    font-size: 10pt !important;
+    font-weight: bold !important;
+    margin-top: 2mm !important;
+    color: #000 !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  /* Hide all scrollbars */
+  ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+  
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+}
+
+/* Alternative: Dedicated label printer format */
+@media print and (max-width: 3in) {
+  .barcode-sheet {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 0;
+  }
+
+  .barcode-label {
+    width: 2.5in;
+    height: 1.5in;
+    border: none;
+    page-break-after: always;
+  }
+}

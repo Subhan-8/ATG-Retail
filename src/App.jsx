@@ -4,6 +4,7 @@ import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
 import NewPurchase from './components/NewPurchase';
 import PurchaseList from './components/PurchaseList';
+import BarcodePrint from './components/BarcodePrint';
 import LoginPage from './components/LoginPage';
 import './App.css';
 
@@ -99,6 +100,12 @@ function App() {
           >
             <span className="icon">📋</span> Purchase List
           </button>
+          <button 
+            className={`nav-item ${activeTab === 'barcode-print' ? 'active' : ''}`}
+            onClick={() => setActiveTab('barcode-print')}
+          >
+            <span className="icon">🏷️</span> Barcode Print
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -128,6 +135,7 @@ function App() {
           />
         )}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
+        {activeTab === 'barcode-print' && <BarcodePrint />}
       </main>
     </div>
   );

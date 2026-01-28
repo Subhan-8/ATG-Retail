@@ -1,0 +1,259 @@
+.barcode-print-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 15px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.page-header {
+  margin-bottom: 20px;
+}
+
+.page-header .title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #1e1e2d;
+  margin: 0;
+}
+
+.content-grid {
+  display: grid;
+  grid-template-columns: 350px 1fr;
+  gap: 20px;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* Left Panel - Purchase List */
+.purchases-panel {
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #ebedf3;
+  padding: 15px;
+  overflow-y: auto;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+}
+
+.panel-title {
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  color: #b5b5c3;
+  margin: 0 0 15px 0;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.purchases-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.purchase-item {
+  padding: 12px;
+  border: 2px solid #e4e6ef;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.purchase-item.posted {
+  border-color: #1bc5bd;
+  background: #f9fffe;
+}
+
+.purchase-item.posted:hover {
+  border-color: #0fa89e;
+  background: #e8fff3;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(27, 197, 189, 0.15);
+}
+
+.purchase-item.not-posted {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: #f9fafb;
+}
+
+.purchase-item.selected {
+  border-color: #667eea;
+  background: #f3f6ff;
+  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.2);
+}
+
+.purchase-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.purchase-id {
+  font-weight: 700;
+  font-size: 1rem;
+  color: #667eea;
+  font-family: monospace;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.status-posted {
+  background-color: #e8fff3;
+  color: #1bc5bd;
+}
+
+.status-draft {
+  background-color: #f3f6f9;
+  color: #b5b5c3;
+}
+
+.purchase-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.info-row {
+  display: flex;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.info-row .label {
+  color: #b5b5c3;
+  font-weight: 600;
+}
+
+/* Right Panel - Details */
+.details-panel {
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #ebedf3;
+  padding: 20px;
+  overflow-y: auto;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+  display: flex;
+  flex-direction: column;
+}
+
+.details-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.btn-print {
+  background: #667eea;
+  color: white;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-print:hover {
+  background: #5568d3;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+}
+
+.btn-print:disabled {
+  background: #e4e6ef;
+  color: #b5b5c3;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.items-table-container {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.items-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.items-table th {
+  background: #f3f6f9;
+  color: #7e8299;
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  padding: 12px 15px;
+  text-align: center;
+  border-bottom: 2px solid #e4e6ef;
+  position: sticky;
+  top: 0;
+}
+
+.items-table td {
+  padding: 12px 15px;
+  border-bottom: 1px solid #ebedf3;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.items-table tbody tr:hover {
+  background: #f9fafb;
+}
+
+.item-code {
+  font-weight: 700;
+  color: #667eea;
+  font-family: monospace;
+}
+
+.rate {
+  font-weight: 700;
+  color: #1bc5bd;
+}
+
+.qty {
+  font-weight: 600;
+}
+
+.labels-count {
+  color: #7e8299;
+  font-size: 0.85rem;
+}
+
+.no-data {
+  text-align: center;
+  padding: 60px 20px;
+  color: #b5b5c3;
+  font-style: italic;
+}
+
+.no-selection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #b5b5c3;
+}
+
+.placeholder-icon {
+  font-size: 4rem;
+  margin-bottom: 15px;
+  opacity: 0.5;
+}
+
+.no-selection p {
+  font-size: 1rem;
+  margin: 0;
+}
