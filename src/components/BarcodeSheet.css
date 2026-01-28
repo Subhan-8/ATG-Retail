@@ -10,10 +10,27 @@
 .print-controls {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 15px;
   padding: 15px;
   background: #f9fafb;
   border-bottom: 1px solid #e4e6ef;
   flex-shrink: 0;
+}
+
+.print-info {
+  flex: 1;
+  text-align: center;
+}
+
+.print-info p {
+  margin: 0;
+  padding: 8px 15px;
+  background: #fff4e5;
+  border-left: 3px solid #ffa800;
+  font-size: 0.85rem;
+  color: #663c00;
+  border-radius: 4px;
 }
 
 .btn-back,
@@ -59,42 +76,69 @@
 .barcode-label {
   border: 1px solid #e4e6ef;
   border-radius: 4px;
-  padding: 10px;
+  padding: 4px;
   background: white;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  min-height: 140px;
+  justify-content: space-between;
+  width: 50mm;
+  height: 35mm;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.label-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.label-item-code {
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: monospace;
+  color: #1e1e2d;
+}
+
+.label-brand {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #666;
+  letter-spacing: 1px;
 }
 
 .barcode-canvas {
   width: 100%;
-  max-width: 200px;
+  max-width: 45mm;
   height: auto;
-}
-
-.label-item-code {
-  font-size: 0.9rem;
-  font-weight: 700;
-  font-family: monospace;
-  color: #1e1e2d;
-  margin-top: 5px;
+  margin: 1mm 0;
 }
 
 .label-item-name {
-  font-size: 0.8rem;
-  color: #3f4254;
+  font-size: 0.58rem;
+  color: #1e1e2d;
   text-align: center;
-  margin-top: 3px;
-  line-height: 1.2;
+  line-height: 1.1;
+  font-weight: 500;
+  width: 100%;
+  margin: 0.3mm 0;
+  padding: 0;
+  min-height: 1.2em;
+  max-height: 2em;
 }
 
 .label-price {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: #1bc5bd;
-  margin-top: 5px;
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: #000;
+  letter-spacing: 0.5px;
+  width: 100%;
+  text-align: center;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
 }
 
 /* Print Styles */
@@ -152,46 +196,72 @@
 
   .barcode-label {
     border: 1px solid #000 !important;
-    padding: 3mm !important;
+    padding: 1mm !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
-    min-height: 40mm !important;
-    max-height: none !important;
+    width: 50mm !important;
+    height: 35mm !important;
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
-    justify-content: center !important;
+    justify-content: space-between !important;
     background: white !important;
-    margin: 0 0 5mm 0 !important;
+    margin: 0 !important;
     box-sizing: border-box !important;
+    position: relative !important;
+  }
+
+  .label-header {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: flex-start !important;
+  }
+
+  .label-item-code {
+    font-size: 9pt !important;
+    font-weight: 700 !important;
+    font-family: monospace !important;
+    color: #000 !important;
+  }
+
+  .label-brand {
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+    color: #000 !important;
+    letter-spacing: 1px !important;
   }
 
   .barcode-canvas {
     width: 100% !important;
-    max-width: 50mm !important;
+    max-width: 45mm !important;
     height: auto !important;
-  }
-
-  .label-item-code {
-    font-size: 10pt !important;
-    font-weight: bold !important;
-    margin-top: 2mm !important;
-    color: #000 !important;
+    margin: 0.5mm 0 !important;
   }
 
   .label-item-name {
-    font-size: 8pt !important;
-    margin-top: 1mm !important;
+    font-size: 6.5pt !important;
     text-align: center !important;
     color: #000 !important;
-    line-height: 1.2 !important;
+    line-height: 1.1 !important;
+    font-weight: 500 !important;
+    width: 100% !important;
+    margin: 0.2mm 0 !important;
+    padding: 0 !important;
+    min-height: 1.2em !important;
+    max-height: 2em !important;
   }
 
   .label-price {
-    font-size: 10pt !important;
-    font-weight: bold !important;
-    margin-top: 2mm !important;
+    font-size: 17pt !important;
+    font-weight: 900 !important;
     color: #000 !important;
+    width: 100% !important;
+    text-align: center !important;
+    letter-spacing: 0.5px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
   }
 
   @page {

@@ -17,10 +17,11 @@ function BarcodeSheet({ items, onClose }) {
           try {
             JsBarcode(canvas, item.item_code, {
               format: 'CODE128',
-              width: 2,
-              height: 50,
+              width: 1.5,
+              height: 22,
               displayValue: false,
-              margin: 5
+              fontSize: 12,
+              margin: 1
             });
           } catch (err) {
             console.error('Barcode generation failed:', err);
@@ -32,8 +33,12 @@ function BarcodeSheet({ items, onClose }) {
 
   const handlePrint = async () => {
     try {
-      // Use Electron's print method
-      await ipcRenderer.invoke('print-barcodes');
+      // Request PDF generation from Electron
+      const result = await ipcRenderer.invoke('print-barcodes-pdf');
+      if (!result.success) {
+        console.error('Print failed:', result.error);
+        alert('Print failed. Please try again.');
+      }
     } catch (err) {
       console.error('Print failed:', err);
       // Fallback to browser print
@@ -61,19 +66,25 @@ function BarcodeSheet({ items, onClose }) {
     <div className="barcode-sheet-container">
       <div className="print-controls no-print">
         <button onClick={onClose} className="btn-back">← Back to Selection</button>
-        <button onClick={handlePrint} className="btn-print-now">🖨️ Print Now</button>
+        <div className="print-info">
+          <p>� Clicking Print will generate a PDF that opens in your PDF viewer. From there, you can print with full access to all printer settings including paper size, orientation, and quality.</p>
+        </div>
+        <button onClick={handlePrint} className="btn-print-now">📄 Generate PDF to Print</button>
       </div>
 
       <div className="barcode-sheet">
         {labels.map((label) => (
           <div key={label.uniqueKey} className="barcode-label">
+            <div className="label-header">
+              <div className="label-item-code">{label.item_code}</div>
+              <div className="label-brand">ATG</div>
+            </div>
             <canvas
               ref={(el) => (barcodeRefs.current[label.uniqueKey] = el)}
               className="barcode-canvas"
             />
-            <div className="label-item-code">{label.item_code}</div>
             <div className="label-item-name">{label.item_name}</div>
-            <div className="label-price">Rs: {label.sale_rate}</div>
+            <div className="label-price">Rs:{label.sale_rate}</div>
           </div>
         ))}
       </div>

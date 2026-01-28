@@ -31,10 +31,6 @@ function BarcodePrint() {
 
   const handlePrint = () => {
     setShowPrintPreview(true);
-    // Delay to ensure component renders before printing
-    setTimeout(() => {
-      window.print();
-    }, 100);
   };
 
   const closePrintPreview = () => {

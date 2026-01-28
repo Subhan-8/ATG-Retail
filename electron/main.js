@@ -4,6 +4,9 @@ const fs = require('fs');
 const initSqlJs = require('sql.js');
 const bcrypt = require('bcryptjs');
 
+// Enable Chromium print preview instead of system dialog
+app.commandLine.appendSwitch('enable-print-preview');
+
 let mainWindow;
 let db;
 
@@ -157,6 +160,7 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
+      enablePreferredSizeMode: true
     },
   });
 
@@ -176,6 +180,18 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  // Disable Electron's print dialog interception to avoid crashes
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    // Don't prevent default - let browser handle print natively
+  });
+
+  // Override print to use PDF generation instead to avoid Windows print dialog crash
+  mainWindow.webContents.on('new-window', (event, url) => {
+    if (url.startsWith('file://') && url.includes('print')) {
+      event.preventDefault();
+    }
+  });
 }
 
 app.whenReady().then(async () => {
@@ -197,17 +213,44 @@ app.on('window-all-closed', () => {
   }
 });
 
-// Print barcode handler
-ipcMain.handle('print-barcodes', async () => {
+// Print barcode handler - use PDF to avoid Windows print dialog crash
+ipcMain.handle('print-barcodes-pdf', async () => {
   try {
     if (mainWindow) {
-      await mainWindow.webContents.print({
-        silent: false,
+      // Generate PDF instead of showing print dialog
+      const data = await mainWindow.webContents.printToPDF({
         printBackground: true,
-        margins: {
-          marginType: 'printableArea'
-        }
+        marginsType: 1, // No margins
+        pageSize: 'A4',
+        landscape: false
       });
+      
+      // Save PDF to temp location
+      const tempPath = path.join(app.getPath('temp'), `barcodes_${Date.now()}.pdf`);
+      fs.writeFileSync(tempPath, data);
+      
+      // Open PDF in Chrome
+      const { exec } = require('child_process');
+      const chromePaths = [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+        path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe')
+      ];
+      
+      let chromeFound = false;
+      for (const chromePath of chromePaths) {
+        if (fs.existsSync(chromePath)) {
+          exec(`"${chromePath}" "${tempPath}"`);
+          chromeFound = true;
+          break;
+        }
+      }
+      
+      // Fallback to default if Chrome not found
+      if (!chromeFound) {
+        require('electron').shell.openPath(tempPath);
+      }
+      
       return { success: true };
     }
     return { success: false, error: 'No window found' };
