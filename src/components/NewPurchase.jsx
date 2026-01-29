@@ -20,6 +20,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const passwordInputRef = React.useRef(null);
+  
+  // Refs for table input navigation
+  const itemNoRefs = React.useRef({});
+  const quantityRefs = React.useRef({});
+  const rateRefs = React.useRef({});
 
   useEffect(() => {
     loadProducts();
@@ -127,6 +132,66 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
 
   // Handle Enter key in item fields
   const handleItemKeyDown = (e, index) => {
+    // Prevent arrow keys from changing number values
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const currentField = e.target;
+      const itemId = items[index].id;
+      const isItemNoField = currentField === itemNoRefs.current[itemId];
+      const isQuantityField = currentField === quantityRefs.current[itemId];
+      const isRateField = currentField === rateRefs.current[itemId];
+      
+      // Handle Up/Down navigation
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        
+        let targetIndex = index;
+        
+        if (e.key === 'ArrowUp') {
+          targetIndex = Math.max(0, index - 1);
+        } else if (e.key === 'ArrowDown') {
+          targetIndex = Math.min(items.length - 1, index + 1);
+        }
+        
+        if (targetIndex !== index) {
+          const targetId = items[targetIndex].id;
+          
+          // Move to same field in different row
+          if (isItemNoField) {
+            itemNoRefs.current[targetId]?.focus();
+          } else if (isQuantityField) {
+            quantityRefs.current[targetId]?.focus();
+          } else if (isRateField) {
+            rateRefs.current[targetId]?.focus();
+          }
+        }
+        return;
+      }
+      
+      // Handle Left/Right navigation
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        // Only navigate if at the edge of the input
+        const cursorAtStart = currentField.selectionStart === 0;
+        const cursorAtEnd = currentField.selectionStart === currentField.value.length;
+        
+        if (e.key === 'ArrowLeft' && cursorAtStart) {
+          e.preventDefault();
+          if (isRateField) {
+            quantityRefs.current[itemId]?.focus();
+          } else if (isQuantityField) {
+            itemNoRefs.current[itemId]?.focus();
+          }
+        } else if (e.key === 'ArrowRight' && cursorAtEnd) {
+          e.preventDefault();
+          if (isItemNoField) {
+            quantityRefs.current[itemId]?.focus();
+          } else if (isQuantityField) {
+            rateRefs.current[itemId]?.focus();
+          }
+        }
+      }
+      return;
+    }
+    
     // If Enter pressed on last item's last visible fields, add new row
     if (e.key === 'Enter' && index === items.length - 1) {
       e.preventDefault();
@@ -446,6 +511,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                   <tr key={item.id}>
                     <td>
                       <input 
+                        ref={(el) => (itemNoRefs.current[item.id] = el)}
                         type="text"
                         value={item.itemNo || ''}
                         onChange={(e) => updateItem(item.id, 'itemNo', e.target.value)}
@@ -454,6 +520,8 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             e.target.blur(); 
+                          } else {
+                            handleItemKeyDown(e, index);
                           }
                         }}
                         placeholder="Scan/Type"
@@ -473,22 +541,26 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                     </td>
                     <td>
                       <input 
+                        ref={(el) => (quantityRefs.current[item.id] = el)}
                         type="text"
                         inputMode="numeric"
                         value={item.quantity}
                         onChange={(e) => updateItem(item.id, 'quantity', e.target.value.replace(/[^\d.]/g, ''))}
                         onKeyDown={(e) => handleItemKeyDown(e, index)}
+                        onWheel={(e) => e.target.blur()}
                         placeholder="1"
                         className="form-input center-text"
                       />
                     </td>
                     <td>
                       <input 
+                        ref={(el) => (rateRefs.current[item.id] = el)}
                         type="text"
                         inputMode="numeric"
                         value={item.rate}
                         onChange={(e) => updateItem(item.id, 'rate', e.target.value.replace(/[^\d.]/g, ''))}
                         onKeyDown={(e) => handleItemKeyDown(e, index)}
+                        onWheel={(e) => e.target.blur()}
                         placeholder="0"
                         className="form-input center-text"
                       />

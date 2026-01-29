@@ -23,56 +23,16 @@ function NewItemForm() {
       '24-26-28': ['24', '26', '28'],
       '30-32-34': ['30', '32', '34']
     }
+    ,
+    'SALE': {
+      'S-M-L': ['S', 'M', 'L']
+    }
   };
 
   const [category, setCategory] = useState('Boy');
   const [sizeRange, setSizeRange] = useState('S-M-L');
   const [sizes, setSizes] = useState(['S', 'M', 'L']);
   const [packingQuantity, setPackingQuantity] = useState(6);
-  
-  // Update sizes when category or range changes
-  useEffect(() => {
-    // If packing changes to 4/8 and current range is invalid, reset to allowed
-    if ((packingQuantity === 4 || packingQuantity === 8) && !['Zero', '1-2', '2-3'].includes(sizeRange)) {
-        setSizeRange('Zero');
-        return; // Next render will process the sizeRange change
-    }
-
-    if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
-      const newSizes = SIZE_CONFIG[category][sizeRange];
-      setSizes(newSizes);
-      // Reset rate fields when sizes change
-      setSaleRates({});
-      
-      // Set default margin percentages based on size names and category
-      const defaultMargins = {};
-      newSizes.forEach(size => {
-        // Specific rules per size and category
-        if (size === 'Zero' || size === '1' || size === 'S' || size === '18' || size === '24' || size === '30') {
-          defaultMargins[size] = 10;
-        } else if (size === '2' || size === 'M' || size === '26' || size === '32') {
-          defaultMargins[size] = 20;
-        } else if (size === '3' || size === 'L' || size === '28' || size === '34') {
-          defaultMargins[size] = 30;
-        } else if (size === '20') {
-          // 20 for boys = 10%, 20 for girls = 20%
-          defaultMargins[size] = category === 'Boy' ? 10 : 20;
-        } else if (size === '22') {
-          // 22 for boys = 20%, 22 for girls = 30%
-          defaultMargins[size] = category === 'Boy' ? 20 : 30;
-        } else {
-          defaultMargins[size] = 20; // default fallback
-        }
-      });
-      setMarginPercentages(defaultMargins);
-    } else {
-      // Fallback if range doesn't exist in new category
-      const firstRange = Object.keys(SIZE_CONFIG[category])[0];
-      setSizeRange(firstRange);
-      setSizes(SIZE_CONFIG[category][firstRange]);
-    }
-  }, [category, sizeRange, packingQuantity]); // Added packingQuantity dep
-
   const [itemNo, setItemNo] = useState('Loading...');
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
@@ -84,12 +44,79 @@ function NewItemForm() {
   const [photoPreview, setPhotoPreview] = useState(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [showProfitSheet, setShowProfitSheet] = useState(false);
+  const [profitSheet, setProfitSheet] = useState({ Boy: {}, Girl: {} });
+  const [profitSheetStatus, setProfitSheetStatus] = useState('');
   const fileInputRef = React.useRef(null);
+  const purchaseRateRef = React.useRef(null);
+  
+  // Update sizes when category or range changes
+  useEffect(() => {
+    // Enforce SALE rules: only packing 6 and size range S-M-L
+    if (category === 'SALE') {
+      if (packingQuantity !== 6) setPackingQuantity(6);
+      if (sizeRange !== 'S-M-L') setSizeRange('S-M-L');
+      // continue to apply sizes below
+    }
+
+    // If packing changes to 4/8 and current range is invalid, reset to allowed
+    if ((packingQuantity === 4 || packingQuantity === 8) && !['Zero', '1-2', '2-3'].includes(sizeRange)) {
+      setSizeRange('Zero');
+      return; // Next render will process the sizeRange change
+    }
+
+    if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
+      const newSizes = SIZE_CONFIG[category][sizeRange];
+      setSizes(newSizes);
+      // Reset rate fields when sizes change
+      setSaleRates({});
+      
+      // Set margin percentages from profit sheet (or fallback to default)
+      const defaultMargins = {};
+      newSizes.forEach(size => {
+        // Pull from profit sheet if available
+        if (profitSheet[category] && profitSheet[category][size]) {
+          defaultMargins[size] = profitSheet[category][size].percent || 0;
+        } else {
+          // Fallback to hardcoded defaults if profit sheet not loaded yet
+          if (size === 'Zero' || size === '1' || size === 'S' || size === '18' || size === '24' || size === '30') {
+            defaultMargins[size] = 10;
+          } else if (size === '2' || size === 'M' || size === '26' || size === '32') {
+            defaultMargins[size] = 20;
+          } else if (size === '3' || size === 'L' || size === '28' || size === '34') {
+            defaultMargins[size] = 30;
+          } else if (size === '20') {
+            defaultMargins[size] = category === 'Boy' ? 10 : 20;
+          } else if (size === '22') {
+            defaultMargins[size] = category === 'Boy' ? 20 : 30;
+          } else {
+            defaultMargins[size] = 20;
+          }
+        }
+      });
+      setMarginPercentages(defaultMargins);
+    } else {
+      // Fallback if range doesn't exist in new category
+      const firstRange = Object.keys(SIZE_CONFIG[category])[0];
+      setSizeRange(firstRange);
+      setSizes(SIZE_CONFIG[category][firstRange]);
+    }
+  }, [category, sizeRange, packingQuantity, profitSheet]); // Added profitSheet dep
 
   // Load next item number on mount
   useEffect(() => {
     loadNextItemNo();
+    loadProfitSheet();
   }, []);
+
+  // If category is SALE, set default sale rates for S/M/L
+  useEffect(() => {
+    if (category === 'SALE') {
+      setSaleRates({ S: '400', M: '450', L: '500' });
+      // Set conservative/default margins (not used for SALE auto calc)
+      setMarginPercentages({ S: 0, M: 0, L: 0 });
+    }
+  }, [category, sizes]);
 
   const loadNextItemNo = async () => {
     try {
@@ -105,7 +132,104 @@ function NewItemForm() {
     }
   };
 
+  const loadProfitSheet = async () => {
+    try {
+      const rows = await ipcRenderer.invoke('get-profit-sheet');
+      const map = { Boy: {}, Girl: {} };
+      
+      // Load saved values
+      rows.forEach(r => {
+        if (!map[r.category]) map[r.category] = {};
+        map[r.category][r.size] = { percent: r.percent, rs: r.rs };
+      });
+
+      // Define all sizes and populate with defaults from current code logic
+      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', '20', '22'];
+      const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
+      
+      boySizes.forEach(size => {
+        if (!map.Boy[size]) {
+          // Apply same logic as in useEffect for default margins
+          let defaultPercent = 20;
+          if (size === 'Zero' || size === '1' || size === 'S') defaultPercent = 10;
+          else if (size === '2' || size === 'M') defaultPercent = 20;
+          else if (size === '3' || size === 'L') defaultPercent = 30;
+          else if (size === '20') defaultPercent = 10;
+          else if (size === '22') defaultPercent = 20;
+          map.Boy[size] = { percent: defaultPercent, rs: 0 };
+        }
+      });
+
+      girlSizes.forEach(size => {
+        if (!map.Girl[size]) {
+          let defaultPercent = 20;
+          if (size === 'Zero' || size === '1' || size === '18' || size === '24' || size === '30') defaultPercent = 10;
+          else if (size === '2' || size === '26' || size === '32') defaultPercent = 20;
+          else if (size === '3' || size === '28' || size === '34') defaultPercent = 30;
+          else if (size === '20') defaultPercent = 20;
+          else if (size === '22') defaultPercent = 30;
+          map.Girl[size] = { percent: defaultPercent, rs: 0 };
+        }
+      });
+
+      setProfitSheet(map);
+    } catch (error) {
+      console.error('Failed to load profit sheet:', error);
+    }
+  };
+
+  const handleProfitSheetChange = (category, size, field, value) => {
+    setProfitSheet(prev => ({
+      ...prev,
+      [category]: {
+        ...prev[category],
+        [size]: {
+          ...prev[category][size],
+          [field]: value
+        }
+      }
+    }));
+  };
+
+  const handleSaveProfitSheet = async () => {
+    try {
+      const payload = [];
+      Object.keys(profitSheet).forEach(category => {
+        Object.keys(profitSheet[category]).forEach(size => {
+          const e = profitSheet[category][size];
+          payload.push({ category, size, percent: parseFloat(e.percent) || 0, rs: parseFloat(e.rs) || 0 });
+        });
+      });
+
+      console.log('Saving profit sheet:', payload);
+      setProfitSheetStatus('Saving...');
+      const res = await ipcRenderer.invoke('save-profit-sheet', payload);
+      console.log('Save response:', res);
+      
+      if (res && res.success) {
+        setProfitSheetStatus('✅ Saved Successfully');
+        setTimeout(() => setProfitSheetStatus(''), 3000);
+      } else {
+        setProfitSheetStatus(`❌ Error: ${res?.error || 'unknown'}`);
+        setTimeout(() => setProfitSheetStatus(''), 4000);
+      }
+    } catch (error) {
+      console.error('Error saving profit sheet:', error);
+      setProfitSheetStatus(`❌ Error: ${error.message}`);
+      setTimeout(() => setProfitSheetStatus(''), 4000);
+    }
+  };
+
   const getGeneratedVariants = () => {
+    // Special-case SALE category: exactly 3 variants with fixed suffixes A/B/C
+    if (category === 'SALE') {
+      return [
+        { size: 'S', id: `S-0`, value: `S+${description || 'DESC'} A`, letter: 'A', itemNoSuffix: 'A' },
+        { size: 'M', id: `M-0`, value: `M+${description || 'DESC'} B`, letter: 'B', itemNoSuffix: 'B' },
+        { size: 'L', id: `L-0`, value: `L+${description || 'DESC'} C`, letter: 'C', itemNoSuffix: 'C' }
+      ];
+    }
+
     const variants = [];
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     let globalIndex = 0;
@@ -121,8 +245,8 @@ function NewItemForm() {
       
       for (let i = 0; i < countForThisSize; i++) {
         const letter = letters[globalIndex] || '?';
-        // Naming Format: "20 Cotton Suit A"
-        const name = `${size} ${description || 'DESC'} ${letter}`;
+        // Naming Format: "20+Cotton Suit A"
+        const name = `${size}+${description || 'DESC'} ${letter}`;
         
         variants.push({
           size,
@@ -156,6 +280,8 @@ function NewItemForm() {
 
   // Auto-calculate sale rates dynamically when purchase rate or margins change
   useEffect(() => {
+    // Do not auto-calculate sale rates for SALE category (they are fixed)
+    if (category === 'SALE') return;
     if (!purchaseRate || sizes.length === 0) return;
 
     const baseRate = parseFloat(purchaseRate);
@@ -166,13 +292,20 @@ function NewItemForm() {
     sizes.forEach(size => {
       const margin = parseFloat(marginPercentages[size] || 20);
       const calculated = baseRate * (1 + margin / 100);
+      
+      // Add RS value from profit sheet if available
+      let rsAddition = 0;
+      if (profitSheet[category] && profitSheet[category][size]) {
+        rsAddition = parseFloat(profitSheet[category][size].rs || 0);
+      }
+      
       // Round to nearest 10
-      const rounded = Math.round(calculated / 10) * 10;
+      const rounded = Math.round((calculated + rsAddition) / 10) * 10;
       newSaleRates[size] = String(rounded);
     });
 
     setSaleRates(newSaleRates);
-  }, [purchaseRate, marginPercentages, sizes]);
+  }, [purchaseRate, marginPercentages, sizes, category, profitSheet]);
 
   // Handle photo upload
   const handlePhotoUpload = (e) => {
@@ -212,6 +345,16 @@ function NewItemForm() {
       setSuccessMsg('❌ Please fill in all required fields');
       setTimeout(() => setSuccessMsg(''), 3000);
       return;
+    }
+
+    // For SALE category, purchase rate must be less than 400
+    if (category === 'SALE') {
+      const pVal = parseFloat(purchaseRate);
+      if (isNaN(pVal) || pVal >= 400) {
+        setSuccessMsg('❌ For SALE category, Purchase Rate must be less than 400');
+        setTimeout(() => setSuccessMsg(''), 4000);
+        return;
+      }
     }
 
     // Validate that Sale Rate is not less than Purchase Rate
@@ -275,12 +418,24 @@ function NewItemForm() {
   };
 
   const handleReset = () => {
+    // Keep category, sizeRange, and packingQuantity from previous entry
     setDescription('');
     setPurchaseRate('');
     setSaleRates({});
     setPhotoFile(null);
     setPhotoPreview(null);
+    setShowProfitSheet(false); // Close profit sheet on reset
     loadNextItemNo();
+    // Focus purchase rate field after reset
+    setTimeout(() => purchaseRateRef.current?.focus(), 100);
+  };
+
+  // Handle Enter key to move to next field
+  const handleEnterKey = (e, nextFieldCallback) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (nextFieldCallback) nextFieldCallback();
+    }
   };
 
   // Add Keyboard Shortcut: Ctrl+S to save
@@ -288,12 +443,19 @@ function NewItemForm() {
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSubmit(e);
+        if (showProfitSheet) {
+          // Save profit sheet and close modal immediately
+          handleSaveProfitSheet();
+          setShowProfitSheet(false);
+        } else {
+          // Save item
+          handleSubmit(e);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSubmit]);
+  }, [handleSubmit, showProfitSheet]);
 
   return (
     <div className="new-item-dashboard">
@@ -303,6 +465,14 @@ function NewItemForm() {
           {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
         </div>
         <div className="header-actions">
+          <button 
+            type="button" 
+            onClick={() => setShowProfitSheet(true)} 
+            className="btn btn-secondary sm"
+            style={{marginRight: '8px'}}
+          >
+            📊 Profit Sheet
+          </button>
           <button type="button" onClick={handleReset} className="btn btn-secondary sm" disabled={isSubmitting}>
             Reset
           </button>
@@ -329,6 +499,7 @@ function NewItemForm() {
                 >
                   <option value="Boy">Boy</option>
                   <option value="Girl">Girl</option>
+                  <option value="SALE">SALE</option>
                 </select>
               </div>
               <div className="form-group span-half">
@@ -370,18 +541,22 @@ function NewItemForm() {
                   onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
                   className="form-input"
                 >
-                  {PACKING_OPTIONS.map(qty => (
-                    <option key={qty} value={qty}>{qty}</option>
-                  ))}
+                  {PACKING_OPTIONS
+                    .filter(qty => (category === 'SALE' ? qty === 6 : true))
+                    .map(qty => (
+                      <option key={qty} value={qty}>{qty}</option>
+                    ))}
                 </select>
               </div>
               <div className="form-group span-half">
                 <label>Purchase Rate (PKR)</label>
                 <input 
+                  ref={purchaseRateRef}
                   type="text" 
                   inputMode="numeric"
                   value={purchaseRate}
                   onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(e) => handleEnterKey(e, () => document.querySelector('input[placeholder="Enter product name (e.g. Cotton Suit)..."]')?.focus())}
                   placeholder="0"
                   className="form-input"
                   required
@@ -395,13 +570,18 @@ function NewItemForm() {
                   type="text" 
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
+                  onKeyDown={(e) => handleEnterKey(e, () => {
+                    const firstSaleRateInput = document.querySelector('.sale-rates-compact input');
+                    if (firstSaleRateInput) firstSaleRateInput.focus();
+                  })}
                   placeholder="Enter product name (e.g. Cotton Suit)..."
                   className="form-input"
                   required
                 />
               </div>
 
-              {/* Margin Calculator Panel */}
+              {/* Margin Calculator Panel - Hidden since Profit Sheet is now used */}
+              {/* 
               <div className="form-group span-full">
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px'}}>
                   <label style={{margin: 0}}>Profit Margin (%) - Auto-calculates Sale Rates</label>
@@ -432,17 +612,31 @@ function NewItemForm() {
                   </div>
                 )}
               </div>
+              */}
 
               <div className="form-group span-full">
                 <label>Sale Rates (PKR)</label>
                 <div className="sale-rates-compact" style={{ display: 'flex', gap: '8px' }}>
-                  {sizes.map(size => (
+                  {sizes.map((size, index) => (
                     <div key={size} style={{ flex: 1 }}>
                       <input 
                         type="text" 
                         inputMode="numeric"
                         value={saleRates[size] || ''}
                         onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (index === sizes.length - 1) {
+                              // Last sale rate field - submit the form
+                              handleSubmit(e);
+                            } else {
+                              // Move to next sale rate field
+                              const inputs = document.querySelectorAll('.sale-rates-compact input');
+                              if (inputs[index + 1]) inputs[index + 1].focus();
+                            }
+                          }
+                        }}
                         placeholder={size}
                         className="form-input center-text"
                         title={`Sale Rate for ${size}`}
@@ -550,6 +744,228 @@ function NewItemForm() {
               ✕
             </button>
             <img src={photoPreview} alt="Full preview" className="photo-modal-image" />
+          </div>
+        </div>
+      )}
+
+      {/* Profit Sheet Modal */}
+      {showProfitSheet && (
+        <div 
+          className="photo-modal-overlay" 
+          style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+          onClick={() => setShowProfitSheet(false)}
+        >
+          <div 
+            style={{
+              background: '#fff',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '900px',
+              width: '90%',
+              maxHeight: '85vh',
+              overflow: 'auto',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+              position: 'relative'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button 
+              className="photo-modal-close"
+              onClick={() => setShowProfitSheet(false)}
+              style={{ position: 'absolute', top: '16px', right: '16px' }}
+            >
+              ✕
+            </button>
+            
+            <h3 style={{ margin: '0 0 20px 0', fontSize: '1.3rem', fontWeight: '600' }}>📊 Profit Sheet - Default Margins</h3>
+            
+            <div style={{ display: 'flex', gap: '20px', marginBottom: '20px' }}>
+              <div style={{ flex: 1 }}>
+                <h4 style={{ fontSize: '1rem', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Boy Sizes</h4>
+                <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse', border: '1px solid #e0e0e0' }}>
+                  <thead>
+                    <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd' }}>
+                      <th style={{ padding: '10px', textAlign: 'left', fontWeight: '600' }}>Size</th>
+                      <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>% Margin</th>
+                      <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>+ RS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.keys(profitSheet.Boy || {}).map(size => (
+                      <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                        <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
+                        <td style={{ padding: '6px' }}>
+                          <input
+                            type="number"
+                            value={profitSheet.Boy[size]?.percent ?? 0}
+                            onChange={(e) => handleProfitSheetChange('Boy', size, 'percent', e.target.value)}
+                            onWheel={(e) => e.target.blur()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                e.preventDefault();
+                                e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowLeft') {
+                                e.preventDefault();
+                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const prevRow = currentRow?.previousElementSibling;
+                                prevRow?.querySelector('td:nth-child(2) input')?.focus();
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                              }
+                            }}
+                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '6px' }}>
+                          <input
+                            type="number"
+                            value={profitSheet.Boy[size]?.rs ?? 0}
+                            onChange={(e) => handleProfitSheetChange('Boy', size, 'rs', e.target.value)}
+                            onWheel={(e) => e.target.blur()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                              } else if (e.key === 'ArrowLeft') {
+                                e.preventDefault();
+                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const prevRow = currentRow?.previousElementSibling;
+                                prevRow?.querySelector('td:nth-child(3) input')?.focus();
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(3) input')?.focus();
+                              }
+                            }}
+                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ flex: 1 }}>
+                <h4 style={{ fontSize: '1rem', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Girl Sizes</h4>
+                <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse', border: '1px solid #e0e0e0' }}>
+                  <thead>
+                    <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd' }}>
+                      <th style={{ padding: '10px', textAlign: 'left', fontWeight: '600' }}>Size</th>
+                      <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>% Margin</th>
+                      <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>+ RS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.keys(profitSheet.Girl || {}).map(size => (
+                      <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                        <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
+                        <td style={{ padding: '6px' }}>
+                          <input
+                            type="number"
+                            value={profitSheet.Girl[size]?.percent ?? 0}
+                            onChange={(e) => handleProfitSheetChange('Girl', size, 'percent', e.target.value)}
+                            onWheel={(e) => e.target.blur()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                e.preventDefault();
+                                e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowLeft') {
+                                e.preventDefault();
+                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const prevRow = currentRow?.previousElementSibling;
+                                prevRow?.querySelector('td:nth-child(2) input')?.focus();
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                              }
+                            }}
+                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                          />
+                        </td>
+                        <td style={{ padding: '6px' }}>
+                          <input
+                            type="number"
+                            value={profitSheet.Girl[size]?.rs ?? 0}
+                            onChange={(e) => handleProfitSheetChange('Girl', size, 'rs', e.target.value)}
+                            onWheel={(e) => e.target.blur()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                              } else if (e.key === 'ArrowLeft') {
+                                e.preventDefault();
+                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const prevRow = currentRow?.previousElementSibling;
+                                prevRow?.querySelector('td:nth-child(3) input')?.focus();
+                              } else if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                const currentRow = e.target.closest('tr');
+                                const nextRow = currentRow?.nextElementSibling;
+                                nextRow?.querySelector('td:nth-child(3) input')?.focus();
+                              }
+                            }}
+                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            
+            <div style={{ background: '#f9f9f9', padding: '12px', borderRadius: '6px', marginBottom: '16px' }}>
+              <p style={{ fontSize: '0.85rem', color: '#666', margin: 0 }}>
+                💡 These are the default profit margins for each size. When you change category/size range, the form will auto-populate margins from this sheet.
+              </p>
+            </div>
+            
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.9rem', color: profitSheetStatus.includes('✅') ? '#4caf50' : profitSheetStatus.includes('❌') ? '#f44336' : '#666', fontWeight: '500' }}>
+                {profitSheetStatus}
+              </span>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button 
+                  onClick={() => setShowProfitSheet(false)} 
+                  className="btn btn-secondary"
+                  style={{ padding: '10px 20px' }}
+                >
+                  Close
+                </button>
+                <button 
+                  onClick={() => {
+                    handleSaveProfitSheet();
+                    setShowProfitSheet(false);
+                  }} 
+                  className="btn btn-primary"
+                  style={{ padding: '10px 20px' }}
+                >
+                  💾 Save Profit Sheet
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

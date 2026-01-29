@@ -84,7 +84,10 @@ function BarcodeSheet({ items, onClose }) {
               className="barcode-canvas"
             />
             <div className="label-item-name">{label.item_name}</div>
-            <div className="label-price">Rs:{label.sale_rate}</div>
+            <div className="label-footer">
+              <div className="label-size">{label.size}</div>
+              <div className="label-price">Rs:{label.sale_rate}</div>
+            </div>
           </div>
         ))}
       </div>

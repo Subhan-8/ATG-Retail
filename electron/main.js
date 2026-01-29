@@ -135,6 +135,18 @@ async function initDatabase() {
     );
   `);
 
+  // Create profit_sheet table for storing persistent profit percentages and fixed RS values
+  db.run(`
+    CREATE TABLE IF NOT EXISTS profit_sheet (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL,
+      size TEXT NOT NULL,
+      percent REAL DEFAULT 0,
+      rs REAL DEFAULT 0,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   // Add item_code column to purchase_items if missing
   const piColumns = db.exec("PRAGMA table_info(purchase_items);");
   const hasItemCode = Array.isArray(piColumns) && piColumns.length > 0 && piColumns[0].values.some((row) => row[1] === 'item_code');
@@ -540,15 +552,16 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
     const result = [];
     for (const item of items) {
       let saleRate = 0;
+      let itemSize = '';
       
       if (item.product_id && item.item_code) {
         // Extract variant letter from item_code (e.g., "1A" -> "A", "7B" -> "B")
         const variantLetter = item.item_code.replace(/[0-9]/g, '').trim();
         
         if (variantLetter) {
-          // Find the variant sale rate
+          // Find the variant sale rate and size
           const variantStmt = db.prepare(`
-            SELECT sale_rate 
+            SELECT sale_rate, size
             FROM product_variants 
             WHERE product_id = $pid AND label = $label
             LIMIT 1
@@ -558,6 +571,7 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
           if (variantStmt.step()) {
             const variantData = variantStmt.getAsObject();
             saleRate = variantData.sale_rate || 0;
+            itemSize = variantData.size || '';
           }
           variantStmt.free();
         }
@@ -567,7 +581,8 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
         item_code: item.item_code || '-',
         item_name: item.item_description || 'Unknown',
         quantity: item.quantity || 0,
-        sale_rate: saleRate
+        sale_rate: saleRate,
+        size: itemSize
       });
     }
     
@@ -673,5 +688,37 @@ ipcMain.handle('check-auth', async (event) => {
     return { hasUsers };
   } catch (error) {
     return { hasUsers: false };
+  }
+});
+
+// Profit sheet handlers
+ipcMain.handle('get-profit-sheet', async () => {
+  try {
+    const result = db.exec('SELECT category, size, percent, rs FROM profit_sheet');
+    if (result.length === 0) return [];
+    const rows = result[0].values.map(r => ({ category: r[0], size: r[1], percent: r[2], rs: r[3] }));
+    return rows;
+  } catch (error) {
+    console.error('Error fetching profit sheet:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('save-profit-sheet', async (event, entries) => {
+  try {
+    // Replace existing profit sheet entries with provided ones
+    db.run('DELETE FROM profit_sheet');
+
+    const insertStmt = db.prepare('INSERT INTO profit_sheet (category, size, percent, rs, updated_at) VALUES ($c, $s, $p, $r, datetime(\'now\'))');
+    for (const e of entries) {
+      insertStmt.run({ $c: e.category, $s: e.size, $p: parseFloat(e.percent) || 0, $r: parseFloat(e.rs) || 0 });
+    }
+    insertStmt.free();
+
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving profit sheet:', error);
+    return { success: false, error: error.message };
   }
 });

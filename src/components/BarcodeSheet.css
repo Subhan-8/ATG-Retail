@@ -96,8 +96,8 @@
 }
 
 .label-item-code {
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 1rem;
+  font-weight: 900;
   font-family: monospace;
   color: #1e1e2d;
 }
@@ -117,11 +117,11 @@
 }
 
 .label-item-name {
-  font-size: 0.58rem;
+  font-size: 0.68rem;
   color: #1e1e2d;
   text-align: center;
   line-height: 1.1;
-  font-weight: 500;
+  font-weight: 700;
   width: 100%;
   margin: 0.3mm 0;
   padding: 0;
@@ -129,15 +129,28 @@
   max-height: 2em;
 }
 
+.label-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 2mm;
+  padding: 0 1mm;
+}
+
+.label-size {
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: #000;
+  letter-spacing: 0.5px;
+  line-height: 1;
+}
+
 .label-price {
   font-size: 1.5rem;
   font-weight: 900;
   color: #000;
   letter-spacing: 0.5px;
-  width: 100%;
-  text-align: center;
-  margin: 0;
-  padding: 0;
   line-height: 1;
 }
 
@@ -219,8 +232,8 @@
   }
 
   .label-item-code {
-    font-size: 9pt !important;
-    font-weight: 700 !important;
+    font-size: 11pt !important;
+    font-weight: 900 !important;
     font-family: monospace !important;
     color: #000 !important;
   }
@@ -240,11 +253,11 @@
   }
 
   .label-item-name {
-    font-size: 6.5pt !important;
+    font-size: 7pt !important;
     text-align: center !important;
     color: #000 !important;
     line-height: 1.1 !important;
-    font-weight: 500 !important;
+    font-weight: 700 !important;
     width: 100% !important;
     margin: 0.2mm 0 !important;
     padding: 0 !important;
@@ -252,15 +265,28 @@
     max-height: 2em !important;
   }
 
+  .label-footer {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    width: 100% !important;
+    gap: 2mm !important;
+    padding: 0 1mm !important;
+  }
+
+  .label-size {
+    font-size: 17pt !important;
+    font-weight: 900 !important;
+    color: #000 !important;
+    letter-spacing: 0.5px !important;
+    line-height: 1 !important;
+  }
+
   .label-price {
     font-size: 17pt !important;
     font-weight: 900 !important;
     color: #000 !important;
-    width: 100% !important;
-    text-align: center !important;
     letter-spacing: 0.5px !important;
-    margin: 0 !important;
-    padding: 0 !important;
     line-height: 1 !important;
   }
 
