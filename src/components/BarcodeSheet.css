@@ -100,6 +100,8 @@
   font-weight: 900;
   font-family: monospace;
   color: #1e1e2d;
+  -webkit-text-stroke: 0.3px #1e1e2d;
+  text-stroke: 0.3px #1e1e2d;
 }
 
 .label-brand {
@@ -117,11 +119,11 @@
 }
 
 .label-item-name {
-  font-size: 0.68rem;
+  font-size: 0.85rem;
   color: #1e1e2d;
   text-align: center;
   line-height: 1.1;
-  font-weight: 700;
+  font-weight: 900;
   width: 100%;
   margin: 0.3mm 0;
   padding: 0;
@@ -236,6 +238,8 @@
     font-weight: 900 !important;
     font-family: monospace !important;
     color: #000 !important;
+    -webkit-text-stroke: 0.3px #000 !important;
+    text-stroke: 0.3px #000 !important;
   }
 
   .label-brand {
@@ -253,11 +257,11 @@
   }
 
   .label-item-name {
-    font-size: 7pt !important;
+    font-size: 9pt !important;
     text-align: center !important;
     color: #000 !important;
     line-height: 1.1 !important;
-    font-weight: 700 !important;
+    font-weight: 900 !important;
     width: 100% !important;
     margin: 0.2mm 0 !important;
     padding: 0 !important;

@@ -31,16 +31,12 @@ function ProductDetails({ product, onBack }) {
   return (
     <div className="product-details-dashboard">
       <div className="dashboard-header">
-        <div className="header-left">
-          <button onClick={onBack} className="btn-back">⬅</button>
-          <div className="header-titles">
-            <h2 className="title">{product.description}</h2>
-            <div className="subtitle-badge">Item #{product.item_no}</div>
-          </div>
+        <button onClick={onBack} className="btn-back">⬅</button>
+        <div className="header-content">
+          <h2 className="title">{product.description}</h2>
+          <div className="subtitle-badge">Item #{product.item_no}</div>
         </div>
-        <div className="header-actions">
-           <span className="date-badge">Added: {new Date(product.created_at).toLocaleDateString()}</span>
-        </div>
+        <span className="date-badge">Added: {new Date(product.created_at).toLocaleDateString()}</span>
       </div>
 
       <div className="details-grid">

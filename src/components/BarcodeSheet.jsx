@@ -17,11 +17,11 @@ function BarcodeSheet({ items, onClose }) {
           try {
             JsBarcode(canvas, item.item_code, {
               format: 'CODE128',
-              width: 1.5,
-              height: 22,
+              width: 1,
+              height: 18,
               displayValue: false,
               fontSize: 12,
-              margin: 1
+              margin: 0
             });
           } catch (err) {
             console.error('Barcode generation failed:', err);

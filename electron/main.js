@@ -153,6 +153,38 @@ async function initDatabase() {
   if (!hasItemCode) {
     db.run('ALTER TABLE purchase_items ADD COLUMN item_code TEXT;');
   }
+
+  // Create sales table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sales (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_date DATE NOT NULL,
+      invoice_no TEXT,
+      customer_name TEXT,
+      total_amount REAL NOT NULL,
+      payment_method TEXT DEFAULT 'Cash',
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Create sale_items table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sale_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id INTEGER NOT NULL,
+      product_id INTEGER,
+      item_code TEXT NOT NULL,
+      item_description TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      sale_rate REAL NOT NULL,
+      purchase_rate REAL NOT NULL,
+      amount REAL NOT NULL,
+      profit REAL NOT NULL,
+      FOREIGN KEY (sale_id) REFERENCES sales(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+  `);
   
   // Save database
   saveDatabase();
@@ -691,6 +723,71 @@ ipcMain.handle('check-auth', async (event) => {
   }
 });
 
+// Stock tracking handler - get current stock levels
+ipcMain.handle('get-stock-levels', async () => {
+  try {
+    // Get all product variants with their purchase and sale quantities
+    const query = `
+      SELECT 
+        p.id as product_id,
+        p.item_no,
+        p.description,
+        p.category,
+        p.size_range,
+        pv.id as variant_id,
+        pv.size,
+        pv.label,
+        pv.value as variant_name,
+        pv.sale_rate,
+        COALESCE(purchases.total_purchased, 0) as total_purchased,
+        COALESCE(sales.total_sold, 0) as total_sold,
+        (COALESCE(purchases.total_purchased, 0) - COALESCE(sales.total_sold, 0)) as available_stock
+      FROM product_variants pv
+      INNER JOIN products p ON pv.product_id = p.id
+      LEFT JOIN (
+        SELECT 
+          pi.product_id,
+          pi.item_code,
+          SUM(pi.quantity) as total_purchased
+        FROM purchase_items pi
+        INNER JOIN purchases pu ON pi.purchase_id = pu.id
+        WHERE pu.is_posted = 1
+        GROUP BY pi.product_id, pi.item_code
+      ) purchases ON purchases.product_id = p.id 
+        AND purchases.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+        SELECT 
+          si.product_id,
+          si.item_code,
+          SUM(si.quantity) as total_sold
+        FROM sale_items si
+        GROUP BY si.product_id, si.item_code
+      ) sales ON sales.product_id = p.id 
+        AND sales.item_code = (p.item_no || pv.label)
+      ORDER BY p.item_no, pv.position
+    `;
+    
+    const result = db.exec(query);
+    if (result.length === 0) return [];
+    
+    const columns = result[0].columns;
+    const values = result[0].values;
+    
+    const stock = values.map(row => {
+      const item = {};
+      columns.forEach((col, index) => {
+        item[col] = row[index];
+      });
+      return item;
+    });
+    
+    return stock;
+  } catch (error) {
+    console.error('Error fetching stock levels:', error);
+    return [];
+  }
+});
+
 // Profit sheet handlers
 ipcMain.handle('get-profit-sheet', async () => {
   try {
@@ -720,5 +817,149 @@ ipcMain.handle('save-profit-sheet', async (event, entries) => {
   } catch (error) {
     console.error('Error saving profit sheet:', error);
     return { success: false, error: error.message };
+  }
+});
+
+// Sales utilities
+ipcMain.handle('get-next-sale-invoice', async () => {
+  try {
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const dateStr = `${yyyy}${mm}${dd}`;
+
+    // Count existing sales for today
+    const result = db.exec('SELECT COUNT(*) as cnt FROM sales WHERE date(sale_date) = date("now")');
+    const countToday = (result.length > 0 && result[0].values.length > 0) ? (result[0].values[0][0] || 0) : 0;
+    const seq = String(countToday + 1).padStart(3, '0');
+    return `INV-${dateStr}-${seq}`;
+  } catch (error) {
+    console.error('Error generating invoice no:', error);
+    return `INV-${Date.now()}`;
+  }
+});
+
+// Find item by item code like "10A"
+ipcMain.handle('find-item-by-code', async (event, itemCode) => {
+  try {
+    if (!itemCode) return null;
+    const stmt = db.prepare(`
+      SELECT 
+        p.id as product_id,
+        p.item_no,
+        p.description,
+        p.purchase_rate,
+        pv.size,
+        pv.label,
+        pv.value as variant_name,
+        COALESCE(pv.sale_rate, p.sale_rate) as sale_rate,
+        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) AS available_stock
+      FROM product_variants pv
+      INNER JOIN products p ON pv.product_id = p.id
+      LEFT JOIN (
+        SELECT item_code, SUM(quantity) as total_purchased
+        FROM purchase_items pi
+        INNER JOIN purchases pu ON pi.purchase_id = pu.id
+        WHERE pu.is_posted = 1
+        GROUP BY item_code
+      ) pur ON pur.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+        SELECT item_code, SUM(quantity) as total_sold
+        FROM sale_items
+        GROUP BY item_code
+      ) sal ON sal.item_code = (p.item_no || pv.label)
+      WHERE (p.item_no || pv.label) = $code
+      LIMIT 1
+    `);
+    stmt.bind({ $code: String(itemCode).trim().toUpperCase() });
+    let item = null;
+    if (stmt.step()) {
+      item = stmt.getAsObject();
+    }
+    stmt.free();
+    return item; // may be null if not found
+  } catch (error) {
+    console.error('Error finding item by code:', error);
+    return null;
+  }
+});
+
+// Save sale with items
+ipcMain.handle('save-sale', async (event, saleData) => {
+  try {
+    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod } = saleData;
+    if (!Array.isArray(items) || items.length === 0) {
+      return { success: false, error: 'No items to save' };
+    }
+
+    const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+
+    db.run(`
+      INSERT INTO sales (sale_date, invoice_no, customer_name, total_amount, payment_method, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    `, [saleDate || new Date().toISOString().slice(0,10), invoiceNo || '', customerName || '', totalAmount, paymentMethod || 'Cash', notes || '']);
+
+    const idRes = db.exec('SELECT last_insert_rowid() as id');
+    const saleId = idRes[0].values[0][0];
+
+    // Insert items
+    const insertItem = db.prepare(`
+      INSERT INTO sale_items (sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
+      VALUES ($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
+    `);
+    for (const it of items) {
+      const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
+      const qty = parseInt(it.quantity) || 0;
+      const rate = Math.round(parseFloat(it.sale_rate) || 0);
+      const amount = qty * rate;
+      const profit = qty * (rate - purchaseRate);
+      insertItem.run({
+        $sale_id: saleId,
+        $product_id: it.product_id || null,
+        $item_code: it.item_code,
+        $desc: it.item_description || it.variant_name || '',
+        $qty: qty,
+        $sale_rate: rate,
+        $purchase_rate: purchaseRate,
+        $amount: amount,
+        $profit: profit
+      });
+    }
+    insertItem.free();
+
+    saveDatabase();
+    return { success: true, saleId };
+  } catch (error) {
+    console.error('Error saving sale:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Sales list handlers
+ipcMain.handle('get-all-sales', async () => {
+  try {
+    const result = db.exec('SELECT * FROM sales ORDER BY sale_date DESC, id DESC');
+    if (result.length === 0) return [];
+    const cols = result[0].columns;
+    return result[0].values.map(v => {
+      const row = {}; cols.forEach((c,i)=>row[c]=v[i]); return row;
+    });
+  } catch (e) {
+    console.error('Error fetching sales:', e);
+    return [];
+  }
+});
+
+ipcMain.handle('get-sale-items', async (event, saleId) => {
+  try {
+    const stmt = db.prepare('SELECT * FROM sale_items WHERE sale_id = $id ORDER BY id');
+    const out = []; stmt.bind({$id: saleId});
+    while (stmt.step()) out.push(stmt.getAsObject());
+    stmt.free();
+    return out;
+  } catch (e) {
+    console.error('Error fetching sale items:', e);
+    return [];
   }
 });

@@ -5,7 +5,10 @@ import ProductDetails from './components/ProductDetails';
 import NewPurchase from './components/NewPurchase';
 import PurchaseList from './components/PurchaseList';
 import BarcodePrint from './components/BarcodePrint';
+import StockList from './components/StockList';
 import LoginPage from './components/LoginPage';
+import NewSale from './components/NewSale';
+import SalesList from './components/SalesList';
 import './App.css';
 
 function App() {
@@ -58,6 +61,11 @@ function App() {
     }
   };
 
+  // Full-screen Sale page without sidebar
+  if (activeTab === 'sale') {
+    return <NewSale onExit={() => setActiveTab('sales')} />;
+  }
+
   return (
     <div className="app-container">
       {/* Sidebar Navigation */}
@@ -83,7 +91,13 @@ function App() {
             className={`nav-item ${activeTab === 'products' ? 'active' : ''} ${activeTab === 'product-details' ? 'active-parent' : ''}`}
             onClick={() => setActiveTab('products')}
           >
-            <span className="icon">📦</span> Stock List
+            <span className="icon">📦</span> Product List
+          </button>
+          <button 
+            className={`nav-item ${activeTab === 'stock' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stock')}
+          >
+            <span className="icon">📊</span> Stock Inventory
           </button>
           
           <div className="nav-divider"></div>
@@ -106,6 +120,19 @@ function App() {
           >
             <span className="icon">🏷️</span> Barcode Print
           </button>
+          <div className="nav-divider"></div>
+          <button 
+            className={`nav-item ${activeTab === 'sale' ? 'active' : ''}`}
+            onClick={() => setActiveTab('sale')}
+          >
+            <span className="icon">🧾</span> New Sale
+          </button>
+          <button 
+            className={`nav-item ${activeTab === 'sales' ? 'active' : ''}`}
+            onClick={() => setActiveTab('sales')}
+          >
+            <span className="icon">📑</span> Sales List
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -126,6 +153,7 @@ function App() {
             onBack={handleBackToList} 
           />
         )}
+        {activeTab === 'stock' && <StockList />}
         {activeTab === 'new-purchase' && (
           <NewPurchase 
             currentUser={currentUser} 
@@ -136,6 +164,7 @@ function App() {
         )}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
         {activeTab === 'barcode-print' && <BarcodePrint />}
+        {activeTab === 'sales' && <SalesList />}
       </main>
     </div>
   );
