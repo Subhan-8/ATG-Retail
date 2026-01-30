@@ -5,6 +5,7 @@ const { ipcRenderer } = window.require('electron');
 
 function SalesList() {
   const [rows, setRows] = useState([]);
+  const [saleItems, setSaleItems] = useState({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
@@ -14,6 +15,14 @@ function SalesList() {
     setLoading(true);
     const data = await ipcRenderer.invoke('get-all-sales');
     setRows(data || []);
+    
+    // Load items for each sale to calculate quantities
+    const itemsData = {};
+    for (const sale of data || []) {
+      const items = await ipcRenderer.invoke('get-sale-items', sale.id);
+      itemsData[sale.id] = items;
+    }
+    setSaleItems(itemsData);
     setLoading(false);
   };
 
@@ -49,27 +58,33 @@ function SalesList() {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{width:'140px'}}>Invoice</th>
-                <th>Date</th>
-                <th>Customer</th>
-                <th className="right-text">Amount</th>
-                <th style={{width:'60px'}}></th>
+                <th>Invoice</th>
+                <th>Date & Time</th>
+                <th>Total Amount</th>
+                <th>Total Qty</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map(s => (
-                <tr key={s.id}>
-                  <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
-                  <td>{new Date(s.sale_date).toLocaleDateString()}</td>
-                  <td>{s.customer_name || 'Walk-in'}</td>
-                  <td className="right-text">PKR {Math.round(s.total_amount||0).toLocaleString()}</td>
-                  <td className="center-text"><button className="btn-icon" title="View">👁️</button></td>
-                </tr>
-              ))}
-              <tr>
-                <td colSpan={3} className="right-text"><strong>Total</strong></td>
+              {filtered.map(s => {
+                const items = saleItems[s.id] || [];
+                const totalQty = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+                const saleDateTime = new Date(s.created_at || s.sale_date);
+                return (
+                  <tr key={s.id}>
+                    <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
+                    <td>{saleDateTime.toLocaleDateString()} {saleDateTime.toLocaleTimeString()}</td>
+                    <td className="right-text">PKR {Math.round(s.total_amount||0).toLocaleString()}</td>
+                    <td className="center-text">{totalQty}</td>
+                  </tr>
+                );
+              })}
+              <tr style={{borderTop: '2px solid #e5e7eb', background: '#f8fafc'}}>
+                <td colSpan={2} className="right-text"><strong>Total Sales</strong></td>
                 <td className="right-text"><strong>PKR {Math.round(total).toLocaleString()}</strong></td>
-                <td></td>
+                <td className="center-text"><strong>{filtered.reduce((sum, s) => {
+                  const items = saleItems[s.id] || [];
+                  return sum + items.reduce((itemSum, item) => itemSum + (item.quantity || 0), 0);
+                }, 0)}</strong></td>
               </tr>
             </tbody>
           </table>

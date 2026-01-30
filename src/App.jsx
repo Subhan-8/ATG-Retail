@@ -63,7 +63,7 @@ function App() {
 
   // Full-screen Sale page without sidebar
   if (activeTab === 'sale') {
-    return <NewSale onExit={() => setActiveTab('sales')} />;
+    return <NewSale onExit={() => setActiveTab('sales')} setActiveTab={setActiveTab} />;
   }
 
   return (
