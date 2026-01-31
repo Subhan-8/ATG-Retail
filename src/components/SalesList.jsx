@@ -3,7 +3,7 @@ import './SalesList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function SalesList() {
+function SalesList({ onEditSale, onNewSale, onExit }) {
   const [rows, setRows] = useState([]);
   const [saleItems, setSaleItems] = useState({});
   const [loading, setLoading] = useState(true);
@@ -15,7 +15,7 @@ function SalesList() {
     setLoading(true);
     const data = await ipcRenderer.invoke('get-all-sales');
     setRows(data || []);
-    
+
     // Load items for each sale to calculate quantities
     const itemsData = {};
     for (const sale of data || []) {
@@ -43,9 +43,11 @@ function SalesList() {
         <div className="header-actions">
           <div className="search-box">
             <span className="search-icon">🔍</span>
-            <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search by invoice or customer..." className="search-input"/>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by invoice or customer..." className="search-input" />
           </div>
           <button className="btn btn-secondary sm" onClick={load}>🔄 Refresh</button>
+          {onNewSale && <button className="btn btn-primary sm" onClick={onNewSale}>+ New Sale</button>}
+          {onExit && <button className="btn btn-tertiary sm" onClick={onExit}>Exit</button>}
         </div>
       </div>
 
@@ -60,8 +62,8 @@ function SalesList() {
               <tr>
                 <th>Invoice</th>
                 <th>Date & Time</th>
-                <th>Total Amount</th>
                 <th>Total Qty</th>
+                <th>Total Amount</th>
               </tr>
             </thead>
             <tbody>
@@ -70,21 +72,21 @@ function SalesList() {
                 const totalQty = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
                 const saleDateTime = new Date(s.created_at || s.sale_date);
                 return (
-                  <tr key={s.id}>
+                  <tr key={s.id} onClick={() => onEditSale && onEditSale(s)} className="clickable-row">
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
                     <td>{saleDateTime.toLocaleDateString()} {saleDateTime.toLocaleTimeString()}</td>
-                    <td className="right-text">PKR {Math.round(s.total_amount||0).toLocaleString()}</td>
                     <td className="center-text">{totalQty}</td>
+                    <td className="right-text">PKR {Math.round(s.total_amount || 0).toLocaleString()}</td>
                   </tr>
                 );
               })}
-              <tr style={{borderTop: '2px solid #e5e7eb', background: '#f8fafc'}}>
+              <tr style={{ borderTop: '2px solid #e5e7eb', background: '#f8fafc' }}>
                 <td colSpan={2} className="right-text"><strong>Total Sales</strong></td>
-                <td className="right-text"><strong>PKR {Math.round(total).toLocaleString()}</strong></td>
                 <td className="center-text"><strong>{filtered.reduce((sum, s) => {
                   const items = saleItems[s.id] || [];
                   return sum + items.reduce((itemSum, item) => itemSum + (item.quantity || 0), 0);
                 }, 0)}</strong></td>
+                <td className="right-text"><strong>PKR {Math.round(total).toLocaleString()}</strong></td>
               </tr>
             </tbody>
           </table>

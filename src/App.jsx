@@ -17,6 +17,7 @@ function App() {
   const [activeTab, setActiveTab] = useState('new-item');
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [purchaseToEdit, setPurchaseToEdit] = useState(null);
+  const [saleToEdit, setSaleToEdit] = useState(null);
 
   // Handle login success
   const handleLoginSuccess = (userId, username) => {
@@ -29,6 +30,7 @@ function App() {
     setIsAuthenticated(false);
     setCurrentUser(null);
     setPurchaseToEdit(null);
+    setSaleToEdit(null);
     setActiveTab('new-item');
   };
 
@@ -61,9 +63,38 @@ function App() {
     }
   };
 
+  const handleEditSale = (sale) => {
+    setSaleToEdit(sale);
+    setActiveTab('sale');
+  };
+
   // Full-screen Sale page without sidebar
   if (activeTab === 'sale') {
-    return <NewSale onExit={() => setActiveTab('sales')} setActiveTab={setActiveTab} />;
+    return (
+      <NewSale
+        onExit={() => {
+          setActiveTab('new-item'); // Exit -> Homepage
+          setSaleToEdit(null);
+        }}
+        onSaveSuccess={() => {
+          setActiveTab('sales'); // Save Edit -> Sales List
+          setSaleToEdit(null);
+        }}
+        onViewSalesList={() => setActiveTab('sales')} // "View Sales List" button
+        saleToEdit={saleToEdit}
+      />
+    );
+  }
+
+  // Full-screen Sales List
+  if (activeTab === 'sales') {
+    return (
+      <SalesList
+        onEditSale={handleEditSale}
+        onNewSale={() => setActiveTab('sale')}
+        onExit={() => setActiveTab('new-item')}
+      />
+    );
   }
 
   return (
@@ -79,60 +110,55 @@ function App() {
             <span className="username">👤 {currentUser?.username}</span>
           </div>
         </div>
-        
+
         <nav className="sidebar-nav">
-          <button 
+          <button
             className={`nav-item ${activeTab === 'new-item' ? 'active' : ''}`}
             onClick={() => setActiveTab('new-item')}
           >
             <span className="icon">📝</span> New Item
           </button>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'products' ? 'active' : ''} ${activeTab === 'product-details' ? 'active-parent' : ''}`}
             onClick={() => setActiveTab('products')}
           >
             <span className="icon">📦</span> Product List
           </button>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'stock' ? 'active' : ''}`}
             onClick={() => setActiveTab('stock')}
           >
             <span className="icon">📊</span> Stock Inventory
           </button>
-          
+
           <div className="nav-divider"></div>
-          
-          <button 
+
+          <button
             className={`nav-item ${activeTab === 'new-purchase' ? 'active' : ''}`}
             onClick={() => { setActiveTab('new-purchase'); setPurchaseToEdit(null); }}
           >
             <span className="icon">🛒</span> New Purchase
           </button>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'purchases' ? 'active' : ''}`}
             onClick={() => setActiveTab('purchases')}
           >
             <span className="icon">📋</span> Purchase List
           </button>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'barcode-print' ? 'active' : ''}`}
             onClick={() => setActiveTab('barcode-print')}
           >
             <span className="icon">🏷️</span> Barcode Print
           </button>
           <div className="nav-divider"></div>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'sale' ? 'active' : ''}`}
             onClick={() => setActiveTab('sale')}
           >
             <span className="icon">🧾</span> New Sale
           </button>
-          <button 
-            className={`nav-item ${activeTab === 'sales' ? 'active' : ''}`}
-            onClick={() => setActiveTab('sales')}
-          >
-            <span className="icon">📑</span> Sales List
-          </button>
+
         </nav>
 
         <div className="sidebar-footer">
@@ -148,15 +174,15 @@ function App() {
         {activeTab === 'new-item' && <NewItemForm />}
         {activeTab === 'products' && <ProductList onViewDetails={handleViewDetails} />}
         {activeTab === 'product-details' && selectedProduct && (
-          <ProductDetails 
-            product={selectedProduct} 
-            onBack={handleBackToList} 
+          <ProductDetails
+            product={selectedProduct}
+            onBack={handleBackToList}
           />
         )}
         {activeTab === 'stock' && <StockList />}
         {activeTab === 'new-purchase' && (
-          <NewPurchase 
-            currentUser={currentUser} 
+          <NewPurchase
+            currentUser={currentUser}
             purchaseToEdit={purchaseToEdit}
             onSaveSuccess={() => handlePurchaseAction('saved')}
             onCancelEdit={() => handlePurchaseAction('cancel')}
@@ -164,7 +190,7 @@ function App() {
         )}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
         {activeTab === 'barcode-print' && <BarcodePrint />}
-        {activeTab === 'sales' && <SalesList />}
+        {activeTab === 'barcode-print' && <BarcodePrint />}
       </main>
     </div>
   );

@@ -1,19 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './NewSale.css';
+import PaymentModal from './PaymentModal';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewSale({ onExit, setActiveTab }) {
+function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [invoiceNo, setInvoiceNo] = useState('');
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [items, setItems] = useState([]);
-  const [selectedIndex, setSelectedIndex] = useState(null); // ✅ FIX (added)
+  const [receivedPayments, setReceivedPayments] = useState(null); // { Cash: 0, JazzCash: 0... }
+  const [selectedIndex, setSelectedIndex] = useState(null);
+  const [customerDetailsOpen, setCustomerDetailsOpen] = useState(false);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [paymentInvoiceNo, setPaymentInvoiceNo] = useState('');
+  const [paymentGrandTotal, setPaymentGrandTotal] = useState(0);
+
+  // Image Modal State
+  const [showImageModal, setShowImageModal] = useState(false);
+  const [previewImage, setPreviewImage] = useState(null);
 
   // Bottom draft row for continuous entry
   const [draftCode, setDraftCode] = useState('');
-  const [draftQty, setDraftQty] = useState(1);
   const [message, setMessage] = useState('');
   const [focusedItem, setFocusedItem] = useState(null);
   const [editingOriginalCode, setEditingOriginalCode] = useState({});
@@ -22,29 +31,98 @@ function NewSale({ onExit, setActiveTab }) {
   const codeRefs = useRef({});
   const qtyRefs = useRef({});
   const rateRefs = useRef({});
-  const draftQtyRef = useRef(null);
   const editingOriginal = useRef({});
 
   useEffect(() => {
-    const loadInvoice = async () => {
-      const inv = await ipcRenderer.invoke('get-next-sale-invoice');
-      setInvoiceNo(inv);
-    };
-    loadInvoice();
+    if (saleToEdit) {
+      setInvoiceNo(saleToEdit.invoice_no);
+      setSaleDate(new Date(saleToEdit.created_at || saleToEdit.sale_date));
+      setCustomerName(saleToEdit.customer_name || '');
+      setCustomerPhone(saleToEdit.customer_phone || '');
 
-    const t = setInterval(() => setSaleDate(new Date()), 1000);
+      // Load items and enrich with current product details (Size, Stock, etc.)
+      ipcRenderer.invoke('get-sale-items', saleToEdit.id).then(async (loadedItems) => {
+        const enriched = await Promise.all(loadedItems.map(async (item) => {
+          // Fetch current details for Size, Stock, Description reuse
+          const found = await ipcRenderer.invoke('find-item-by-code', item.item_code);
+          if (found) {
+            return {
+              ...item,
+              // Merge current product details
+              product_id: found.product_id,
+              size: found.size,
+              available_stock: found.available_stock,
+              item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
+              // Keep sale specific details from history
+              quantity: item.quantity,
+              sale_rate: item.sale_rate,
+              // Use current purchase rate for footer reference, fall back to historical
+              product_purchase_rate: found.purchase_rate || item.purchase_rate,
+              total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0)
+            };
+          }
+          // Fallback if not found (deleted product?)
+          return {
+            ...item,
+            product_purchase_rate: item.purchase_rate,
+            total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0)
+          };
+        }));
+        setItems(enriched);
+      });
+
+      // Parse payments
+      if (saleToEdit.payment_method) {
+        // format: "Cash: 500, JazzCash: 200"
+        const methods = saleToEdit.payment_method.split(', ');
+        const payments = {};
+        methods.forEach(m => {
+          const [type, amount] = m.split(': ');
+          if (type && amount) payments[type] = parseFloat(amount);
+        });
+        setReceivedPayments(payments);
+      }
+    } else {
+      const loadInvoice = async () => {
+        const inv = await ipcRenderer.invoke('get-next-sale-invoice');
+        setInvoiceNo(inv);
+      };
+      loadInvoice();
+    }
+  }, [saleToEdit]);
+
+  useEffect(() => {
+    if (!saleToEdit) {
+      const t = setInterval(() => setSaleDate(new Date()), 1000);
+      return () => clearInterval(t);
+    }
+  }, [saleToEdit]);
+
+  useEffect(() => {
     setTimeout(() => inputRef.current?.focus(), 0);
-
-    return () => clearInterval(t);
   }, []);
+
+  // Global Ctrl+S listener
+  useEffect(() => {
+    const handleGlobalKeyDown = (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        onSave();
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [items, invoiceNo, customerName, saleDate, receivedPayments]); // Dependencies needed for onSave closure context
 
   const totals = useMemo(() => {
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
-    return { subTotal: sub, grandTotal: sub };
+    const totalQty = items.reduce((s, it) => s + it.quantity, 0);
+    return { subTotal: sub, grandTotal: sub, totalQty };
   }, [items]);
 
 
-  const addItemByCode = async (code, qtyOverride) => {
+  const addItemByCode = async (code) => {
     const cleaned = String(code || '').trim().toUpperCase();
     if (!cleaned) return;
     const found = await ipcRenderer.invoke('find-item-by-code', cleaned);
@@ -53,21 +131,9 @@ function NewSale({ onExit, setActiveTab }) {
       return;
     }
 
-    // Check if exists
+    // Always add new row with quantity 1 (same item = another row)
     setItems(prev => {
-      const idx = prev.findIndex(p => p.item_code === cleaned);
-      const qtyToAdd = Math.max(1, parseInt(qtyOverride ?? 1) || 1);
-      if (idx >= 0) {
-        const copy = [...prev];
-        const newQty = copy[idx].quantity + qtyToAdd;
-        if (found.available_stock !== null && found.available_stock !== undefined && newQty > found.available_stock) {
-          setMessage(`Only ${found.available_stock} in stock`);
-          return prev;
-        }
-        copy[idx] = { ...copy[idx], quantity: newQty };
-        return copy;
-      }
-      if (found.available_stock !== null && found.available_stock !== undefined && qtyToAdd > found.available_stock) {
+      if (found.available_stock !== null && found.available_stock !== undefined && 1 > found.available_stock) {
         setMessage(`Only ${found.available_stock} in stock`);
         return prev;
       }
@@ -79,16 +145,16 @@ function NewSale({ onExit, setActiveTab }) {
           item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
           variant_name: found.variant_name,
           size: found.size,
+          image: found.image,
           sale_rate: Math.round(found.sale_rate || 0),
           product_purchase_rate: Math.round(found.purchase_rate || 0),
-          quantity: qtyToAdd,
+          quantity: 1,
           available_stock: found.available_stock
         }
       ];
       return next;
     });
     setDraftCode('');
-    setDraftQty(1);
     setMessage('');
     // Focus the newly added row's first field (code)
     setTimeout(() => {
@@ -165,137 +231,86 @@ function NewSale({ onExit, setActiveTab }) {
   const handleItemKeyDown = (e, index) => {
     const item = items[index];
     if (!item) return;
-    
+
     const currentField = e.target;
     const isCodeField = codeRefs.current[index] === currentField;
-    const isQtyField = qtyRefs.current[index] === currentField;
     const isRateField = rateRefs.current[index] === currentField;
-    
-    // Handle Ctrl+S
-    if (e.ctrlKey && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      onSave();
-      return;
-    }
-    
+
     // Handle Ctrl+D to delete item
     if (e.ctrlKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       removeItem(index);
-      // Focus on draft row after deletion
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 0);
+      setTimeout(() => inputRef.current?.focus(), 0);
       return;
     }
-    
-    // Handle Enter on qty/rate fields - validate and move to draft row
-    if (e.key === 'Enter' && (isQtyField || isRateField)) {
+
+    // Handle Enter on rate - move to scan row
+    if (e.key === 'Enter' && isRateField) {
       e.preventDefault();
-      
-      // For quantity field, validate before moving
-      if (isQtyField) {
-        const currentQty = item.quantity;
-        const availableStock = item.available_stock;
-        const parsedQty = parseInt(currentQty);
-        
-        if (isNaN(parsedQty) || parsedQty <= 0 || currentQty === '') {
-          // Invalid input - revert to 1 and stay on field
-          updateQty(index, '1');
-          setMessage('Quantity must be at least 1');
-          qtyRefs.current[index]?.select();
-          return;
-        } else if (availableStock !== null && availableStock !== undefined && parsedQty > availableStock) {
-          // Over stock - revert to 1 and stay on field
-          updateQty(index, '1');
-          setMessage(`Cannot exceed stock: ${availableStock} available. Reverted to 1.`);
-          qtyRefs.current[index]?.select();
-          return;
-        }
-      }
-      
       inputRef.current?.focus();
       inputRef.current?.select();
       return;
     }
-    
-    // Handle Up/Down arrow navigation
+
+    // Handle Up/Down arrow navigation (Qty is fixed, skip it)
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       let targetIndex = index;
-      
       if (e.key === 'ArrowUp') {
         targetIndex = Math.max(0, index - 1);
       } else if (e.key === 'ArrowDown') {
         if (index === items.length - 1) {
-          // From last item to draft row
-          if (isCodeField) inputRef.current?.focus();
-          else if (isQtyField) draftQtyRef.current?.focus();
+          if (isCodeField || isRateField) inputRef.current?.focus();
           return;
         }
         targetIndex = Math.min(items.length - 1, index + 1);
       }
-      
       if (targetIndex !== index) {
-        // Move to same field in different row
-        if (isCodeField) {
-          codeRefs.current[targetIndex]?.focus();
-        } else if (isQtyField) {
-          qtyRefs.current[targetIndex]?.focus();
-        } else if (isRateField) {
-          rateRefs.current[targetIndex]?.focus();
-        }
+        if (isCodeField) codeRefs.current[targetIndex]?.focus();
+        else if (isRateField) rateRefs.current[targetIndex]?.focus();
       }
       return;
     }
-    
-    // Handle Left/Right arrow navigation between fields
+
+    // Left/Right: code <-> rate only (no qty field)
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const cursorAtStart = currentField.selectionStart === 0;
       const cursorAtEnd = currentField.selectionStart === currentField.value.length;
-      
-      if (e.key === 'ArrowLeft' && cursorAtStart) {
+      if (e.key === 'ArrowLeft' && cursorAtStart && isRateField) {
         e.preventDefault();
-        if (isRateField) {
-          qtyRefs.current[index]?.focus();
-        } else if (isQtyField) {
-          codeRefs.current[index]?.focus();
-        }
+        codeRefs.current[index]?.focus();
         return;
-      } else if (e.key === 'ArrowRight' && cursorAtEnd) {
+      }
+      if (e.key === 'ArrowRight' && cursorAtEnd && isCodeField) {
         e.preventDefault();
-        if (isCodeField) {
-          qtyRefs.current[index]?.focus();
-        } else if (isQtyField) {
-          rateRefs.current[index]?.focus();
-        }
+        rateRefs.current[index]?.focus();
         return;
       }
     }
-    
+
     // Allow all other keys (backspace, delete, typing) to pass through normally
   };
 
   const validateAndLookupCode = async (index) => {
     const currentCode = items[index].item_code.trim().toUpperCase();
     const originalCode = editingOriginalCode[index];
-    
+
     if (!currentCode) {
       setMessage('Item code cannot be empty');
       if (originalCode) {
         // Revert to original code
         setItems(prev => {
           const copy = [...prev];
-          copy[index] = {...copy[index], item_code: originalCode};
+          copy[index] = { ...copy[index], item_code: originalCode };
           return copy;
         });
       }
       // Clear editing state but keep focus
       delete editingOriginalCode[index];
-      setEditingOriginalCode({...editingOriginalCode});
+      setEditingOriginalCode({ ...editingOriginalCode });
       return;
     }
-    
+
     try {
       const found = await ipcRenderer.invoke('find-item-by-code', currentCode);
       if (found) {
@@ -309,18 +324,19 @@ function NewSale({ onExit, setActiveTab }) {
             item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
             variant_name: found.variant_name,
             size: found.size,
+            image: found.image,
             sale_rate: Math.round(found.sale_rate || 0),
             product_purchase_rate: Math.round(found.purchase_rate || 0),
             available_stock: found.available_stock
           };
           return copy;
         });
-        
+
         // Clear editing state and move to draft row for new item
         delete editingOriginalCode[index];
-        setEditingOriginalCode({...editingOriginalCode});
+        setEditingOriginalCode({ ...editingOriginalCode });
         setMessage('');
-        
+
         // Move to draft row for next entry
         setTimeout(() => {
           inputRef.current?.focus();
@@ -329,18 +345,18 @@ function NewSale({ onExit, setActiveTab }) {
       } else {
         // Item not found - revert to original code
         setMessage(`Item ${currentCode} not found`);
-        
+
         // Revert to the previous/original item code
         setItems(prev => {
           const copy = [...prev];
-          copy[index] = {...copy[index], item_code: originalCode || ''};
+          copy[index] = { ...copy[index], item_code: originalCode || '' };
           return copy;
         });
-        
+
         // Clear editing state
         delete editingOriginalCode[index];
-        setEditingOriginalCode({...editingOriginalCode});
-        
+        setEditingOriginalCode({ ...editingOriginalCode });
+
         // Keep focus on code field for retry
         setTimeout(() => {
           codeRefs.current[index]?.focus();
@@ -350,27 +366,27 @@ function NewSale({ onExit, setActiveTab }) {
     } catch (error) {
       console.error('Error looking up item:', error);
       setMessage('Error looking up item');
-      
+
       // Revert to original code on error
       setItems(prev => {
         const copy = [...prev];
-        copy[index] = {...copy[index], item_code: originalCode || ''};
+        copy[index] = { ...copy[index], item_code: originalCode || '' };
         return copy;
       });
-      
+
       // Clear editing state
       delete editingOriginalCode[index];
-      setEditingOriginalCode({...editingOriginalCode});
+      setEditingOriginalCode({ ...editingOriginalCode });
     }
   };
 
   const handleCodeFieldFocus = (index, item) => {
     // Store original code when starting to edit (only if not already editing)
     if (editingOriginalCode[index] === undefined) {
-      setEditingOriginalCode(prev => ({...prev, [index]: item.item_code}));
+      setEditingOriginalCode(prev => ({ ...prev, [index]: item.item_code }));
     }
     setFocusedItem(item);
-    
+
     // Select all text
     setTimeout(() => {
       codeRefs.current[index]?.select();
@@ -378,21 +394,21 @@ function NewSale({ onExit, setActiveTab }) {
   };
 
   const handleCodeFieldBlur = (index, e) => {
-  if (e?.relatedTarget?.tagName === 'BUTTON') return;
+    if (e?.relatedTarget?.tagName === 'BUTTON') return;
 
-  const currentCode = items[index]?.item_code;
-  const originalCode = editingOriginalCode[index];
+    const currentCode = items[index]?.item_code;
+    const originalCode = editingOriginalCode[index];
 
-  if (currentCode === originalCode) {
-    delete editingOriginalCode[index];
-    setEditingOriginalCode({ ...editingOriginalCode });
-  }
+    if (currentCode === originalCode) {
+      delete editingOriginalCode[index];
+      setEditingOriginalCode({ ...editingOriginalCode });
+    }
 
-  // ✅ only clear if focus really moved away
-  if (document.activeElement !== codeRefs.current[index]) {
-    setFocusedItem(null);
-  }
-};
+    // ✅ only clear if focus really moved away
+    if (document.activeElement !== codeRefs.current[index]) {
+      setFocusedItem(null);
+    }
+  };
 
   const handleQtyFieldFocus = (index, item) => {
     setFocusedItem(item);
@@ -406,10 +422,10 @@ function NewSale({ onExit, setActiveTab }) {
     const currentQty = items[index]?.quantity;
     const availableStock = items[index]?.available_stock;
     const parsedQty = parseInt(currentQty);
-    
+
     // Validate and correct the quantity
     let correctedQty = 1; // Default fallback
-    
+
     if (isNaN(parsedQty) || parsedQty <= 0 || currentQty === '') {
       // Invalid input (0, negative, empty, or non-number) - revert to 1
       correctedQty = 1;
@@ -423,14 +439,14 @@ function NewSale({ onExit, setActiveTab }) {
       correctedQty = parsedQty;
       setMessage('');
     }
-    
+
     // Update with corrected value
     setItems(prev => {
       const copy = [...prev];
       copy[index] = { ...copy[index], quantity: correctedQty };
       return copy;
     });
-    
+
     setFocusedItem(null);
   };
 
@@ -444,7 +460,7 @@ function NewSale({ onExit, setActiveTab }) {
   };
 
   const addFromDraft = async () => {
-    await addItemByCode(draftCode, draftQty);
+    await addItemByCode(draftCode);
     inputRef.current?.focus();
   };
 
@@ -454,206 +470,287 @@ function NewSale({ onExit, setActiveTab }) {
 
   const onSave = async () => {
     if (items.length === 0) { setMessage('Add at least one item'); return; }
+
+    if (saleToEdit) {
+      // Direct update without modal
+      // Using existing received payments or defaulting to just Cash total if missing?
+      // Requirement: "save it but it must not open popup window"
+      // We assume payment info stays same unless we want to edit it?
+      // User said: "when editing a sale on the right side there must be amount received weitten"
+      // We will preserve original payment method string for simplicity or reconstruct it from loaded payments
+      const paymentMethodStr = saleToEdit.payment_method;
+
+      const payload = {
+        saleDate: saleDate.toISOString().slice(0, 10),
+        invoiceNo,
+        customerName,
+        customerPhone,
+        items,
+        paymentMethod: paymentMethodStr,
+        id: saleToEdit.id
+      };
+
+      await ipcRenderer.invoke('update-sale', payload);
+      setMessage('Sale updated successfully!');
+      setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
+      return;
+    }
+
+    // Just open the modal, don't save yet
+    setPaymentInvoiceNo(invoiceNo);
+    setPaymentGrandTotal(totals.grandTotal);
+    setPaymentModalOpen(true);
+  };
+
+  const handlePaymentConfirm = async (paymentData) => {
+    // Construct payment string
+    const paymentMethodStr = paymentData.payments.map(p => `${p.method}: ${p.amount}`).join(', ');
+
     const payload = {
-      saleDate: saleDate.toISOString().slice(0,10),
+      saleDate: saleDate.toISOString().slice(0, 10),
       invoiceNo,
       customerName,
       customerPhone,
-      items
+      items,
+      paymentMethod: paymentMethodStr
     };
+
     const res = await ipcRenderer.invoke('save-sale', payload);
+
     if (res?.success) {
+      setPaymentModalOpen(false);
       setMessage('Sale saved successfully');
       setItems([]);
+      setCustomerName('');
+      setCustomerPhone('');
       const next = await ipcRenderer.invoke('get-next-sale-invoice');
       setInvoiceNo(next);
       inputRef.current?.focus();
     } else {
       setMessage(res?.error || 'Failed to save');
+      // Ideally keep modal open or show error therein, but for now just show message
+      setPaymentModalOpen(false);
     }
   };
 
-  // No top scan field anymore; continuous entry via bottom draft row
+  const handlePaymentCancel = () => {
+    setPaymentModalOpen(false);
+  };
 
   return (
     <div className="sale-page">
       <div className="sale-topbar">
-        <div className="left">
-          <h2 className="title">New Sale</h2>
-          <div className="meta">
-            <span className="inv">Invoice: <strong>{invoiceNo}</strong></span>
-            <span className="dt">{saleDate.toLocaleDateString()} {saleDate.toLocaleTimeString()}</span>
-          </div>
+        <div className="topbar-left">
+          <span className="topbar-title">New Sale</span>
+          <span className="topbar-inv">Invoice: <strong>{invoiceNo}</strong></span>
+          <span className="topbar-dt">{saleDate.toLocaleDateString()} {saleDate.toLocaleTimeString()}</span>
         </div>
-        <div className="right">
-          <button className="btn ghost" onClick={() => setActiveTab && setActiveTab('sales')}>View Sales List</button>
-          <button className="btn ghost" onClick={onExit}>Exit</button>
-          <button className="btn primary" onClick={onSave}>Save Sale</button>
+        <div className="topbar-right">
+          <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
+          <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
+          <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
         </div>
       </div>
 
-      <div className="sale-header">
-        <div className="field">
-          <label>Customer Name</label>
-          <input value={customerName} onChange={e=>setCustomerName(e.target.value)} placeholder="Walk-in" />
-        </div>
-        <div className="field">
-          <label>Customer Phone</label>
-          <input value={customerPhone} onChange={e=>setCustomerPhone(e.target.value)} placeholder="03XX-XXXXXXX" />
-        </div>
-        <div className="field readonly">
-          <label>Instructions</label>
-          <div className="hint">Scan items in bottom row. Use Ctrl+D to delete items. Arrow keys navigate fields.</div>
+      <div className="customer-section">
+        <button type="button" className="customer-toggle" onClick={() => setCustomerDetailsOpen(!customerDetailsOpen)} aria-expanded={customerDetailsOpen}>
+          Customer Details {customerDetailsOpen ? '▼' : '▶'}
+        </button>
+        <div className={`customer-details ${customerDetailsOpen ? 'open' : ''}`}>
+          <div className="customer-fields">
+            <div className="field">
+              <label>Customer Name</label>
+              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in" />
+            </div>
+            <div className="field">
+              <label>Customer Phone</label>
+              <input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="03XX-XXXXXXX" />
+            </div>
+          </div>
         </div>
       </div>
 
       {message && <div className="message">{message}</div>}
 
       <div className="sale-body">
-        <table className="sale-table">
-          <thead>
-            <tr>
-              <th style={{width: '90px'}}>Code</th>
-              <th>Description</th>
-              <th style={{width: '70px'}}>Size</th>
-              <th className="right">Rate</th>
-              <th style={{width: '100px'}}>Qty</th>
-              <th className="right">Amount</th>
-              <th style={{width: '50px'}}></th>
-            </tr>
-          </thead>
-          <tbody>
-            {/* Draft entry row at bottom for continuous entry */}
-            {items.map((it, idx) => (
-              <tr key={`${it.item_code}-${idx}`}>
-                <td>
-                  <input
-                    ref={el => (codeRefs.current[idx] = el)}
-                    className="code-field mono"
-                    value={it.item_code}
-                    readOnly
-                    onKeyDown={(e)=>handleItemKeyDown(e, idx)}
-                    onFocus={()=>setFocusedItem(it)}
-                    onBlur={()=>setFocusedItem(null)}
-                  />
-                </td>
-                <td>
-                  <div className="desc-main">{it.item_description}</div>
-                </td>
-                <td><span className="badge">{it.size}</span></td>
-                <td className="right">
-                  <input
-                    ref={el => (rateRefs.current[idx] = el)}
-                    className="rate-field right"
-                    type="number"
-                    value={it.sale_rate}
-                    readOnly
-                    onKeyDown={(e)=>handleItemKeyDown(e, idx)}
-                    onWheel={(e) => e.target.blur()}
-                    onFocus={()=>setFocusedItem(it)}
-                    onBlur={()=>setFocusedItem(null)}
-                  />
-                </td>
-                <td>
-                  <input
-                    ref={el => (qtyRefs.current[idx] = el)}
-                    type="number"
-                    value={it.quantity}
-                    onChange={e=>updateQty(idx,e.target.value)}
-                    className="qty-field"
-                    onKeyDown={(e)=>handleItemKeyDown(e, idx)}
-                    onWheel={(e) => e.target.blur()}
-                    onFocus={()=>handleQtyFieldFocus(idx, it)}
-                    onBlur={()=>handleQtyFieldBlur(idx)}
-                  />
-                </td>
-                <td className="right">PKR {Math.round(it.quantity*it.sale_rate)}</td>
-                <td className="center"><button className="btn-icon" onClick={()=>removeItem(idx)} onMouseDown={(e)=>e.preventDefault()}>✖</button></td>
+        <div className="sale-table-wrap">
+          <table className="sale-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Code</th>
+                <th>Description</th>
+                <th>Size</th>
+                <th>Qty</th>
+                <th className="right">Rate</th>
+                <th className="right">Amount</th>
+                <th>Image</th>
+                <th></th>
               </tr>
-            ))}
-            {items.length === 0 && (
-              <tr><td colSpan={7} className="empty">Scan or type an item code to add.</td></tr>
-            )}
-            <tr className="scan-entry">
-              <td>
-                <div className="scan-cell">
-                  <input
-                    ref={inputRef}
-                    value={draftCode}
-                    onChange={(e)=>setDraftCode(e.target.value)}
-                    onKeyDown={(e)=>{
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addFromDraft();
-                      } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
-                        e.preventDefault();
-                        onSave();
-                      } else if (e.key === 'ArrowUp' && items.length > 0) {
-                        e.preventDefault();
-                        codeRefs.current[items.length - 1]?.focus();
-                      } else if (e.key === 'ArrowRight' && e.target.selectionStart === e.target.value.length) {
-                        e.preventDefault();
-                        draftQtyRef.current?.focus();
-                      }
-                    }}
-                    placeholder="Scan or type code"
-                    className="scan-input-inline"
-                  />
-                  <button className="btn add" onClick={addFromDraft} onMouseDown={(e)=>e.preventDefault()}>Add</button>
+            </thead>
+            <tbody>
+              {/* Draft entry row at bottom for continuous entry */}
+              {items.map((it, idx) => (
+                <tr key={`${it.item_code}-${idx}`} className={focusedItem === it ? 'row-active' : ''}>
+                  <td className="center" style={{ color: '#9ca3af', fontSize: '0.8rem', width: '30px' }}>{idx + 1}</td>
+                  <td>
+                    <input
+                      ref={el => (codeRefs.current[idx] = el)}
+                      className="code-field mono item-number"
+                      value={it.item_code}
+                      readOnly
+                      onKeyDown={(e) => handleItemKeyDown(e, idx)}
+                      onFocus={() => setFocusedItem(it)}
+                      onBlur={() => setFocusedItem(null)}
+                    />
+                  </td>
+                  <td>
+                    <div className="desc-main">{it.item_description}</div>
+                  </td>
+                  <td><span className="badge">{it.size}</span></td>
+                  <td>
+                    <span className="qty-fixed item-number">1</span>
+                  </td>
+                  <td className="right">
+                    <input
+                      ref={el => (rateRefs.current[idx] = el)}
+                      className="rate-field right item-number"
+                      type="number"
+                      value={it.sale_rate}
+                      readOnly
+                      onKeyDown={(e) => handleItemKeyDown(e, idx)}
+                      onWheel={(e) => e.target.blur()}
+                      onFocus={() => setFocusedItem(it)}
+                      onBlur={() => setFocusedItem(null)}
+                    />
+                  </td>
+                  <td className="right item-number">PKR {Math.round(it.quantity * it.sale_rate)}</td>
+                  <td className="center">
+                    {it.image ? (
+                      <img
+                        src={it.image}
+                        alt="Item"
+                        className="item-thumb"
+                        onClick={() => {
+                          setPreviewImage(it.image);
+                          setShowImageModal(true);
+                        }}
+                      />
+                    ) : (
+                      <span className="no-image">-</span>
+                    )}
+                  </td>
+                  <td className="center"><button className="btn-icon" onClick={() => removeItem(idx)} onMouseDown={(e) => e.preventDefault()}>✖</button></td>
+                </tr>
+              ))}
+              {items.length === 0 && (
+                <tr><td colSpan={8} className="empty">Scan or type an item code to add.</td></tr>
+              )}
+            </tbody>
+          </table>
+          <div className="scan-entry">
+            <div className="scan-cell">
+              <input
+                ref={inputRef}
+                value={draftCode}
+                onChange={(e) => setDraftCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addFromDraft();
+                  } else if (e.key === 'ArrowUp' && items.length > 0) {
+                    e.preventDefault();
+                    codeRefs.current[items.length - 1]?.focus();
+                  }
+                }}
+                placeholder="Scan or type code"
+                className="scan-input-inline"
+              />
+              <button className="btn add" onClick={addFromDraft} onMouseDown={(e) => e.preventDefault()}>Add</button>
+            </div>
+            <span className="scan-hint">New rows keep adding below</span>
+          </div>
+        </div>
+
+        {/* Edit Mode Side Panel */}
+        {saleToEdit && receivedPayments && (
+          <div className="edit-side-panel" style={{
+            flex: '0 0 350px', // Fixed small width as requested
+            background: '#f9fafb',
+            borderLeft: '1px solid #e5e7eb',
+            padding: '16px',
+            boxSizing: 'border-box',
+            overflowY: 'auto'
+          }}>
+            <h3 style={{ marginTop: 0, color: '#111827', fontSize: '1rem' }}>Payment Details</h3>
+            <div style={{ background: 'white', padding: '12px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+              <h4 style={{ margin: '0 0 8px 0', fontSize: '0.9rem', color: '#4b5563' }}>Received Amounts</h4>
+              {Object.entries(receivedPayments).map(([method, amount]) => (
+                <div key={method} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #f3f4f6' }}>
+                  <span style={{ fontWeight: 500, fontSize: '0.85rem' }}>{method}</span>
+                  <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>PKR {amount.toLocaleString()}</span>
                 </div>
-              </td>
-              <td colSpan={2}><span className="scan-hint">New rows keep adding below</span></td>
-              <td className="right">—</td>
-              <td>
-                <input 
-                  ref={draftQtyRef}
-                  type="number" 
-                  min={1} 
-                  value={draftQty} 
-                  onChange={(e)=>setDraftQty(e.target.value)}
-                  onKeyDown={(e)=>{
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addFromDraft();
-                    } else if (e.key === 'ArrowUp' && items.length > 0) {
-                      e.preventDefault();
-                      qtyRefs.current[items.length - 1]?.focus();
-                    } else if (e.key === 'ArrowLeft' && e.target.selectionStart === 0) {
-                      e.preventDefault();
-                      inputRef.current?.focus();
-                    }
-                  }}
-                  onWheel={(e) => e.target.blur()}
-                  className="qty-field" 
-                />
-              </td>
-              <td className="right">—</td>
-              <td className="center">—</td>
-            </tr>
-          </tbody>
-        </table>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '2px solid #e5e7eb' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Total</span>
+                <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: '0.9rem' }}>
+                  PKR {Object.values(receivedPayments).reduce((a, b) => a + b, 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
+            <div style={{ marginTop: '16px' }}>
+              <p style={{ color: '#6b7280', fontSize: '0.8rem', lineHeight: '1.2' }}>
+                * Payment amounts shown are original.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="sale-footer">
-        <div className="selected-info">
-          {focusedItem ? (
-            <span>
-              <strong>{focusedItem.item_description}</strong> - Stock: <strong>{focusedItem.available_stock ?? 'N/A'}</strong> | Purchase Rate: <strong>PKR {focusedItem.product_purchase_rate ?? 'N/A'}</strong>
-            </span>
-          ) : (
-            <span>Click on an item to see stock and purchase rate</span>
-          )}
+      <footer className="sale-footer">
+        <div className="footer-left-group">
+          <div className="footer-stock-box">
+            <span className="footer-box-label">Stock</span>
+            {focusedItem ? <strong>{focusedItem.available_stock ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
+          </div>
+          <div className="footer-purchase-box">
+            <span className="footer-box-label">Purchase</span>
+            {focusedItem ? <strong>PKR {focusedItem.product_purchase_rate ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
+          </div>
         </div>
-        <div className="totals">
-          <div className="row"><span>Subtotal</span><strong>PKR {Math.round(totals.subTotal).toLocaleString()}</strong></div>
-          <div className="row grand"><span>Grand Total</span><strong>PKR {Math.round(totals.grandTotal).toLocaleString()}</strong></div>
+        <div className="footer-subtotal">
+          <span>Subtotal</span>
+          <span>PKR {Math.round(totals.subTotal).toLocaleString()}</span>
         </div>
-        <div className="actions">
-          <button className="btn ghost" onClick={()=>setItems([])}>New</button>
-          <button className="btn primary" onClick={onSave}>Save Sale</button>
+        <div className="footer-total-qty">
+          <span>Total Qty</span>
+          <strong>{totals.totalQty}</strong>
         </div>
-      </div>
-    </div>
+        <div className="footer-grand">
+          <span>Grand Total</span>
+          <strong>PKR {Math.round(totals.grandTotal).toLocaleString()}</strong>
+        </div>
+      </footer>
+
+      <PaymentModal
+        open={paymentModalOpen}
+        invoiceNo={paymentInvoiceNo}
+        grandTotal={paymentGrandTotal}
+        onConfirm={handlePaymentConfirm}
+        onCancel={handlePaymentCancel}
+      />
+
+      {/* Image Preview Modal */}
+      {showImageModal && (
+        <div className="image-modal-overlay" onClick={() => setShowImageModal(false)}>
+          <div className="image-modal-content" onClick={e => e.stopPropagation()}>
+            <button className="modal-close-btn" onClick={() => setShowImageModal(false)}>✕</button>
+            <img src={previewImage} alt="Full Preview" className="full-preview-image" />
+          </div>
+        </div>
+      )}
+
+    </div >
   );
 }
 

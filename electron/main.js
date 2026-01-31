@@ -14,7 +14,7 @@ let db;
 async function initDatabase() {
   const SQL = await initSqlJs();
   const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
-  
+
   let buffer;
   if (fs.existsSync(dbPath)) {
     buffer = fs.readFileSync(dbPath);
@@ -22,7 +22,7 @@ async function initDatabase() {
   } else {
     db = new SQL.Database();
   }
-  
+
   // Create tables
   db.run(`
     CREATE TABLE IF NOT EXISTS products (
@@ -185,7 +185,7 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id)
     );
   `);
-  
+
   // Save database
   saveDatabase();
 }
@@ -210,7 +210,7 @@ function createWindow() {
 
   // Load the app
   const isDev = !app.isPackaged || process.env.NODE_ENV === 'development';
-  
+
   if (isDev) {
     // Try to load from localhost, with retry
     const loadURL = () => {
@@ -268,11 +268,11 @@ ipcMain.handle('print-barcodes-pdf', async () => {
         pageSize: 'A4',
         landscape: false
       });
-      
+
       // Save PDF to temp location
       const tempPath = path.join(app.getPath('temp'), `barcodes_${Date.now()}.pdf`);
       fs.writeFileSync(tempPath, data);
-      
+
       // Open PDF in Chrome
       const { exec } = require('child_process');
       const chromePaths = [
@@ -280,7 +280,7 @@ ipcMain.handle('print-barcodes-pdf', async () => {
         'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
         path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe')
       ];
-      
+
       let chromeFound = false;
       for (const chromePath of chromePaths) {
         if (fs.existsSync(chromePath)) {
@@ -289,12 +289,12 @@ ipcMain.handle('print-barcodes-pdf', async () => {
           break;
         }
       }
-      
+
       // Fallback to default if Chrome not found
       if (!chromeFound) {
         require('electron').shell.openPath(tempPath);
       }
-      
+
       return { success: true };
     }
     return { success: false, error: 'No window found' };
@@ -328,7 +328,7 @@ ipcMain.handle('get-next-item-no', async () => {
 ipcMain.handle('save-product', async (event, productData) => {
   try {
     const { description, purchaseRate, saleRates, sizing, packingQuantity, variants, itemNo: providedItemNo, category, sizeRange } = productData;
-    
+
     // Use provided item number or generate new one
     let itemNo = providedItemNo;
     if (!itemNo) {
@@ -340,7 +340,7 @@ ipcMain.handle('save-product', async (event, productData) => {
       const nextNo = maxNo + 1;
       itemNo = String(nextNo);
     }
-    
+
     // Insert product
     // SKU is now Item Number + Description as requested
     const sku = `${itemNo}-${description}`.toUpperCase();
@@ -354,11 +354,11 @@ ipcMain.handle('save-product', async (event, productData) => {
       INSERT INTO products (item_no, sku, description, purchase_rate, sale_rate, sizing, packing_quantity, category, size_range, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `, [itemNo, sku, description, roundedPurchaseRate, saleRate, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '']);
-    
+
     // Get the last inserted ID
     const idResult = db.exec('SELECT last_insert_rowid() as id');
     const productId = idResult[0].values[0][0];
-    
+
     // Insert variants with per-size sale rates
     variants.forEach((variant, index) => {
       db.run(`
@@ -366,9 +366,9 @@ ipcMain.handle('save-product', async (event, productData) => {
         VALUES (?, ?, ?, ?, ?, ?)
       `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index]);
     });
-    
+
     saveDatabase();
-    
+
     return { success: true, itemNo, productId };
   } catch (error) {
     console.error('Error saving product:', error);
@@ -380,10 +380,10 @@ ipcMain.handle('get-all-products', async () => {
   try {
     const result = db.exec('SELECT * FROM products ORDER BY id DESC');
     if (result.length === 0) return [];
-    
+
     const columns = result[0].columns;
     const values = result[0].values;
-    
+
     const products = values.map(row => {
       const product = {};
       columns.forEach((col, index) => {
@@ -391,7 +391,7 @@ ipcMain.handle('get-all-products', async () => {
       });
       return product;
     });
-    
+
     return products;
   } catch (error) {
     console.error('Error fetching products:', error);
@@ -403,8 +403,8 @@ ipcMain.handle('get-product-variants', async (event, productId) => {
   try {
     const stmt = db.prepare('SELECT * FROM product_variants WHERE product_id = $id ORDER BY position ASC');
     const result = [];
-    stmt.bind({$id: productId});
-    while(stmt.step()) {
+    stmt.bind({ $id: productId });
+    while (stmt.step()) {
       result.push(stmt.getAsObject());
     }
     stmt.free();
@@ -425,7 +425,7 @@ ipcMain.handle('save-product-photo', async (event, { productId, photoData }) => 
 
     const fileName = `product_${productId}_${Date.now()}.png`;
     const filePath = path.join(photosDir, fileName);
-    
+
     // photoData is base64 string
     const buffer = Buffer.from(photoData.split(',')[1], 'base64');
     fs.writeFileSync(filePath, buffer);
@@ -467,10 +467,10 @@ ipcMain.handle('get-product-photo', async (event, productId) => {
 ipcMain.handle('save-purchase', async (event, purchaseData) => {
   try {
     const { id, date, invoiceNo, supplier, items, notes } = purchaseData;
-    
+
     // Calculate total
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
-    
+
     let purchaseId = id;
 
     if (purchaseId) {
@@ -489,12 +489,12 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
         INSERT INTO purchases (purchase_date, invoice_no, supplier_name, total_amount, notes, created_at)
         VALUES (?, ?, ?, ?, ?, datetime('now'))
       `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
-      
+
       // Get the last inserted ID
       const idResult = db.exec('SELECT last_insert_rowid() as id');
       purchaseId = idResult[0].values[0][0];
     }
-    
+
     // Insert purchase items
     items.forEach(item => {
       const amount = item.quantity * item.rate;
@@ -503,9 +503,9 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `, [purchaseId, item.productId || null, item.itemNo || '', item.description, item.quantity, item.rate, amount]);
     });
-    
+
     saveDatabase();
-    
+
     return { success: true, purchaseId };
   } catch (error) {
     console.error('Error saving purchase:', error);
@@ -517,10 +517,10 @@ ipcMain.handle('get-all-purchases', async () => {
   try {
     const result = db.exec('SELECT * FROM purchases ORDER BY purchase_date DESC, id DESC');
     if (result.length === 0) return [];
-    
+
     const columns = result[0].columns;
     const values = result[0].values;
-    
+
     const purchases = values.map(row => {
       const purchase = {};
       columns.forEach((col, index) => {
@@ -528,7 +528,7 @@ ipcMain.handle('get-all-purchases', async () => {
       });
       return purchase;
     });
-    
+
     return purchases;
   } catch (error) {
     console.error('Error fetching purchases:', error);
@@ -545,8 +545,8 @@ ipcMain.handle('get-purchase-items', async (event, purchaseId) => {
       WHERE pi.purchase_id = $id
     `);
     const result = [];
-    stmt.bind({$id: purchaseId});
-    while(stmt.step()) {
+    stmt.bind({ $id: purchaseId });
+    while (stmt.step()) {
       result.push(stmt.getAsObject());
     }
     stmt.free();
@@ -572,24 +572,24 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
       WHERE pi.purchase_id = $id
       ORDER BY pi.id
     `);
-    
+
     const items = [];
-    itemsStmt.bind({$id: purchaseId});
-    while(itemsStmt.step()) {
+    itemsStmt.bind({ $id: purchaseId });
+    while (itemsStmt.step()) {
       items.push(itemsStmt.getAsObject());
     }
     itemsStmt.free();
-    
+
     // For each item, find the sale rate from product_variants
     const result = [];
     for (const item of items) {
       let saleRate = 0;
       let itemSize = '';
-      
+
       if (item.product_id && item.item_code) {
         // Extract variant letter from item_code (e.g., "1A" -> "A", "7B" -> "B")
         const variantLetter = item.item_code.replace(/[0-9]/g, '').trim();
-        
+
         if (variantLetter) {
           // Find the variant sale rate and size
           const variantStmt = db.prepare(`
@@ -599,7 +599,7 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
             LIMIT 1
           `);
           variantStmt.bind({ $pid: item.product_id, $label: variantLetter });
-          
+
           if (variantStmt.step()) {
             const variantData = variantStmt.getAsObject();
             saleRate = variantData.sale_rate || 0;
@@ -608,7 +608,7 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
           variantStmt.free();
         }
       }
-      
+
       result.push({
         item_code: item.item_code || '-',
         item_name: item.item_description || 'Unknown',
@@ -617,7 +617,7 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
         size: itemSize
       });
     }
-    
+
     return result;
   } catch (error) {
     console.error('Error fetching barcode data:', error);
@@ -631,7 +631,7 @@ ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
     // Get all users to check password against (assuming any valid user can post)
     const usersResult = db.exec('SELECT password_hash FROM users');
     let isAuthenticated = false;
-    
+
     if (usersResult.length > 0 && usersResult[0].values.length > 0) {
       for (const row of usersResult[0].values) {
         const hash = row[0];
@@ -650,17 +650,17 @@ ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
     // Ensure IDs are integers
     const start = parseInt(fromId);
     const end = parseInt(toId);
-    
+
     if (isNaN(start) || isNaN(end)) {
-       return { success: false, error: 'Invalid ID range' };
+      return { success: false, error: 'Invalid ID range' };
     }
 
     db.run('UPDATE purchases SET is_posted = 1 WHERE id >= ? AND id <= ?', [Math.min(start, end), Math.max(start, end)]);
     saveDatabase();
-    
+
     // Get count of updated
     const changes = db.getRowsModified();
-    
+
     return { success: true, count: changes };
   } catch (error) {
     console.error('Error posting purchases:', error);
@@ -701,7 +701,7 @@ ipcMain.handle('login', async (event, { username, password }) => {
 
     const user = result[0].values[0];
     const [userId, dbUsername, passwordHash] = user;
-    
+
     const passwordMatch = await bcrypt.compare(password, passwordHash);
     if (!passwordMatch) {
       return { success: false, error: 'Invalid username or password' };
@@ -766,13 +766,13 @@ ipcMain.handle('get-stock-levels', async () => {
         AND sales.item_code = (p.item_no || pv.label)
       ORDER BY p.item_no, pv.position
     `;
-    
+
     const result = db.exec(query);
     if (result.length === 0) return [];
-    
+
     const columns = result[0].columns;
     const values = result[0].values;
-    
+
     const stock = values.map(row => {
       const item = {};
       columns.forEach((col, index) => {
@@ -780,7 +780,7 @@ ipcMain.handle('get-stock-levels', async () => {
       });
       return item;
     });
-    
+
     return stock;
   } catch (error) {
     console.error('Error fetching stock levels:', error);
@@ -850,6 +850,7 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         p.item_no,
         p.description,
         p.purchase_rate,
+        p.photo_path,
         pv.size,
         pv.label,
         pv.value as variant_name,
@@ -876,6 +877,12 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
     let item = null;
     if (stmt.step()) {
       item = stmt.getAsObject();
+      if (item.photo_path && fs.existsSync(item.photo_path)) {
+        try {
+          const buffer = fs.readFileSync(item.photo_path);
+          item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+        } catch (e) { console.error('Error reading item photo', e); }
+      }
     }
     stmt.free();
     return item; // may be null if not found
@@ -898,7 +905,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     db.run(`
       INSERT INTO sales (sale_date, invoice_no, customer_name, total_amount, payment_method, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-    `, [saleDate || new Date().toISOString().slice(0,10), invoiceNo || '', customerName || '', totalAmount, paymentMethod || 'Cash', notes || '']);
+    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', totalAmount, paymentMethod || 'Cash', notes || '']);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -943,7 +950,7 @@ ipcMain.handle('get-all-sales', async () => {
     if (result.length === 0) return [];
     const cols = result[0].columns;
     return result[0].values.map(v => {
-      const row = {}; cols.forEach((c,i)=>row[c]=v[i]); return row;
+      const row = {}; cols.forEach((c, i) => row[c] = v[i]); return row;
     });
   } catch (e) {
     console.error('Error fetching sales:', e);
@@ -953,13 +960,83 @@ ipcMain.handle('get-all-sales', async () => {
 
 ipcMain.handle('get-sale-items', async (event, saleId) => {
   try {
-    const stmt = db.prepare('SELECT * FROM sale_items WHERE sale_id = $id ORDER BY id');
-    const out = []; stmt.bind({$id: saleId});
-    while (stmt.step()) out.push(stmt.getAsObject());
+    const stmt = db.prepare(`
+      SELECT si.*, p.photo_path 
+      FROM sale_items si 
+      LEFT JOIN products p ON si.product_id = p.id
+      WHERE si.sale_id = $id 
+      ORDER BY si.id
+    `);
+    const out = []; stmt.bind({ $id: saleId });
+    while (stmt.step()) {
+      const item = stmt.getAsObject();
+      if (item.photo_path && fs.existsSync(item.photo_path)) {
+        try {
+          const buffer = fs.readFileSync(item.photo_path);
+          item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+        } catch (e) { console.error('Error reading sale item photo', e); }
+      }
+      out.push(item);
+    }
     stmt.free();
     return out;
   } catch (e) {
     console.error('Error fetching sale items:', e);
     return [];
+  }
+});
+
+ipcMain.handle('update-sale', async (event, saleData) => {
+  try {
+    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod } = saleData;
+
+    if (!id) return { success: false, error: 'Missing sale ID' };
+    if (!Array.isArray(items) || items.length === 0) {
+      return { success: false, error: 'No items to save' };
+    }
+
+    const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+
+    // Update sale record
+    db.run(`
+      UPDATE sales 
+      SET sale_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, payment_method = ?, notes = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `, [saleDate, invoiceNo, customerName, totalAmount, paymentMethod, notes || '', id]);
+
+    // Delete existing items
+    db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
+
+    // Re-insert items
+    const insertItem = db.prepare(`
+      INSERT INTO sale_items (sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
+      VALUES ($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
+    `);
+
+    for (const it of items) {
+      const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
+      const qty = parseInt(it.quantity) || 0;
+      const rate = Math.round(parseFloat(it.sale_rate) || 0);
+      const amount = qty * rate;
+      const profit = qty * (rate - purchaseRate);
+      insertItem.run({
+        $sale_id: id,
+        $product_id: it.product_id || null,
+        $item_code: it.item_code,
+        $desc: it.item_description || it.variant_name || '',
+        $qty: qty,
+        $sale_rate: rate,
+        $purchase_rate: purchaseRate,
+        $amount: amount,
+        $profit: profit
+      });
+    }
+    insertItem.free();
+
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating sale:', error);
+    return { success: false, error: error.message };
   }
 });
