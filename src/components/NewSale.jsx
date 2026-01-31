@@ -543,7 +543,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         <div className="topbar-left">
           <span className="topbar-title">New Sale</span>
           <span className="topbar-inv">Invoice: <strong>{invoiceNo}</strong></span>
-          <span className="topbar-dt">{saleDate.toLocaleDateString()} {saleDate.toLocaleTimeString()}</span>
+          <span className="topbar-dt">
+            {saleDate.toLocaleString('en-GB', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: true
+            }).toUpperCase()}
+          </span>
         </div>
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
@@ -692,9 +702,25 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                 </div>
               ))}
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '2px solid #e5e7eb' }}>
-                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Total</span>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Total Received</span>
                 <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: '0.9rem' }}>
                   PKR {Object.values(receivedPayments).reduce((a, b) => a + b, 0).toLocaleString()}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '1px dashed #e5e7eb' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Current Bill</span>
+                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                  PKR {Math.round(totals.grandTotal).toLocaleString()}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '2px solid #e5e7eb' }}>
+                <span style={{ fontWeight: 700, fontSize: '1rem' }}>Balance</span>
+                <span style={{
+                  fontWeight: 800,
+                  fontSize: '1rem',
+                  color: (Math.round(totals.grandTotal) - Object.values(receivedPayments).reduce((a, b) => a + b, 0)) > 0 ? '#dc2626' : '#16a34a'
+                }}>
+                  PKR {(Math.round(totals.grandTotal) - Object.values(receivedPayments).reduce((a, b) => a + b, 0)).toLocaleString()}
                 </span>
               </div>
             </div>

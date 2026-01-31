@@ -74,7 +74,17 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
                 return (
                   <tr key={s.id} onClick={() => onEditSale && onEditSale(s)} className="clickable-row">
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
-                    <td>{saleDateTime.toLocaleDateString()} {saleDateTime.toLocaleTimeString()}</td>
+                    <td>
+                      {saleDateTime.toLocaleString('en-GB', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: true
+                      }).toUpperCase()}
+                    </td>
                     <td className="center-text">{totalQty}</td>
                     <td className="right-text">PKR {Math.round(s.total_amount || 0).toLocaleString()}</td>
                   </tr>

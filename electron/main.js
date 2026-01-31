@@ -904,7 +904,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
 
     db.run(`
       INSERT INTO sales (sale_date, invoice_no, customer_name, total_amount, payment_method, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
     `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', totalAmount, paymentMethod || 'Cash', notes || '']);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
@@ -1000,7 +1000,7 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     // Update sale record
     db.run(`
       UPDATE sales 
-      SET sale_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, payment_method = ?, notes = ?, updated_at = datetime('now')
+      SET sale_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, payment_method = ?, notes = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
     `, [saleDate, invoiceNo, customerName, totalAmount, paymentMethod, notes || '', id]);
 
