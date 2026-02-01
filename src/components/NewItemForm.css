@@ -2,7 +2,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 10px; /* Minimal padding */
+  padding: 10px;
+  /* Minimal padding */
   max-width: 1400px;
   margin: 0 auto;
 }
@@ -15,7 +16,8 @@
   margin-bottom: 5px;
   padding: 0 2px;
   flex-shrink: 0;
-  height: 40px; /* Force small height */
+  height: 40px;
+  /* Force small height */
 }
 
 .dashboard-header .title {
@@ -30,8 +32,14 @@
   text-align: center;
   font-weight: 600;
 }
-.status-msg .success { color: #1bc5bd; }
-.status-msg .error { color: #f64e60; }
+
+.status-msg .success {
+  color: #1bc5bd;
+}
+
+.status-msg .error {
+  color: #f64e60;
+}
 
 .header-actions {
   display: flex;
@@ -49,10 +57,12 @@
 /* Main Grid */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 350px 1fr; /* Input column | Right side (photo + preview) */
+  grid-template-columns: 400px 1fr;
+  /* Input column | Right side (photo + preview) */
   gap: 15px;
   flex: 1;
-  overflow: hidden; /* Prevent body scroll */
+  overflow: hidden;
+  /* Prevent body scroll */
 }
 
 /* Left column: Input form */
@@ -74,7 +84,7 @@
 .dashboard-card {
   background: white;
   border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   padding: 15px;
   border: 1px solid #ebedf3;
   display: flex;
@@ -100,7 +110,8 @@
 
 .full-height {
   flex: 1;
-  min-height: 0; /* Important for scroll inside flex child */
+  min-height: 0;
+  /* Important for scroll inside flex child */
   display: flex;
   flex-direction: column;
 }
@@ -108,25 +119,38 @@
 /* Form Styles */
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr; /* 2 columns inside input card */
+  grid-template-columns: repeat(6, 1fr);
+  /* 6 columns for flexible spans */
   gap: 12px;
 }
 
-.span-half { grid-column: span 1; }
-.span-full { grid-column: span 2; }
+.span-half {
+  grid-column: span 3;
+}
+
+.span-third {
+  grid-column: span 2;
+}
+
+.span-full {
+  grid-column: span 6;
+}
 
 .form-group label {
   display: block;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #181c32; /* Nearly black for better contrast */
+  color: #181c32;
+  /* Nearly black for better contrast */
   margin-bottom: 4px;
 }
 
 .form-input {
   width: 100%;
-  height: 38px; /* Fixed standard height */
-  padding: 6px 8px; /* Balanced padding */
+  height: 38px;
+  /* Fixed standard height */
+  padding: 6px 8px;
+  /* Balanced padding */
   border: 1px solid #7e8299;
   border-radius: 4px;
   font-size: 0.9rem;
@@ -137,11 +161,13 @@
 }
 
 select.form-input {
-  appearance: auto; /* Let browser handle rendering completely */
+  appearance: auto;
+  /* Let browser handle rendering completely */
   -webkit-appearance: menulist;
   padding-top: 4px;
   padding-bottom: 4px;
-  line-height: normal; /* Fix vertical alignment */
+  line-height: normal;
+  /* Fix vertical alignment */
 }
 
 .form-input::placeholder {
@@ -155,7 +181,9 @@ select.form-input {
   outline: none;
 }
 
-.center-text { text-align: center; }
+.center-text {
+  text-align: center;
+}
 
 .read-only-field {
   padding: 8px 10px;
@@ -200,7 +228,7 @@ select.form-input {
 
 .preview-table th {
   background: #f3f6f9;
-  color: #b5b5c3;
+  color: black;
   font-weight: 600;
   text-transform: uppercase;
   font-size: 0.75rem;
@@ -217,7 +245,9 @@ select.form-input {
   color: #3f4254;
 }
 
-.badge-cell { width: 80px; }
+.badge-cell {
+  width: 80px;
+}
 
 .badge {
   background: #e1f0ff;
@@ -228,20 +258,50 @@ select.form-input {
   font-weight: 600;
 }
 
-.right-text { text-align: right; }
-.center-text { text-align: center; }
+.preview-table td.right-text {
+  background: plum;
+  color: white;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 1.6rem !important;
+  /* Increased and forced */
+  font-weight: 800;
+  /* Bolder */
+  text-align: right;
+  display: inline-block;
+  /* Ensure block properties apply well */
+}
+
+.purchase-rate-input {
+  background-color: rgb(152, 152, 248) !important;
+  /* Green */
+  color: black !important;
+  font-size: 2.2rem !important;
+  font-weight: 900 !important;
+  text-align: center;
+  border: 1px solid #1bc5bd !important;
+  height: 70px !important;
+  /* Accommodate larger text */
+}
+
+.center-text {
+  text-align: center;
+}
 
 /* Scrollbar styling for table */
 .table-container::-webkit-scrollbar {
   width: 6px;
 }
+
 .table-container::-webkit-scrollbar-track {
   background: #f1f1f1;
 }
+
 .table-container::-webkit-scrollbar-thumb {
   background: #c1c1c1;
   border-radius: 3px;
 }
+
 .table-container::-webkit-scrollbar-thumb:hover {
   background: #a8a8a8;
 }
@@ -387,6 +447,7 @@ select.form-input {
   font-size: 0.95rem;
   color: #333;
 }
+
 /* Photo Upload Styles */
 .photo-card-compact {
   flex: 0 0 auto;

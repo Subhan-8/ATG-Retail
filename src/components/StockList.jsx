@@ -65,9 +65,7 @@ function StockList() {
     return filteredData.reduce((sum, item) => sum + item.available_stock, 0);
   };
 
-  const getTotalValue = () => {
-    return filteredData.reduce((sum, item) => sum + (item.available_stock * item.sale_rate), 0);
-  };
+
 
   const getStockBadgeClass = (stock) => {
     if (stock <= 0) return 'badge-danger';
@@ -95,10 +93,6 @@ function StockList() {
           <span className="stat-label">Total Stock</span>
           <span className="stat-value">{getTotalStock()}</span>
         </div>
-        <div className="stat-item">
-          <span className="stat-label">Stock Value</span>
-          <span className="stat-value">PKR {getTotalValue().toLocaleString()}</span>
-        </div>
       </div>
 
       <div className="filters-bar">
@@ -113,8 +107,8 @@ function StockList() {
           />
         </div>
 
-        <select 
-          value={categoryFilter} 
+        <select
+          value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
           className="filter-select"
         >
@@ -123,8 +117,8 @@ function StockList() {
           ))}
         </select>
 
-        <select 
-          value={stockFilter} 
+        <select
+          value={stockFilter}
           onChange={(e) => setStockFilter(e.target.value)}
           className="filter-select"
         >
@@ -148,14 +142,12 @@ function StockList() {
               <tr>
                 <th>Item Code</th>
                 <th>Description</th>
-                <th>Category</th>
-                <th>Size</th>
+
                 <th>Variant</th>
-                <th className="center-text">Purchased</th>
-                <th className="center-text">Sold</th>
+
                 <th className="center-text">Available</th>
                 <th className="right-text">Sale Rate</th>
-                <th className="right-text">Stock Value</th>
+
               </tr>
             </thead>
             <tbody>
@@ -163,22 +155,17 @@ function StockList() {
                 <tr key={item.variant_id}>
                   <td className="font-bold">{item.item_no}{item.label}</td>
                   <td>{item.description}</td>
-                  <td>
-                    <span className="badge-gray">{item.category}</span>
-                  </td>
-                  <td className="center-text">
-                    <span className="badge-blue">{item.size}</span>
-                  </td>
+
+
                   <td>{item.variant_name}</td>
-                  <td className="center-text">{item.total_purchased}</td>
-                  <td className="center-text">{item.total_sold}</td>
+
                   <td className="center-text">
                     <span className={`stock-badge ${getStockBadgeClass(item.available_stock)}`}>
                       {item.available_stock}
                     </span>
                   </td>
                   <td className="right-text rate-green">PKR {item.sale_rate}</td>
-                  <td className="right-text font-bold">PKR {(item.available_stock * item.sale_rate).toFixed(0)}</td>
+
                 </tr>
               ))}
             </tbody>

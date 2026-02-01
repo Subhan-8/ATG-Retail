@@ -29,6 +29,7 @@ function NewItemForm() {
     }
   };
 
+  const [itemType, setItemType] = useState('F/S'); // New state for Type
   const [category, setCategory] = useState('Boy');
   const [sizeRange, setSizeRange] = useState('S-M-L');
   const [sizes, setSizes] = useState(['S', 'M', 'L']);
@@ -48,8 +49,8 @@ function NewItemForm() {
   const [profitSheet, setProfitSheet] = useState({ Boy: {}, Girl: {} });
   const [profitSheetStatus, setProfitSheetStatus] = useState('');
   const fileInputRef = React.useRef(null);
-  const purchaseRateRef = React.useRef(null);
-  
+  const inputRefs = React.useRef({}); // Combined refs for navigation
+
   // Update sizes when category or range changes
   useEffect(() => {
     // Enforce SALE rules: only packing 6 and size range S-M-L
@@ -70,7 +71,7 @@ function NewItemForm() {
       setSizes(newSizes);
       // Reset rate fields when sizes change
       setSaleRates({});
-      
+
       // Set margin percentages from profit sheet (or fallback to default)
       const defaultMargins = {};
       newSizes.forEach(size => {
@@ -136,7 +137,7 @@ function NewItemForm() {
     try {
       const rows = await ipcRenderer.invoke('get-profit-sheet');
       const map = { Boy: {}, Girl: {} };
-      
+
       // Load saved values
       rows.forEach(r => {
         if (!map[r.category]) map[r.category] = {};
@@ -146,7 +147,7 @@ function NewItemForm() {
       // Define all sizes and populate with defaults from current code logic
       const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', '20', '22'];
       const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
-      
+
       boySizes.forEach(size => {
         if (!map.Boy[size]) {
           // Apply same logic as in useEffect for default margins
@@ -205,7 +206,7 @@ function NewItemForm() {
       setProfitSheetStatus('Saving...');
       const res = await ipcRenderer.invoke('save-profit-sheet', payload);
       console.log('Save response:', res);
-      
+
       if (res && res.success) {
         setProfitSheetStatus('✅ Saved Successfully');
         setTimeout(() => setProfitSheetStatus(''), 3000);
@@ -242,12 +243,12 @@ function NewItemForm() {
     sizes.forEach((size, index) => {
       // Add one extra item to first 'remainder' sizes to distribute evenly
       const countForThisSize = basePerSize + (index < remainder ? 1 : 0);
-      
+
       for (let i = 0; i < countForThisSize; i++) {
         const letter = letters[globalIndex] || '?';
-        // Naming Format: "20+Cotton Suit A"
-        const name = `${size}+${description || 'DESC'} ${letter}`;
-        
+        // Naming Format: "20+F/S Boy 20-22 Cotton Suit A"
+        const name = `${size}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category} ${letter}`;
+
         variants.push({
           size,
           id: `${size}-${i}-${globalIndex}`,
@@ -255,7 +256,7 @@ function NewItemForm() {
           letter,
           itemNoSuffix: letter
         });
-        
+
         globalIndex++;
       }
     });
@@ -292,13 +293,13 @@ function NewItemForm() {
     sizes.forEach(size => {
       const margin = parseFloat(marginPercentages[size] || 20);
       const calculated = baseRate * (1 + margin / 100);
-      
+
       // Add RS value from profit sheet if available
       let rsAddition = 0;
       if (profitSheet[category] && profitSheet[category][size]) {
         rsAddition = parseFloat(profitSheet[category][size].rs || 0);
       }
-      
+
       // Round to nearest 10
       const rounded = Math.round((calculated + rsAddition) / 10) * 10;
       newSaleRates[size] = String(rounded);
@@ -337,7 +338,7 @@ function NewItemForm() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
-    
+
     // Check if all needed rates are filled
     const allRatesFilled = sizes.every(size => saleRates[size]);
 
@@ -378,10 +379,15 @@ function NewItemForm() {
       saleRate: saleRates[g.size]
     }));
 
+    // Combine Category and Type
+    // If user selected "SALE", keep it as "SALE" (ignore type)
+    // Otherwise combine: e.g. "Boy F/S"
+    const fullCategory = category === 'SALE' ? 'SALE' : `${category} ${itemType}`;
+
     const productData = {
       itemNo,
       description,
-      category,
+      category: fullCategory,
       sizeRange,
       purchaseRate: Math.round(parseFloat(purchaseRate)),
       saleRates: Object.fromEntries(
@@ -394,7 +400,7 @@ function NewItemForm() {
 
     try {
       const result = await ipcRenderer.invoke('save-product', productData);
-      
+
       if (result.success) {
         // Save photo if uploaded
         if (photoFile) {
@@ -426,15 +432,28 @@ function NewItemForm() {
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
     loadNextItemNo();
-    // Focus purchase rate field after reset
-    setTimeout(() => purchaseRateRef.current?.focus(), 100);
+    // Focus Description field after reset
+    setTimeout(() => {
+      if (inputRefs.current.description) inputRefs.current.description.focus();
+    }, 100);
   };
 
-  // Handle Enter key to move to next field
-  const handleEnterKey = (e, nextFieldCallback) => {
+  // Improved Keyboard Navigation with Enter key
+  const handleEnterKey = (e, nextFieldKey) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (nextFieldCallback) nextFieldCallback();
+      // If passing a callback or a string key
+      if (typeof nextFieldKey === 'function') {
+        nextFieldKey();
+      } else if (inputRefs.current[nextFieldKey]) {
+        // Move focus to next field
+        inputRefs.current[nextFieldKey].focus();
+
+        // For selects, they automatically open with Alt+Down or Space, but focusing them is the first step
+        // We can optionally trigger a click but standard behavior is usually best
+      } else if (nextFieldKey && nextFieldKey.startsWith('saleRate')) {
+        if (inputRefs.current[nextFieldKey]) inputRefs.current[nextFieldKey].focus();
+      }
     }
   };
 
@@ -465,11 +484,11 @@ function NewItemForm() {
           {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
         </div>
         <div className="header-actions">
-          <button 
-            type="button" 
-            onClick={() => setShowProfitSheet(true)} 
+          <button
+            type="button"
+            onClick={() => setShowProfitSheet(true)}
             className="btn btn-secondary sm"
-            style={{marginRight: '8px'}}
+            style={{ marginRight: '8px' }}
           >
             📊 Profit Sheet
           </button>
@@ -477,11 +496,11 @@ function NewItemForm() {
             Reset
           </button>
           <button type="button" onClick={handleSubmit} className="btn btn-primary sm" disabled={isSubmitting}>
-             {isSubmitting ? 'Saving...' : 'Save (Ctrl+S)'}
+            {isSubmitting ? 'Saving...' : 'Save (Ctrl+S)'}
           </button>
         </div>
       </header>
-      
+
       <div className="dashboard-grid">
         {/* LEFT: Data Entry Column */}
         <div className="dashboard-col inputs-col">
@@ -490,55 +509,31 @@ function NewItemForm() {
             <h3 className="card-title">Basic Information</h3>
             <div className="form-grid">
               {/* Category & Range Selection */}
-              <div className="form-group span-half">
-                <label>Category</label>
-                <select 
-                  value={category} 
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="form-input"
-                >
-                  <option value="Boy">Boy</option>
-                  <option value="Girl">Girl</option>
-                  <option value="SALE">SALE</option>
-                </select>
-              </div>
-              <div className="form-group span-half">
-                <label>Size Range</label>
-                <select 
-                  value={sizeRange} 
-                  onChange={(e) => setSizeRange(e.target.value)}
-                  className="form-input"
-                >
-                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
-                    .filter(range => {
-                      // Filter logic: If packing is 4 or 8, ONLY allow Zero, 1-2, 2-3
-                      if (packingQuantity === 4 || packingQuantity === 8) {
-                        return ['Zero', '1-2', '2-3'].includes(range);
-                      }
-                      return true;
-                    })
-                    .map(range => (
-                    <option key={range} value={range}>{range}</option>
-                  ))}
-                </select>
-              </div>
-
+              {/* Row 1: Item No & Packing Qty */}
               <div className="form-group span-half">
                 <label>Item No</label>
-                <input 
-                  type="text"
-                  inputMode="numeric" 
-                  value={itemNo}
-                  onChange={(e) => setItemNo(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Auto"
-                  className="form-input"
-                />
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={itemNo}
+                    onChange={(e) => setItemNo(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Auto"
+                    className="form-input"
+                    tabIndex="-1" // Skip tab index as it's auto/readonly mostly
+                  />
+                  {/*<div className="read-only-field" style={{ minWidth: '60px', textAlign: 'center' }}>
+                    {itemNo}
+                  </div>*/}
+                </div>
               </div>
               <div className="form-group span-half">
                 <label>Packing Qty</label>
-                <select 
+                <select
+                  ref={el => inputRefs.current.packing = el}
                   value={packingQuantity}
                   onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
+                  onKeyDown={(e) => handleEnterKey(e, 'description')}
                   className="form-input"
                 >
                   {PACKING_OPTIONS
@@ -548,79 +543,156 @@ function NewItemForm() {
                     ))}
                 </select>
               </div>
-              <div className="form-group span-half">
-                <label>Purchase Rate (PKR)</label>
-                <input 
-                  ref={purchaseRateRef}
-                  type="text" 
-                  inputMode="numeric"
-                  value={purchaseRate}
-                  onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
-                  onKeyDown={(e) => handleEnterKey(e, () => document.querySelector('input[placeholder="Enter product name (e.g. Cotton Suit)..."]')?.focus())}
-                  placeholder="0"
-                  className="form-input"
-                  required
-                />
-              </div>
 
-              {/* MOVED: Sale Rates here for better visibility */}
+              {/* Row 2: Description (Full Width) */}
               <div className="form-group span-full">
                 <label>Description</label>
-                <input 
-                  type="text" 
+                <input
+                  ref={el => inputRefs.current.description = el}
+                  type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  onKeyDown={(e) => handleEnterKey(e, () => {
-                    const firstSaleRateInput = document.querySelector('.sale-rates-compact input');
-                    if (firstSaleRateInput) firstSaleRateInput.focus();
-                  })}
+                  onKeyDown={(e) => handleEnterKey(e, 'itemType')}
                   placeholder="Enter product name (e.g. Cotton Suit)..."
                   className="form-input"
                   required
                 />
               </div>
 
-              {/* Margin Calculator Panel - Hidden since Profit Sheet is now used */}
-              {/* 
-              <div className="form-group span-full">
-                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px'}}>
-                  <label style={{margin: 0}}>Profit Margin (%) - Auto-calculates Sale Rates</label>
-                  <button 
-                    type="button" 
-                    onClick={() => setShowMarginPanel(!showMarginPanel)} 
-                    className="btn-toggle"
-                    style={{fontSize: '0.75rem', padding: '4px 8px', background: '#e4e6ef', border: 'none', borderRadius: '4px', cursor: 'pointer'}}
-                  >
-                    {showMarginPanel ? '▼ Hide' : '▶ Show'}
-                  </button>
-                </div>
-                {showMarginPanel && (
-                  <div className="margin-panel" style={{ display: 'flex', gap: '8px', padding: '10px', background: '#f9fafb', borderRadius: '6px', border: '1px solid #e4e6ef' }}>
-                    {sizes.map(size => (
-                      <div key={size} style={{ flex: 1, textAlign: 'center' }}>
-                        <label style={{fontSize: '0.75rem', color: '#7e8299', display: 'block', marginBottom: '4px', fontWeight: '600'}}>{size}</label>
-                        <input 
-                          type="number" 
-                          value={marginPercentages[size] || ''}
-                          onChange={(e) => handleMarginChange(size, e.target.value)}
-                          placeholder="%"
-                          className="form-input center-text"
-                          style={{padding: '6px', fontSize: '0.9rem'}}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
+              {/* Row 3: Type | Gender | Size Range (3 Columns) */}
+              <div className="form-group span-third">
+                <label>Type</label>
+                <select
+                  ref={el => inputRefs.current.itemType = el}
+                  value={itemType}
+                  onChange={(e) => setItemType(e.target.value)}
+                  onKeyDown={(e) => handleEnterKey(e, 'category')}
+                  className="form-input"
+                >
+                  <option value="F/S">F/S</option>
+                  <option value="H/S">H/S</option>
+                  <option value="WTR">WTR</option>
+                </select>
               </div>
-              */}
+              <div className="form-group span-third">
+                <label>Gender/Cat</label>
+                <select
+                  ref={el => inputRefs.current.category = el}
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  onKeyDown={(e) => handleEnterKey(e, 'sizeRange')}
+                  className="form-input"
+                >
+                  <option value="Boy">Boy</option>
+                  <option value="Girl">Girl</option>
+                  <option value="SALE">SALE</option>
+                </select>
+              </div>
+              <div className="form-group span-third">
+                <label>Size Range</label>
+                <select
+                  ref={el => inputRefs.current.sizeRange = el}
+                  value={sizeRange}
+                  onChange={(e) => setSizeRange(e.target.value)}
+                  onKeyDown={(e) => handleEnterKey(e, 'purchaseRate')}
+                  className="form-input"
+                >
+                  {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
+                    .filter(range => {
+                      if (packingQuantity === 4 || packingQuantity === 8) {
+                        return ['Zero', '1-2', '2-3'].includes(range);
+                      }
+                      return true;
+                    })
+                    .map(range => (
+                      <option key={range} value={range}>{range}</option>
+                    ))}
+                </select>
+              </div>
+
+              {/* Row 4: Purchase Rate (Smaller) */}
+              <div className="form-group span-third">
+                <label>Purchase Rate (PKR)</label>
+                <input
+                  ref={el => inputRefs.current.purchaseRate = el}
+                  type="text"
+                  inputMode="numeric"
+                  value={purchaseRate}
+                  onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(e) => handleEnterKey(e, 'saleRate0')}
+                  placeholder="0"
+                  className="form-input purchase-rate-input"
+                  required
+                />
+              </div>
+              <div className="form-group span-half-right" style={{ gridColumn: 'span 4' }}>
+                <div className="photo-upload-area" style={{ height: '150px', borderRadius: '4px', border: '1px solid #7e8299', position: 'relative', background: '#f9f9f9' }}>
+                  {photoPreview ? (
+                    <div className="photo-preview-container" style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+                      <img
+                        src={photoPreview}
+                        alt="Product preview"
+                        className="photo-preview"
+                        onClick={() => setShowPhotoModal(true)}
+                        style={{ cursor: 'pointer', maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        className="btn-remove-photo"
+                        style={{
+                          position: 'absolute',
+                          top: '5px',
+                          right: '5px',
+                          width: '28px',
+                          height: '28px',
+                          fontSize: '1rem',
+                          background: 'rgba(246, 78, 96, 0.8)',
+                          boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <label
+                      className="photo-input-label"
+                      style={{
+                        border: 'none',
+                        background: 'none',
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'row',
+                        gap: '10px',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        margin: 0
+                      }}
+                    >
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePhotoUpload}
+                        style={{ display: 'none' }}
+                      />
+                      <div className="upload-icon" style={{ fontSize: '1.2rem', marginBottom: 0 }}>📁</div>
+                      <div className="upload-text" style={{ fontSize: '0.8rem' }}>Click to Upload Photo</div>
+                    </label>
+                  )}
+                </div>
+              </div>
 
               <div className="form-group span-full">
                 <label>Sale Rates (PKR)</label>
                 <div className="sale-rates-compact" style={{ display: 'flex', gap: '8px' }}>
                   {sizes.map((size, index) => (
                     <div key={size} style={{ flex: 1 }}>
-                      <input 
-                        type="text" 
+                      <input
+                        ref={el => inputRefs.current[`saleRate${index}`] = el}
+                        type="text"
                         inputMode="numeric"
                         value={saleRates[size] || ''}
                         onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
@@ -628,12 +700,10 @@ function NewItemForm() {
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             if (index === sizes.length - 1) {
-                              // Last sale rate field - submit the form
                               handleSubmit(e);
                             } else {
-                              // Move to next sale rate field
-                              const inputs = document.querySelectorAll('.sale-rates-compact input');
-                              if (inputs[index + 1]) inputs[index + 1].focus();
+                              const nextInput = inputRefs.current[`saleRate${index + 1}`];
+                              if (nextInput) nextInput.focus();
                             }
                           }
                         }}
@@ -647,61 +717,19 @@ function NewItemForm() {
                 </div>
               </div>
 
-              <div className="form-group span-full">
+              {/*<div className="form-group span-full">
                 <label>SKU Preview</label>
                 <div className="read-only-field">
                   {itemNo || ''}-{description || 'DESC'}
                 </div>
-              </div>
+              </div>*/}
             </div>
           </section>
         </div>
 
         {/* Right Column: Preview Table */}
         <div className="dashboard-col preview-col">
-          {/* Photo Card */}
-          <section className="dashboard-card photo-card-compact">
-            <h3 className="card-title">📸 Photo</h3>
-            <div className="photo-upload-area">
-              {photoPreview ? (
-                <div className="photo-preview-container">
-                  <img 
-                    src={photoPreview} 
-                    alt="Product preview" 
-                    className="photo-preview"
-                    onClick={() => setShowPhotoModal(true)}
-                    style={{cursor: 'pointer'}}
-                  />
-                  <button 
-                    type="button" 
-                    onClick={handleRemovePhoto}
-                    className="btn-remove-photo"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ) : (
-                <div style={{position: 'relative', width: '100%', height: '100%'}}>
-                  <input 
-                    ref={fileInputRef}
-                    type="file" 
-                    accept="image/*"
-                    onChange={handlePhotoUpload}
-                    style={{display: 'none'}}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="photo-input-label"
-                    style={{border: 'none', background: 'none', width: '100%', height: '100%'}}
-                  >
-                    <div className="upload-icon">📁</div>
-                    <div className="upload-text">Click</div>
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
+          {/* Photo Card Removed */}
 
           <section className="dashboard-card full-height">
             <h3 className="card-title">Generated Variants Preview</h3>
@@ -715,17 +743,43 @@ function NewItemForm() {
                   </tr>
                 </thead>
                 <tbody>
-                  {getGeneratedVariants().map((variant, idx) => (
-                    <tr key={idx}>
-                      <td className="center-text badge-cell">
-                        <span className="badge">{itemNo}{variant.letter}</span>
-                      </td>
-                      <td>{variant.value}</td>
-                      <td className="right-text">
-                        {saleRates[variant.size] ? `PKR ${saleRates[variant.size]}` : '-'}
-                      </td>
-                    </tr>
-                  ))}
+                  {getGeneratedVariants().map((variant, idx) => {
+                    // Define colors for common sizes
+                    const sizeColors = {
+                      'S': '#1bc5bd', // Green
+                      'M': '#ffa800', // Orange
+                      'L': '#f64e60', // Red
+                      'Zero': '#8950fc', // Purple
+                      '1': '#3699ff', // Blue
+                      '2': '#1bc5bd',
+                      '3': '#f64e60',
+                      '18': '#8950fc',
+                      '20': '#3699ff',
+                      '22': '#1bc5bd',
+                      '24': '#ffa800',
+                      '26': '#f64e60',
+                      '28': '#212121', // Dark
+                      '30': '#8950fc',
+                      '32': '#3699ff',
+                      '34': '#1bc5bd'
+                    };
+                    const bg = sizeColors[variant.size] || 'plum'; // Default fallback
+
+                    return (
+                      <tr key={idx}>
+                        <td className="center-text badge-cell">
+                          <span className="badge">{itemNo}{variant.letter}</span>
+                        </td>
+                        <td>{variant.value}</td>
+                        <td
+                          className="right-text"
+                          style={{ backgroundColor: bg }}
+                        >
+                          {saleRates[variant.size] ? `${saleRates[variant.size]}` : '-'}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -737,7 +791,7 @@ function NewItemForm() {
       {showPhotoModal && (
         <div className="photo-modal-overlay" onClick={() => setShowPhotoModal(false)}>
           <div className="photo-modal-content" onClick={(e) => e.stopPropagation()}>
-            <button 
+            <button
               className="photo-modal-close"
               onClick={() => setShowPhotoModal(false)}
             >
@@ -750,12 +804,12 @@ function NewItemForm() {
 
       {/* Profit Sheet Modal */}
       {showProfitSheet && (
-        <div 
-          className="photo-modal-overlay" 
+        <div
+          className="photo-modal-overlay"
           style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setShowProfitSheet(false)}
         >
-          <div 
+          <div
             style={{
               background: '#fff',
               borderRadius: '12px',
@@ -769,16 +823,16 @@ function NewItemForm() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <button 
+            <button
               className="photo-modal-close"
               onClick={() => setShowProfitSheet(false)}
               style={{ position: 'absolute', top: '16px', right: '16px' }}
             >
               ✕
             </button>
-            
+
             <h3 style={{ margin: '0 0 20px 0', fontSize: '1.3rem', fontWeight: '600' }}>📊 Profit Sheet - Default Margins</h3>
-            
+
             <div style={{ display: 'flex', gap: '20px', marginBottom: '20px' }}>
               <div style={{ flex: 1 }}>
                 <h4 style={{ fontSize: '1rem', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Boy Sizes</h4>
@@ -935,30 +989,30 @@ function NewItemForm() {
                 </table>
               </div>
             </div>
-            
+
             <div style={{ background: '#f9f9f9', padding: '12px', borderRadius: '6px', marginBottom: '16px' }}>
               <p style={{ fontSize: '0.85rem', color: '#666', margin: 0 }}>
                 💡 These are the default profit margins for each size. When you change category/size range, the form will auto-populate margins from this sheet.
               </p>
             </div>
-            
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '0.9rem', color: profitSheetStatus.includes('✅') ? '#4caf50' : profitSheetStatus.includes('❌') ? '#f44336' : '#666', fontWeight: '500' }}>
                 {profitSheetStatus}
               </span>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <button 
-                  onClick={() => setShowProfitSheet(false)} 
+                <button
+                  onClick={() => setShowProfitSheet(false)}
                   className="btn btn-secondary"
                   style={{ padding: '10px 20px' }}
                 >
                   Close
                 </button>
-                <button 
+                <button
                   onClick={() => {
                     handleSaveProfitSheet();
                     setShowProfitSheet(false);
-                  }} 
+                  }}
                   className="btn btn-primary"
                   style={{ padding: '10px 20px' }}
                 >

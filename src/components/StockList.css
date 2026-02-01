@@ -76,7 +76,7 @@
   background: white;
   padding: 12px 15px;
   border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   margin-bottom: 10px;
   position: relative;
   z-index: 10;
@@ -144,16 +144,43 @@
   background: white;
   border-radius: 10px;
   overflow: auto;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   min-height: 0;
   position: relative;
 }
 
 .data-table {
   width: 100%;
-  min-width: 1200px;
+  min-width: auto;
   border-collapse: collapse;
+  table-layout: fixed;
 }
+
+.data-table th:nth-child(1) {
+  width: 15%;
+}
+
+/* Item Code */
+.data-table th:nth-child(2) {
+  width: 30%;
+}
+
+/* Description */
+.data-table th:nth-child(3) {
+  width: 30%;
+}
+
+/* Variant */
+.data-table th:nth-child(4) {
+  width: 12%;
+}
+
+/* Available */
+.data-table th:nth-child(5) {
+  width: 13%;
+}
+
+/* Sale Rate */
 
 .data-table thead th {
   position: sticky;
@@ -163,20 +190,25 @@
   font-weight: 700;
   text-transform: uppercase;
   font-size: 0.75rem;
-  padding: 16px 20px;
+  padding: 8px 10px;
   text-align: left;
   border-bottom: 2px solid #e5e7eb;
   z-index: 10;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   letter-spacing: 0.5px;
 }
 
 .data-table td {
-  padding: 16px 20px;
+  padding: 8px 10px;
   border-bottom: 1px solid #f3f4f6;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   color: #1f2937;
   vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .data-table tbody tr {
@@ -186,13 +218,13 @@
 .data-table tbody tr:hover {
   background-color: #f9fafb;
   transform: scale(1.001);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
 /* Cell Styles */
-.font-bold { 
-  font-weight: 700; 
-  color: #667eea; 
+.font-bold {
+  font-weight: 700;
+  color: #667eea;
   font-family: 'Consolas', monospace;
   font-size: 1rem;
 }
@@ -237,17 +269,17 @@
   color: #991b1b;
 }
 
-.center-text { 
-  text-align: center; 
+.center-text {
+  text-align: center;
 }
 
-.right-text { 
-  text-align: right; 
+.right-text {
+  text-align: right;
 }
 
-.rate-green { 
-  color: #059669; 
-  font-weight: 700; 
+.rate-green {
+  color: #059669;
+  font-weight: 700;
   font-size: 1rem;
 }
 
@@ -277,7 +309,8 @@
 }
 
 /* Loading & Empty States */
-.loading-state, .empty-state {
+.loading-state,
+.empty-state {
   padding: 60px;
   text-align: center;
   color: #7e8299;
