@@ -18,6 +18,7 @@ function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [purchaseToEdit, setPurchaseToEdit] = useState(null);
   const [saleToEdit, setSaleToEdit] = useState(null);
+  const [editItemData, setEditItemData] = useState(null); // Data for editing item
 
   // Handle login success
   const handleLoginSuccess = (userId, username) => {
@@ -31,6 +32,7 @@ function App() {
     setCurrentUser(null);
     setPurchaseToEdit(null);
     setSaleToEdit(null);
+    setEditItemData(null);
     setActiveTab('new-item');
   };
 
@@ -66,6 +68,12 @@ function App() {
   const handleEditSale = (sale) => {
     setSaleToEdit(sale);
     setActiveTab('sale');
+  };
+
+  // Handle Edit Product
+  const handleEditProduct = (product) => {
+    setEditItemData(product);
+    setActiveTab('new-item');
   };
 
   // Full-screen Sale page without sidebar
@@ -114,7 +122,7 @@ function App() {
         <nav className="sidebar-nav">
           <button
             className={`nav-item ${activeTab === 'new-item' ? 'active' : ''}`}
-            onClick={() => setActiveTab('new-item')}
+            onClick={() => { setActiveTab('new-item'); setEditItemData(null); }}
           >
             <span className="icon">📝</span> New Item
           </button>
@@ -171,8 +179,21 @@ function App() {
 
       {/* Main Content Area */}
       <main className="app-main-content">
-        {activeTab === 'new-item' && <NewItemForm />}
-        {activeTab === 'products' && <ProductList onViewDetails={handleViewDetails} />}
+        {activeTab === 'new-item' && (
+          <NewItemForm
+            editItemData={editItemData}
+            onClearEdit={() => {
+              setEditItemData(null);
+              setActiveTab('products');
+            }}
+          />
+        )}
+        {activeTab === 'products' && (
+          <ProductList
+            onViewDetails={handleViewDetails}
+            onEditProduct={handleEditProduct}
+          />
+        )}
         {activeTab === 'product-details' && selectedProduct && (
           <ProductDetails
             product={selectedProduct}
@@ -189,7 +210,6 @@ function App() {
           />
         )}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
-        {activeTab === 'barcode-print' && <BarcodePrint />}
         {activeTab === 'barcode-print' && <BarcodePrint />}
       </main>
     </div>

@@ -3,7 +3,7 @@ import './ProductList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function ProductList({ onViewDetails }) {
+function ProductList({ onViewDetails, onEditProduct }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -32,13 +32,13 @@ function ProductList({ onViewDetails }) {
     <div className="product-list-dashboard">
       <div className="dashboard-header">
         <h2 className="title">Stock List</h2>
-        
+
         <div className="header-actions">
-           <div className="search-box">
+          <div className="search-box">
             <span className="search-icon">🔍</span>
-            <input 
-              type="text" 
-              placeholder="Search items, SKU, description..." 
+            <input
+              type="text"
+              placeholder="Search items, SKU, description..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="search-input"
@@ -61,23 +61,22 @@ function ProductList({ onViewDetails }) {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{width: '90px'}}>Item No</th>
-                <th style={{width: '70px'}}>Cat</th>
+                <th style={{ width: '90px' }}>Item No</th>
+                <th style={{ width: '70px' }}>Cat</th>
                 <th>Description</th>
-                <th style={{width: '100px'}}>Range</th>
-                <th style={{width: '50px'}}>Qty</th>
-                <th className="right-text">Purchase</th>
-                <th className="right-text">Sale (Avg)</th>
-                <th style={{width: '90px'}}>Date</th>
-                <th style={{width: '60px'}}></th>
+                <th style={{ width: '110px' }}>Range</th>
+                <th style={{ width: '60px' }}>Qty</th>
+                <th style={{ width: '100px' }} className="center-text">Purchase</th>
+                <th style={{ width: '100px' }}>Date</th>
+                <th style={{ width: '60px' }}></th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.map(product => (
-                <tr 
-                  key={product.id} 
+                <tr
+                  key={product.id}
                   className="product-row"
-                  onClick={() => onViewDetails(product)}
+                  onClick={() => onEditProduct(product)}
                 >
                   <td className="font-bold">{product.item_no}</td>
                   <td>
@@ -91,11 +90,14 @@ function ProductList({ onViewDetails }) {
                   </td>
                   <td><span className="text-sm">{product.size_range || product.sizing}</span></td>
                   <td className="center-text">{product.packing_quantity}</td>
-                  <td className="right-text">PKR {Math.round(product.purchase_rate)}</td>
-                  <td className="right-text rate-green">PKR {Math.round(product.sale_rate)}</td>
-                  <td className="text-muted">{new Date(product.created_at).toLocaleDateString()}</td>
                   <td className="center-text">
-                     <button className="btn-icon">➡️</button>
+                    <span className="rate-highlight">{Math.round(product.purchase_rate)}</span>
+                  </td>
+                  <td className="text-muted">
+                    {new Date(product.updated_at || product.created_at).toLocaleDateString()}
+                  </td>
+                  <td className="center-text">
+                    <button className="btn-icon">✏️</button>
                   </td>
                 </tr>
               ))}

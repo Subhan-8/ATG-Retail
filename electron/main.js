@@ -57,10 +57,15 @@ async function initDatabase() {
     db.run('ALTER TABLE products ADD COLUMN size_range TEXT;');
   }
 
-  // Add photo_path column
   const hasPhotoPath = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'photo_path');
   if (!hasPhotoPath) {
     db.run('ALTER TABLE products ADD COLUMN photo_path TEXT;');
+  }
+
+  // Add updated_at column
+  const hasUpdatedAt = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'updated_at');
+  if (!hasUpdatedAt) {
+    db.run('ALTER TABLE products ADD COLUMN updated_at DATETIME;');
   }
 
   db.run(`
@@ -254,6 +259,109 @@ app.on('window-all-closed', () => {
     saveDatabase();
     db.close();
     app.quit();
+  }
+});
+
+// Update item handler
+ipcMain.handle('update-item', async (event, itemData) => {
+  try {
+    // Calculate average sale rate
+    const saleRates = itemData.saleRates || {};
+    const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(saleRates).length || 1);
+    const calculatedSaleRate = Math.round(avgRate);
+
+    // 1. Update main product details
+    const stmt = db.prepare(`
+      UPDATE products 
+      SET description = @description, 
+          purchase_rate = @purchaseRate, 
+          sale_rate = @saleRate, 
+          sizing = @sizing, 
+          packing_quantity = @packingQuantity,
+          category = @category,
+          size_range = @sizeRange,
+          photo_path = @photoPath,
+          updated_at = datetime('now')
+      WHERE id = @id
+    `);
+
+    stmt.run({
+      '@description': itemData.description,
+      '@purchaseRate': itemData.purchaseRate,
+      '@saleRate': calculatedSaleRate,
+      '@sizing': itemData.sizing,
+      '@packingQuantity': itemData.packingQuantity,
+      '@category': itemData.category,
+      '@sizeRange': itemData.sizeRange,
+      '@photoPath': itemData.photoPath,
+      '@id': itemData.id
+    });
+
+    // 2. Update variants (Strategy: Delete and Re-insert to handle sizing changes)
+    // First delete existing variants
+    db.run('DELETE FROM product_variants WHERE product_id = ?', [itemData.id]);
+
+    // Then insert new ones
+    if (itemData.variants && itemData.variants.length > 0) {
+      const variantStmt = db.prepare(`
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
+        VALUES (@productId, @size, @label, @value, @saleRate, @position)
+      `);
+
+      itemData.variants.forEach((variant, index) => {
+        variantStmt.run({
+          '@productId': itemData.id,
+          '@size': variant.size,
+          '@label': variant.label,
+          '@value': variant.value,
+          '@saleRate': variant.saleRate,
+          '@position': index
+        });
+      });
+      variantStmt.free();
+    }
+
+    saveDatabase();
+    return { success: true };
+  } catch (err) {
+    console.error('Error updating item:', err);
+    return { success: false, error: err.message };
+  }
+});
+
+// Get product details (variants + photo) for editing
+ipcMain.handle('get-product-details', async (event, productId) => {
+  try {
+    // 1. Fetch variants
+    const stmt = db.prepare('SELECT * FROM product_variants WHERE product_id = $id ORDER BY position');
+    stmt.bind({ $id: productId });
+    const variants = [];
+    while (stmt.step()) {
+      variants.push(stmt.getAsObject());
+    }
+    stmt.free();
+
+    // 2. Fetch photo path and convert to base64
+    const pStmt = db.prepare('SELECT photo_path FROM products WHERE id = $id');
+    pStmt.bind({ $id: productId });
+    let image = null;
+    if (pStmt.step()) {
+      const row = pStmt.getAsObject();
+      if (row.photo_path && fs.existsSync(row.photo_path)) {
+        try {
+          const buffer = fs.readFileSync(row.photo_path);
+          image = `data:image/png;base64,${buffer.toString('base64')}`;
+        } catch (e) {
+          console.error('Error reading product photo:', e);
+        }
+      }
+    }
+    pStmt.free();
+
+    return { variants, image };
+  } catch (error) {
+    console.error('Error fetching product details:', error);
+    return { variants: [], image: null, error: error.message };
   }
 });
 

@@ -7,7 +7,8 @@
   background: #f0f2f5;
   min-height: 0;
   overflow: hidden;
-  padding: 0 0 12px 0;
+  padding: 0;
+  /* Removed padding */
   box-sizing: border-box;
 }
 
@@ -192,6 +193,10 @@
   max-width: 100%;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  /* Enable scrolling */
+  max-height: 100%;
+  /* Ensure it respects container height */
 }
 
 /* Table and columns size to content (fields only as wide as their text) */
@@ -213,7 +218,8 @@
 }
 
 .sale-table th {
-  padding: 4px 8px;
+  padding: 3px 6px;
+  /* Reduced padding */
   text-align: left;
   font-size: 0.7rem;
   font-weight: 600;
@@ -223,16 +229,19 @@
 }
 
 .sale-table td {
-  padding: 3px 8px;
+  padding: 1px 6px;
+  /* Reduced padding to fit more rows */
   border-bottom: 1px solid #f3f4f6;
   vertical-align: middle;
+  height: 28px;
+  /* Force smaller height */
 }
 
 .sale-table td:first-child {
   width: 1%;
   white-space: nowrap;
   text-align: center;
-  padding: 3px 4px;
+  padding: 1px 4px;
 }
 
 .sale-table tbody tr:hover {
@@ -265,11 +274,14 @@
 
 /* Code, Qty, Rate: snug width to content only (like Description) */
 .sale-table input {
-  padding: 2px 4px;
+  padding: 0px 4px;
+  /* Minimal padding for inputs */
   border: 1px solid #e5e7eb;
   border-radius: 4px;
   box-sizing: border-box;
   background: #fff;
+  height: 24px;
+  /* Fix input height */
 }
 
 .sale-table .code-field {
@@ -303,9 +315,15 @@
 }
 
 .sale-table td .desc-main {
-  white-space: normal;
-  /* Description column fills remaining space */
-  width: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 250px;
+  /* Truncate description */
+  font-size: 0.95rem;
+  color: #374151;
+  display: block;
+  /* Required for ellipsis */
 }
 
 .sale-table input:focus {
@@ -334,11 +352,6 @@
   font-weight: 600;
 }
 
-.desc-main {
-  font-size: 0.95rem;
-  color: #374151;
-}
-
 .empty {
   text-align: center;
   color: #9ca3af;
@@ -346,17 +359,19 @@
   font-size: 0.8rem;
 }
 
-/* Scan entry bar: entire row same width as table above */
+/* Scan entry bar: sticky at bottom, always visible */
+/* Scan entry bar: normal flow, separate from table */
 .scan-entry {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 6px 0;
+  padding: 8px 10px;
   margin-top: 4px;
   border-top: 1px solid #e5e7eb;
-  background: #f8fafc;
+  background: #fff;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 /* Item number input: bigger for comfortable typing (16px padding + 14ch) */
@@ -364,7 +379,7 @@
   display: flex;
   gap: 6px;
   align-items: center;
-  /* Fixed width for the input cell to ensure professional look */
+  /* Fixed width for the input cell */
   width: 350px;
   min-width: 350px;
   flex-shrink: 0;
@@ -379,17 +394,23 @@
 .scan-input-inline {
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid #d1d5db;
+  border: 2px solid #6366f1;
+  /* Highlighted border */
   border-radius: 6px;
-  font-size: 1.1rem;
+  font-size: 1.25rem;
+  font-weight: 700;
   box-sizing: border-box;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   transition: all 0.2s;
+  background-color: #e0e7ff;
+  /* Highlighted background */
+  color: #312e81;
 }
 
 .scan-input-inline:focus {
-  border-color: #4f46e5;
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+  border-color: #4338ca;
+  background-color: #fff;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.2);
   outline: none;
 }
 

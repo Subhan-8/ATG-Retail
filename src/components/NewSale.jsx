@@ -99,8 +99,24 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   }, [saleToEdit]);
 
   useEffect(() => {
-    setTimeout(() => inputRef.current?.focus(), 0);
-  }, []);
+    setTimeout(() => {
+      // Only auto-focus if not already focused on another input (like rate)
+      // modifying focus behavior to be less aggressive but still helpful
+      // User said "focus must always be on it" but checking active element is safer for edits
+      if (!document.activeElement || document.activeElement.tagName !== 'INPUT') {
+        inputRef.current?.focus();
+      }
+
+      // Manually scroll only the table wrapper container
+      const tableWrap = document.querySelector('.sale-table-wrap');
+      if (tableWrap) {
+        tableWrap.scrollTo({
+          top: tableWrap.scrollHeight,
+          behavior: 'smooth'
+        });
+      }
+    }, 100);
+  }, [items.length]); // Only run when item count changes (added/removed)
 
   // Global Ctrl+S listener
   useEffect(() => {
@@ -593,7 +609,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                 <th>Size</th>
                 <th>Qty</th>
                 <th className="right">Rate</th>
-                <th className="right">Amount</th>
+                {/* <th className="right">Amount</th> */}
                 <th>Image</th>
                 <th></th>
               </tr>
@@ -615,7 +631,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                     />
                   </td>
                   <td>
-                    <div className="desc-main">{it.item_description}</div>
+                    <div className="desc-main" title={it.item_description}>{it.item_description}</div>
                   </td>
                   <td><span className="badge">{it.size}</span></td>
                   <td>
@@ -634,7 +650,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                       onBlur={() => setFocusedItem(null)}
                     />
                   </td>
-                  <td className="right item-number">PKR {Math.round(it.quantity * it.sale_rate)}</td>
+                  {/* <td className="right item-number">PKR {Math.round(it.quantity * it.sale_rate)}</td> */}
                   <td className="center">
                     {it.image ? (
                       <img

@@ -66,7 +66,7 @@
   border: 1px solid #ebedf3;
   overflow-y: auto;
   overflow-x: hidden;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   min-height: 0;
 }
 
@@ -107,9 +107,20 @@
 }
 
 /* Cell Variations */
-.font-bold { font-weight: 600; color: #3699ff; }
-.cell-desc-main { font-weight: 500; }
-.cell-sku-sub { font-size: 0.75rem; color: #7e8299; margin-top: 2px; }
+.font-bold {
+  font-weight: 600;
+  color: #3699ff;
+}
+
+.cell-desc-main {
+  font-weight: 500;
+}
+
+.cell-sku-sub {
+  font-size: 0.75rem;
+  color: #7e8299;
+  margin-top: 2px;
+}
 
 .badge-gray {
   background: #f3f6f9;
@@ -120,10 +131,23 @@
   font-weight: 600;
 }
 
-.center-text { text-align: center; }
-.right-text { text-align: right; }
-.text-muted { color: #b5b5c3; font-size: 0.85rem; }
-.rate-green { color: #1bc5bd; font-weight: 600; }
+.center-text {
+  text-align: center;
+}
+
+.right-text {
+  text-align: right;
+}
+
+.text-muted {
+  color: #b5b5c3;
+  font-size: 0.85rem;
+}
+
+.rate-green {
+  color: #1bc5bd;
+  font-weight: 600;
+}
 
 .btn-icon {
   background: transparent;
@@ -132,13 +156,18 @@
   opacity: 0.5;
   transition: opacity 0.2s;
 }
-.product-row:hover .btn-icon { opacity: 1; }
 
-.loading-state, .empty-state {
+.product-row:hover .btn-icon {
+  opacity: 1;
+}
+
+.loading-state,
+.empty-state {
   padding: 40px;
   text-align: center;
   color: #7e8299;
 }
+
 .empty-state p {
   font-size: 1.1rem;
   color: #999;
@@ -149,17 +178,29 @@
     font-size: 0.85rem;
   }
 
-.view-btn {
-  background: #667eea;
-  color: white;
-  border: none;
-  padding: 6px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.85rem;
+  .view-btn {
+    background: #667eea;
+    color: white;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+
+  .view-btn:hover {
+    background: #5a67d8;
+  }
 }
 
-.view-btn:hover {
-  background: #5a67d8;
-}
+.rate-highlight {
+  background-color: #fff4de;
+  color: #ffa800;
+  font-weight: 800;
+  font-size: 1.4rem;
+  border-radius: 4px;
+  padding: 4px 8px;
+  display: inline-block;
+  min-width: 60px;
+  text-align: center;
 }

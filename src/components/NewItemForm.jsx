@@ -3,7 +3,7 @@ import './NewItemForm.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewItemForm() {
+function NewItemForm({ editItemData, onClearEdit }) {
   const PACKING_OPTIONS = [4, 6, 8];
   const SIZE_CONFIG = {
     'Boy': {
@@ -104,11 +104,69 @@ function NewItemForm() {
     }
   }, [category, sizeRange, packingQuantity, profitSheet]); // Added profitSheet dep
 
+  const [isEditing, setIsEditing] = useState(false);
+
   // Load next item number on mount
   useEffect(() => {
-    loadNextItemNo();
+    if (!editItemData) {
+      loadNextItemNo();
+    }
     loadProfitSheet();
   }, []);
+
+  // Handle Edit Data Population
+  useEffect(() => {
+    if (editItemData) {
+      setIsEditing(true);
+      setItemNo(editItemData.item_no);
+      setDescription(editItemData.description);
+      setPackingQuantity(editItemData.packing_quantity);
+      setSizeRange(editItemData.size_range || editItemData.sizing || 'S-M-L');
+      setPurchaseRate(editItemData.purchase_rate.toString());
+
+      // Parse Category/Type
+      if (editItemData.category === 'SALE') {
+        setCategory('SALE');
+        setItemType('F/S');
+      } else {
+        const parts = editItemData.category ? editItemData.category.split(' ') : ['Boy', 'F/S'];
+        if (parts.length >= 2) {
+          // Heuristic: Last part is Type usually? Or First part is Category?
+          // saved as: `${category} ${itemType}` e.g. "Boy F/S"
+          // So split by space: [0]=Boy, [1]=F/S
+          setCategory(parts[0]);
+          setItemType(parts[1]);
+        } else {
+          setCategory(editItemData.category || 'Boy');
+        }
+      }
+
+      // Fetch Details (Variants & Photo)
+      const loadDetails = async () => {
+        const details = await ipcRenderer.invoke('get-product-details', editItemData.id);
+
+        if (details.image) {
+          setPhotoPreview(details.image);
+          // We don't set photoFile as it's existing on server
+        }
+
+        if (details.variants) {
+          // Populate Sale Rates map
+          const map = {};
+          details.variants.forEach(v => {
+            map[v.size] = String(v.sale_rate || '');
+          });
+          setSaleRates(map);
+        }
+      };
+      loadDetails();
+
+    } else {
+      setIsEditing(false);
+      // Reset if we switched from edit to new (handled by onClearEdit usually unmounting or re-rendering)
+      handleReset();
+    }
+  }, [editItemData]);
 
   // If category is SALE, set default sale rates for S/M/L
   useEffect(() => {
@@ -399,22 +457,63 @@ function NewItemForm() {
     };
 
     try {
-      const result = await ipcRenderer.invoke('save-product', productData);
+      let result;
+      if (isEditing) {
+        // Update Logic
+        let finalPhotoPath = editItemData.photo_path;
 
-      if (result.success) {
-        // Save photo if uploaded
+        // If new photo uploaded, save it first
         if (photoFile) {
-          await ipcRenderer.invoke('save-product-photo', {
-            productId: result.productId,
-            photoData: photoPreview
+          const photoRes = await ipcRenderer.invoke('save-product-photo', {
+            productId: editItemData.id,
+            photoData: photoPreview // Base64
           });
+          if (photoRes && photoRes.photoPath) {
+            finalPhotoPath = photoRes.photoPath;
+          }
+        } else if (!photoPreview) {
+          // Photo removed
+          finalPhotoPath = null;
         }
 
-        setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}`);
-        setTimeout(() => setSuccessMsg(''), 3000);
-        handleReset();
+        result = await ipcRenderer.invoke('update-item', {
+          ...productData,
+          id: editItemData.id,
+          photoPath: finalPhotoPath
+        });
+
+        if (result.success) {
+          setSuccessMsg(`✅ Updated! Item No: ${itemNo}`);
+          setTimeout(() => setSuccessMsg(''), 3000);
+          // Don't reset form fully, maybe just clear edit mode or stay?
+          // Usually better to go back to new item mode or list.
+          // User asked "edit whole item and save it again".
+          // Let's clear edit mode which resets form.
+          if (onClearEdit) onClearEdit();
+          else handleReset();
+        } else {
+          setSuccessMsg(`❌ Error: ${result.error}`);
+        }
+
       } else {
-        setSuccessMsg(`❌ Error: ${result.error}`);
+        // Create Logic
+        result = await ipcRenderer.invoke('save-product', productData);
+
+        if (result.success) {
+          // Save photo if uploaded
+          if (photoFile) {
+            await ipcRenderer.invoke('save-product-photo', {
+              productId: result.productId,
+              photoData: photoPreview
+            });
+          }
+
+          setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}`);
+          setTimeout(() => setSuccessMsg(''), 3000);
+          handleReset();
+        } else {
+          setSuccessMsg(`❌ Error: ${result.error}`);
+        }
       }
     } catch (err) {
       setSuccessMsg(`❌ Error: ${err.message}`);
@@ -424,6 +523,11 @@ function NewItemForm() {
   };
 
   const handleReset = () => {
+    if (isEditing && onClearEdit) {
+      onClearEdit(); // Return to New Item mode
+      return;
+    }
+
     // Keep category, sizeRange, and packingQuantity from previous entry
     setDescription('');
     setPurchaseRate('');
@@ -434,7 +538,11 @@ function NewItemForm() {
     loadNextItemNo();
     // Focus Description field after reset
     setTimeout(() => {
-      if (inputRefs.current.description) inputRefs.current.description.focus();
+      // User requested focus on Description after restart
+      if (inputRefs.current.description) {
+        inputRefs.current.description.focus();
+        inputRefs.current.description.select();
+      }
     }, 100);
   };
 
@@ -479,7 +587,7 @@ function NewItemForm() {
   return (
     <div className="new-item-dashboard">
       <header className="dashboard-header">
-        <h2 className="title">New Stock Entry</h2>
+        <h2 className="title">{isEditing ? `Edit Item: ${itemNo}` : 'New Stock Entry'}</h2>
         <div className="status-msg">
           {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
         </div>
@@ -493,10 +601,10 @@ function NewItemForm() {
             📊 Profit Sheet
           </button>
           <button type="button" onClick={handleReset} className="btn btn-secondary sm" disabled={isSubmitting}>
-            Reset
+            {isEditing ? 'Cancel Edit' : 'Reset'}
           </button>
           <button type="button" onClick={handleSubmit} className="btn btn-primary sm" disabled={isSubmitting}>
-            {isSubmitting ? 'Saving...' : 'Save (Ctrl+S)'}
+            {isSubmitting ? (isEditing ? 'Updating...' : 'Saving...') : (isEditing ? 'Update (Ctrl+S)' : 'Save (Ctrl+S)')}
           </button>
         </div>
       </header>
@@ -514,13 +622,15 @@ function NewItemForm() {
                 <label>Item No</label>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
+                    ref={el => inputRefs.current.itemNo = el}
                     type="text"
                     inputMode="numeric"
                     value={itemNo}
                     onChange={(e) => setItemNo(e.target.value.replace(/\D/g, ''))}
+                    onKeyDown={(e) => handleEnterKey(e, 'packing')}
                     placeholder="Auto"
                     className="form-input"
-                    tabIndex="-1" // Skip tab index as it's auto/readonly mostly
+                  // tabIndex="-1" // made focusable for navigation
                   />
                   {/*<div className="read-only-field" style={{ minWidth: '60px', textAlign: 'center' }}>
                     {itemNo}
@@ -611,22 +721,43 @@ function NewItemForm() {
               </div>
 
               {/* Row 4: Purchase Rate (Smaller) */}
-              <div className="form-group span-third">
-                <label>Purchase Rate (PKR)</label>
-                <input
-                  ref={el => inputRefs.current.purchaseRate = el}
-                  type="text"
-                  inputMode="numeric"
-                  value={purchaseRate}
-                  onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
-                  onKeyDown={(e) => handleEnterKey(e, 'saleRate0')}
-                  placeholder="0"
-                  className="form-input purchase-rate-input"
-                  required
-                />
+              {/* Row 4: Purchase Rate & Save Button (Stacked) | Photo (Right) */}
+              <div className="form-group span-third" style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <div style={{ flex: 1 }}>
+                  <label>Purchase Rate</label>
+                  <input
+                    ref={el => inputRefs.current.purchaseRate = el}
+                    type="text"
+                    inputMode="numeric"
+                    value={purchaseRate}
+                    onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
+                    onKeyDown={(e) => handleEnterKey(e, 'saveButton')}
+                    placeholder="0"
+                    className="form-input purchase-rate-input"
+                    required
+                    style={{ height: '50px' }} // Slightly reduced height
+                  />
+                </div>
+                <button
+                  ref={el => inputRefs.current.saveButton = el}
+                  type="button"
+                  onClick={handleSubmit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSubmit(e);
+                    }
+                  }}
+                  className="btn btn-primary"
+                  disabled={isSubmitting}
+                  style={{ width: '100%', height: '40px', fontSize: '1rem', fontWeight: 'bold' }} // Smaller button
+                >
+                  {isSubmitting ? '...' : (isEditing ? 'UPDATE' : 'SAVE')}
+                </button>
               </div>
+
               <div className="form-group span-half-right" style={{ gridColumn: 'span 4' }}>
-                <div className="photo-upload-area" style={{ height: '150px', borderRadius: '4px', border: '1px solid #7e8299', position: 'relative', background: '#f9f9f9' }}>
+                <div className="photo-upload-area" style={{ height: '100%', minHeight: '130px', borderRadius: '4px', border: '1px solid #7e8299', position: 'relative', background: '#f9f9f9', marginTop: '0' }}>
                   {photoPreview ? (
                     <div className="photo-preview-container" style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
                       <img
@@ -739,7 +870,7 @@ function NewItemForm() {
                   <tr>
                     <th>Item No</th>
                     <th>Variant Name</th>
-                    <th>Rate</th>
+                    <th>SALE Rate</th>
                   </tr>
                 </thead>
                 <tbody>
