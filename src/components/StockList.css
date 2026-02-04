@@ -1,10 +1,17 @@
 .stock-list-dashboard {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  width: 100%;
-  padding: 10px;
+  flex: 1;
+  /* Fill parent */
   overflow: hidden;
+  /* Hide overflow from dashboard itself */
+  min-height: 0;
+  /* Allow nested scroll */
+  padding: 0 35px;
+  /* Add horizontal padding to prevent edge cutoff */
+  width: 100%;
+  /* Ensure full width */
+  box-sizing: border-box;
 }
 
 /* Header with Stats */
@@ -14,14 +21,9 @@
   align-items: center;
   margin-bottom: 10px;
   flex-shrink: 0;
-}
-
-.stock-list-dashboard .header-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 15px;
-  position: relative;
+  min-width: 0;
+  padding: 5px 0;
+  /* Vertical padding only */
 }
 
 .stock-list-dashboard .dashboard-header .title {
@@ -29,6 +31,7 @@
   font-weight: 700;
   color: #1e1e2d;
   margin: 0;
+  white-space: nowrap;
 }
 
 .stats-row {
@@ -36,6 +39,7 @@
   gap: 12px;
   margin-bottom: 10px;
   flex-shrink: 0;
+  padding: 0 5px;
 }
 
 .stats-row .stat-item {
@@ -80,12 +84,15 @@
   margin-bottom: 10px;
   position: relative;
   z-index: 10;
+  flex-wrap: wrap;
+  /* Allow wrapping on small screens */
 }
 
 .search-box {
   position: relative;
   flex: 1;
-  max-width: 400px;
+  min-width: 200px;
+  /* Allow shrinking */
 }
 
 .search-icon {
@@ -105,6 +112,7 @@
   font-size: 0.95rem;
   transition: all 0.2s;
   background: #f8f9fa;
+  box-sizing: border-box;
 }
 
 .search-input:focus {
@@ -123,7 +131,8 @@
   cursor: pointer;
   transition: all 0.2s;
   font-weight: 500;
-  min-width: 150px;
+  min-width: 120px;
+  /* Reduced min width */
 }
 
 .filter-select:hover {
@@ -144,43 +153,43 @@
   background: white;
   border-radius: 10px;
   overflow: auto;
+  /* Enable scroll if needed */
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   min-height: 0;
   position: relative;
+  width: 100%;
 }
 
 .data-table {
   width: 100%;
-  min-width: auto;
   border-collapse: collapse;
   table-layout: fixed;
 }
 
-.data-table th:nth-child(1) {
-  width: 15%;
-}
-
 /* Item Code */
-.data-table th:nth-child(2) {
-  width: 30%;
+.data-table th:nth-child(1) {
+  width: 10%;
 }
 
 /* Description */
-.data-table th:nth-child(3) {
-  width: 30%;
+.data-table th:nth-child(2) {
+  width: 28%;
 }
 
 /* Variant */
-.data-table th:nth-child(4) {
-  width: 12%;
+.data-table th:nth-child(3) {
+  width: 28%;
 }
 
 /* Available */
-.data-table th:nth-child(5) {
-  width: 13%;
+.data-table th:nth-child(4) {
+  width: 10%;
 }
 
 /* Sale Rate */
+.data-table th:nth-child(5) {
+  width: 24%;
+}
 
 .data-table thead th {
   position: sticky;
@@ -200,6 +209,15 @@
   letter-spacing: 0.5px;
 }
 
+/* Specific alignments for headers */
+.data-table thead th.center-text {
+  text-align: center;
+}
+
+.data-table thead th.right-text {
+  text-align: right;
+}
+
 .data-table td {
   padding: 8px 10px;
   border-bottom: 1px solid #f3f4f6;
@@ -211,14 +229,24 @@
   text-overflow: ellipsis;
 }
 
+/* Extra padding for last column to avoid scrollbar overlap */
+.data-table th:last-child,
+.data-table td:last-child,
+.data-table th:nth-child(5),
+.data-table td:nth-child(5) {
+  padding-right: 30px !important;
+}
+
 .data-table tbody tr {
   transition: all 0.2s;
 }
 
 .data-table tbody tr:hover {
   background-color: #f9fafb;
-  transform: scale(1.001);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  transform: scale(1);
+  /* Disable scale to avoid overflow */
+  box-shadow: inset 0 0 0 1px #ebedf3;
+  /* Use inset shadow instead */
 }
 
 /* Cell Styles */

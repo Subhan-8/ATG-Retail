@@ -2,10 +2,11 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 10px;
-  /* Minimal padding */
+  padding: 10px 35px;
+  /* Add horizontal padding to prevent edge cutoff */
   max-width: 1400px;
   margin: 0 auto;
+  box-sizing: border-box;
 }
 
 /* Header Compact */
@@ -57,8 +58,8 @@
 /* Main Grid */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 400px 1fr;
-  /* Input column | Right side (photo + preview) */
+  grid-template-columns: 395px 1fr;
+  /* Reduced from 400px to give more space to variants */
   gap: 15px;
   flex: 1;
   overflow: hidden;
@@ -168,6 +169,8 @@ select.form-input {
   padding-bottom: 4px;
   line-height: normal;
   /* Fix vertical alignment */
+  padding-right: 8px;
+  /* Space for dropdown arrow */
 }
 
 .form-input::placeholder {

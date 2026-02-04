@@ -669,7 +669,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                 />
               </div>
 
-              {/* Row 3: Type | Gender | Size Range (3 Columns) */}
+              {/* Row 3: Type | Gender | Size Range */}
               <div className="form-group span-third">
                 <label>Type</label>
                 <select
@@ -700,12 +700,14 @@ function NewItemForm({ editItemData, onClearEdit }) {
               </div>
               <div className="form-group span-third">
                 <label>Size Range</label>
+                {/* Inline style for wider dropdown to show full text like "30-32-34" */}
                 <select
                   ref={el => inputRefs.current.sizeRange = el}
                   value={sizeRange}
                   onChange={(e) => setSizeRange(e.target.value)}
                   onKeyDown={(e) => handleEnterKey(e, 'purchaseRate')}
                   className="form-input"
+                  style={{ minWidth: '60px' }}
                 >
                   {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
                     .filter(range => {
