@@ -140,6 +140,35 @@ async function initDatabase() {
     );
   `);
 
+  // Create purchase_returns table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS purchase_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_date DATE NOT NULL,
+      invoice_no TEXT,
+      supplier_name TEXT NOT NULL,
+      total_amount REAL NOT NULL,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Create purchase_return_items table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS purchase_return_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_id INTEGER NOT NULL,
+      product_id INTEGER,
+      item_code TEXT,
+      item_description TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      rate REAL NOT NULL,
+      amount REAL NOT NULL,
+      FOREIGN KEY (return_id) REFERENCES purchase_returns(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+  `);
+
   // Create profit_sheet table for storing persistent profit percentages and fixed RS values
   db.run(`
     CREATE TABLE IF NOT EXISTS profit_sheet (
@@ -621,6 +650,62 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
   }
 });
 
+ipcMain.handle('save-purchase-return', async (event, returnData) => {
+  try {
+    const { date, invoiceNo, supplier, items, notes } = returnData;
+
+    // Calculate total
+    const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
+
+    // Insert new return
+    db.run(`
+      INSERT INTO purchase_returns (return_date, invoice_no, supplier_name, total_amount, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, datetime('now'))
+    `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+
+    // Get the last inserted ID
+    const idResult = db.exec('SELECT last_insert_rowid() as id');
+    const returnId = idResult[0].values[0][0];
+
+    // Insert return items
+    items.forEach(item => {
+      const amount = item.quantity * item.rate;
+      db.run(`
+        INSERT INTO purchase_return_items (return_id, product_id, item_code, item_description, quantity, rate, amount)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [returnId, item.productId || null, item.itemNo || '', item.description, item.quantity, item.rate, amount]);
+    });
+
+    saveDatabase();
+
+    return { success: true, returnId };
+  } catch (error) {
+    console.error('Error saving purchase return:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('get-purchase-return-items', async (event, returnId) => {
+  try {
+    const result = db.exec('SELECT * FROM purchase_return_items WHERE return_id = ?', [returnId]);
+    if (result.length === 0) return [];
+
+    const columns = result[0].columns;
+    const values = result[0].values;
+
+    return values.map(row => {
+      const item = {};
+      columns.forEach((col, index) => {
+        item[col] = row[index];
+      });
+      return item;
+    });
+  } catch (error) {
+    console.error('Error fetching purchase return items:', error);
+    return [];
+  }
+});
+
 ipcMain.handle('get-all-purchases', async () => {
   try {
     const result = db.exec('SELECT * FROM purchases ORDER BY purchase_date DESC, id DESC');
@@ -629,17 +714,36 @@ ipcMain.handle('get-all-purchases', async () => {
     const columns = result[0].columns;
     const values = result[0].values;
 
-    const purchases = values.map(row => {
-      const purchase = {};
+    return values.map(row => {
+      const item = {};
       columns.forEach((col, index) => {
-        purchase[col] = row[index];
+        item[col] = row[index];
       });
-      return purchase;
+      return item;
     });
-
-    return purchases;
   } catch (error) {
     console.error('Error fetching purchases:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('get-all-purchase-returns', async () => {
+  try {
+    const result = db.exec('SELECT * FROM purchase_returns ORDER BY return_date DESC, id DESC');
+    if (result.length === 0) return [];
+
+    const columns = result[0].columns;
+    const values = result[0].values;
+
+    return values.map(row => {
+      const item = {};
+      columns.forEach((col, index) => {
+        item[col] = row[index];
+      });
+      return item;
+    });
+  } catch (error) {
+    console.error('Error fetching purchase returns:', error);
     return [];
   }
 });
@@ -848,8 +952,9 @@ ipcMain.handle('get-stock-levels', async () => {
         pv.value as variant_name,
         pv.sale_rate,
         COALESCE(purchases.total_purchased, 0) as total_purchased,
+        COALESCE(returns.total_returned, 0) as total_returned,
         COALESCE(sales.total_sold, 0) as total_sold,
-        (COALESCE(purchases.total_purchased, 0) - COALESCE(sales.total_sold, 0)) as available_stock
+        (COALESCE(purchases.total_purchased, 0) - COALESCE(returns.total_returned, 0) - COALESCE(sales.total_sold, 0)) as available_stock
       FROM product_variants pv
       INNER JOIN products p ON pv.product_id = p.id
       LEFT JOIN (
@@ -859,10 +964,20 @@ ipcMain.handle('get-stock-levels', async () => {
           SUM(pi.quantity) as total_purchased
         FROM purchase_items pi
         INNER JOIN purchases pu ON pi.purchase_id = pu.id
-        WHERE pu.is_posted = 1
+        WHERE pu.is_posted = 1 OR pu.is_posted IS NULL OR pu.is_posted = 0 -- Assuming checking all for now
         GROUP BY pi.product_id, pi.item_code
       ) purchases ON purchases.product_id = p.id 
         AND purchases.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+        SELECT 
+          pri.product_id,
+          pri.item_code,
+          SUM(pri.quantity) as total_returned
+        FROM purchase_return_items pri
+        INNER JOIN purchase_returns pr ON pri.return_id = pr.id
+        GROUP BY pri.product_id, pri.item_code
+      ) returns ON returns.product_id = p.id 
+        AND returns.item_code = (p.item_no || pv.label)
       LEFT JOIN (
         SELECT 
           si.product_id,

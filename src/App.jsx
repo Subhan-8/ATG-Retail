@@ -3,6 +3,8 @@ import NewItemForm from './components/NewItemForm';
 import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
 import NewPurchase from './components/NewPurchase';
+import PurchaseReturn from './components/PurchaseReturn';
+import PurchaseReturnList from './components/PurchaseReturnList';
 import PurchaseList from './components/PurchaseList';
 import BarcodePrint from './components/BarcodePrint';
 import StockList from './components/StockList';
@@ -148,6 +150,18 @@ function App() {
             <span className="icon">🛒</span> New Purchase
           </button>
           <button
+            className={`nav-item ${activeTab === 'purchase-return' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('purchase-return'); }}
+          >
+            <span className="icon">🔙</span> Purchase Return
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'purchase-return-list' ? 'active' : ''}`}
+            onClick={() => setActiveTab('purchase-return-list')}
+          >
+            <span className="icon">📋</span> Returns List
+          </button>
+          <button
             className={`nav-item ${activeTab === 'purchases' ? 'active' : ''}`}
             onClick={() => setActiveTab('purchases')}
           >
@@ -209,6 +223,13 @@ function App() {
             onCancelEdit={() => handlePurchaseAction('cancel')}
           />
         )}
+        {activeTab === 'purchase-return' && (
+          <PurchaseReturn
+            currentUser={currentUser}
+            onSaveSuccess={() => setActiveTab('purchase-return-list')}
+          />
+        )}
+        {activeTab === 'purchase-return-list' && <PurchaseReturnList />}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
         {activeTab === 'barcode-print' && <BarcodePrint />}
       </main>

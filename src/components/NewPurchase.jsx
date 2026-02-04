@@ -4,7 +4,16 @@ import './NewPurchase.css';
 const { ipcRenderer } = window.require('electron');
 
 function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit }) {
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  // Format date as DD/MM/YYYY
+  const getTodayDate = () => {
+    const today = new Date();
+    const d = String(today.getDate()).padStart(2, '0');
+    const m = String(today.getMonth() + 1).padStart(2, '0');
+    const y = today.getFullYear();
+    return `${d}/${m}/${y}`;
+  };
+
+  const [date, setDate] = useState(getTodayDate());
   const [invoiceNo, setInvoiceNo] = useState('');
   const [supplier, setSupplier] = useState('');
   const [notes, setNotes] = useState('');
@@ -14,13 +23,19 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
   const [products, setProducts] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
-  
+
   // Password Modal State
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const passwordInputRef = React.useRef(null);
-  
+
+  // Refs for navigation
+  const dateRef = React.useRef(null);
+  const invoiceRef = React.useRef(null);
+  const supplierRef = React.useRef(null);
+  const notesRef = React.useRef(null);
+
   // Refs for table input navigation
   const itemNoRefs = React.useRef({});
   const quantityRefs = React.useRef({});
@@ -28,6 +43,10 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
 
   useEffect(() => {
     loadProducts();
+    // Auto focus date on load
+    setTimeout(() => {
+      if (dateRef.current) dateRef.current.focus();
+    }, 300);
   }, []);
 
   useEffect(() => {
@@ -43,7 +62,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
           if (fetchedItems && fetchedItems.length > 0) {
             const mappedItems = await Promise.all(fetchedItems.map(async (item, idx) => {
               let displayNo = item.item_code || item.item_no || '';
-              
+
               // Smart Recovery: If item_code is missing (old data), try to derive 1A/1B from description
               if (!item.item_code && item.item_no && item.product_id) {
                 try {
@@ -55,7 +74,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                       if (item.item_description.includes(`(${v.size})`)) return true;
                       return false;
                     });
-                    
+
                     if (match) {
                       const letter = String.fromCharCode(65 + (match.position !== undefined ? match.position : 0));
                       displayNo = `${item.item_no}${letter}`;
@@ -76,15 +95,15 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                 amount: item.amount
               };
             }));
-            
+
             // Append an empty row manually
             const newId = mappedItems.length > 0 ? Math.max(...mappedItems.map(i => i.id)) + 1 : 1;
             mappedItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
-            
+
             setItems(mappedItems);
           } else {
-             // If no items found, ensure at least one empty row
-             resetFormState();
+            // If no items found, ensure at least one empty row
+            resetFormState();
           }
         } catch (error) {
           console.error("Error loading purchase items:", error);
@@ -118,20 +137,69 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
   const addItem = (shouldFocus = false) => {
     // Check if the last item is already empty to prevent duplicates
     if (items.length > 0) {
-        const lastItem = items[items.length - 1];
-        if (!lastItem.description && !lastItem.itemNo) {
-             return;
-        }
+      const lastItem = items[items.length - 1];
+      if (!lastItem.description && !lastItem.itemNo) {
+        return;
+      }
     }
 
     setItems(prev => {
-        const newId = prev.length > 0 ? Math.max(...prev.map(i => i.id)) + 1 : 1;
-        return [...prev, { id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }];
+      const newId = prev.length > 0 ? Math.max(...prev.map(i => i.id)) + 1 : 1;
+      return [...prev, { id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }];
     });
+  };
+
+  // Handle header field Enter keys
+  const handleHeaderKeyDown = (e, field) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (field === 'date') invoiceRef.current?.focus();
+      if (field === 'invoice') supplierRef.current?.focus();
+      if (field === 'supplier') notesRef.current?.focus();
+      if (field === 'notes') {
+        // Focus first item number
+        const firstId = items[0]?.id;
+        if (firstId) itemNoRefs.current[firstId]?.focus();
+      }
+    }
+  };
+
+  // Date slash formatting
+  const handleDateChange = (e) => {
+    let val = e.target.value;
+    // Allow user to delete back
+    if (val.length < date.length) {
+      setDate(val);
+      return;
+    }
+
+    // Auto-insert slash
+    val = val.replace(/[^0-9/]/g, '');
+    if (val.length === 2 && !val.includes('/')) val += '/';
+    if (val.length === 5 && val.split('/').length === 2) val += '/';
+    // Limit length to DD/MM/YYYY (10 chars)
+    if (val.length <= 10) setDate(val);
   };
 
   // Handle Enter key in item fields
   const handleItemKeyDown = (e, index) => {
+    // Ctrl+D to delete item
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+
+      const currentItem = items[index];
+      const isCurrentEmpty = !currentItem.itemNo && !currentItem.description && (!currentItem.quantity || currentItem.quantity === '0') && (!currentItem.rate || currentItem.rate === '0');
+
+      if (isCurrentEmpty && index > 0) {
+        // If current row is empty (new entry), delete the PREVIOUS row (the one just written)
+        removeItem(items[index - 1].id);
+      } else {
+        // Otherwise delete the current row
+        removeItem(items[index].id);
+      }
+      return;
+    }
+
     // Prevent arrow keys from changing number values
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const currentField = e.target;
@@ -139,22 +207,22 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       const isItemNoField = currentField === itemNoRefs.current[itemId];
       const isQuantityField = currentField === quantityRefs.current[itemId];
       const isRateField = currentField === rateRefs.current[itemId];
-      
+
       // Handle Up/Down navigation
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        
+
         let targetIndex = index;
-        
+
         if (e.key === 'ArrowUp') {
           targetIndex = Math.max(0, index - 1);
         } else if (e.key === 'ArrowDown') {
           targetIndex = Math.min(items.length - 1, index + 1);
         }
-        
+
         if (targetIndex !== index) {
           const targetId = items[targetIndex].id;
-          
+
           // Move to same field in different row
           if (isItemNoField) {
             itemNoRefs.current[targetId]?.focus();
@@ -166,13 +234,13 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
         }
         return;
       }
-      
+
       // Handle Left/Right navigation
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         // Only navigate if at the edge of the input
         const cursorAtStart = currentField.selectionStart === 0;
         const cursorAtEnd = currentField.selectionStart === currentField.value.length;
-        
+
         if (e.key === 'ArrowLeft' && cursorAtStart) {
           e.preventDefault();
           if (isRateField) {
@@ -191,19 +259,34 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       }
       return;
     }
-    
-    // If Enter pressed on last item's last visible fields, add new row
-    if (e.key === 'Enter' && index === items.length - 1) {
+
+    // Normal Tab/Enter behavior for table flow
+    if (e.key === 'Enter') {
       e.preventDefault();
-      addItem(true);
+      const currentField = e.target;
+      const itemId = items[index].id;
+
+      if (currentField === itemNoRefs.current[itemId]) {
+        quantityRefs.current[itemId]?.focus();
+      } else if (currentField === quantityRefs.current[itemId]) {
+        rateRefs.current[itemId]?.focus();
+      } else if (currentField === rateRefs.current[itemId]) {
+        // Should go to next line's item no, or add new line
+        if (index === items.length - 1) {
+          addItem(true);
+        } else {
+          const nextId = items[index + 1].id;
+          itemNoRefs.current[nextId]?.focus();
+        }
+      }
     }
   };
 
   const handleItemNoBlur = async (id, value) => {
     if (!value) return;
-    
+
     // Normalize input (handle "ITEM0001" or "1")
-    const cleanValue = value.replace(/[^0-9]/g, ''); 
+    const cleanValue = value.replace(/[^0-9]/g, '');
     const product = products.find(p => p.item_no.replace(/[^0-9]/g, '') === cleanValue);
 
     // Prevent re-processing if this item is already set to this product
@@ -211,11 +294,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
     if (currentItem && product && currentItem.productId === product.id) {
       return;
     }
-    
+
     if (product) {
       // Fetch variants
       const variants = await ipcRenderer.invoke('get-product-variants', product.id);
-      
+
       let nextRowId = null;
 
       if (variants && variants.length > 0) {
@@ -224,12 +307,12 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
           const newItems = [...prevItems];
           const index = newItems.findIndex(item => item.id === id);
           if (index === -1) return prevItems;
-          
+
           // Create variant rows
           const variantRows = variants.map((v, idx) => {
             // Generate Alias Letter: 0=A, 1=B, etc.
             const letter = String.fromCharCode(65 + (v.position || idx));
-            
+
             return {
               id: index === 0 && idx === 0 ? id : Date.now() + idx, // Keep current ID for first one
               itemNo: `${product.item_no}${letter}`,
@@ -240,15 +323,15 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
               amount: product.purchase_rate * 1
             };
           });
-          
+
           // Replace current row with variant rows
           newItems.splice(index, 1, ...variantRows);
-          
+
           // Ensure there is always one empty row at the bottom
           const lastItem = newItems[newItems.length - 1];
           if (lastItem.description || lastItem.itemNo) {
-             const newId = Math.max(...newItems.map(i => i.id), id) + 1000 + Math.random(); // Unique
-             newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+            const newId = Math.max(...newItems.map(i => i.id), id) + 1000 + Math.random(); // Unique
+            newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
           }
 
           return newItems;
@@ -256,27 +339,27 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       } else {
         // Single product (no variants)
         setItems(prevItems => {
-            const newItems = prevItems.map(item => {
-                if (item.id === id) {
-                    return {
-                        ...item,
-                        description: product.description,
-                        quantity: '1',
-                        rate: product.purchase_rate,
-                        amount: product.purchase_rate * 1,
-                        productId: product.id
-                    };
-                }
-                return item;
-            });
-
-            // Ensure there is always one empty row at the bottom
-            const lastItem = newItems[newItems.length - 1];
-            if (lastItem.description || lastItem.itemNo) {
-                 const newId = Math.max(...newItems.map(i => i.id)) + 1;
-                 newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+          const newItems = prevItems.map(item => {
+            if (item.id === id) {
+              return {
+                ...item,
+                description: product.description,
+                quantity: '1',
+                rate: product.purchase_rate,
+                amount: product.purchase_rate * 1,
+                productId: product.id
+              };
             }
-            return newItems;
+            return item;
+          });
+
+          // Ensure there is always one empty row at the bottom
+          const lastItem = newItems[newItems.length - 1];
+          if (lastItem.description || lastItem.itemNo) {
+            const newId = Math.max(...newItems.map(i => i.id)) + 1;
+            newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+          }
+          return newItems;
         });
       }
     }
@@ -284,7 +367,24 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
 
   const removeItem = (id) => {
     if (items.length > 1) {
-      setItems(items.filter(item => item.id !== id));
+      const index = items.findIndex(item => item.id === id);
+      let targetFocusId = null;
+
+      if (index > 0) {
+        // Focus previous item
+        targetFocusId = items[index - 1].id;
+      } else if (items.length > 1) {
+        // Focus next item (which becomes first)
+        targetFocusId = items[index + 1].id;
+      }
+
+      setItems(prev => prev.filter(item => item.id !== id));
+
+      if (targetFocusId) {
+        setTimeout(() => {
+          itemNoRefs.current[targetFocusId]?.focus();
+        }, 50);
+      }
     }
   };
 
@@ -292,14 +392,14 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
     setItems(items.map(item => {
       if (item.id === id) {
         const updated = { ...item, [field]: value };
-        
+
         // Calculate amount if quantity or rate changes
         if (field === 'quantity' || field === 'rate') {
           const qty = parseFloat(field === 'quantity' ? value : updated.quantity) || 0;
           const rate = parseFloat(field === 'rate' ? value : updated.rate) || 0;
           updated.amount = qty * rate;
         }
-        
+
         return updated;
       }
       return item;
@@ -323,9 +423,9 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       return;
     }
 
-    const validItems = items.filter(item => 
-      item.description.trim() && 
-      parseFloat(item.quantity) > 0 && 
+    const validItems = items.filter(item =>
+      item.description.trim() &&
+      parseFloat(item.quantity) > 0 &&
       parseFloat(item.rate) > 0
     );
 
@@ -354,9 +454,9 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
 
     try {
       // 1. Verify Password
-      const loginResult = await ipcRenderer.invoke('login', { 
+      const loginResult = await ipcRenderer.invoke('login', {
         username: currentUser?.username || 'admin', // Fallback if no user context
-        password 
+        password
       });
 
       if (!loginResult.success) {
@@ -366,16 +466,23 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       }
 
       // 2. Save Purchase
-      const validItems = items.filter(item => 
-        item.description.trim() && 
-        parseFloat(item.quantity) > 0 && 
+      const validItems = items.filter(item =>
+        item.description.trim() &&
+        parseFloat(item.quantity) > 0 &&
         parseFloat(item.rate) > 0
       );
-      
+
+      // Convert Date from DD/MM/YYYY to YYYY-MM-DD
+      let formattedDate = date;
+      if (date && date.includes('/')) {
+        const [d, m, y] = date.split('/');
+        formattedDate = `${y}-${m}-${d}`;
+      }
+
       const purchaseData = {
         id: purchaseToEdit?.id,
         invoiceNo: invoiceNo.trim(),
-        date,
+        date: formattedDate,
         supplier: supplier.trim(),
         notes: notes.trim(),
         items: validItems.map(item => ({
@@ -388,7 +495,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
       };
 
       const result = await ipcRenderer.invoke('save-purchase', purchaseData);
-      
+
       if (result.success) {
         setShowPasswordModal(false);
         setSuccessMsg(purchaseToEdit ? '✅ Purchase updated successfully!' : '✅ Purchase saved successfully!');
@@ -411,7 +518,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
   };
 
   const resetFormState = () => {
-    setDate(new Date().toISOString().split('T')[0]);
+    setDate(getTodayDate());
     setInvoiceNo('');
     setSupplier('');
     setNotes('');
@@ -419,8 +526,14 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
   };
 
   const handleCancelBox = () => {
-    if (onCancelEdit) onCancelEdit();
-    resetFormState();
+    if (purchaseToEdit) {
+      if (onCancelEdit) onCancelEdit();
+    } else {
+      resetFormState();
+      setTimeout(() => {
+        if (dateRef.current) dateRef.current.focus();
+      }, 300);
+    }
   };
 
   return (
@@ -446,30 +559,37 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
           <div className="details-row">
             <div className="form-group small-width">
               <label>Date</label>
-              <input 
-                type="date"
+              <input
+                ref={dateRef}
+                type="text"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="form-input"
+                onChange={handleDateChange}
+                onKeyDown={(e) => handleHeaderKeyDown(e, 'date')}
+                placeholder="DD/MM/YYYY"
+                className="form-input center-text"
                 required
               />
             </div>
             <div className="form-group small-width">
               <label>Invoice No</label>
-              <input 
+              <input
+                ref={invoiceRef}
                 type="text"
                 value={invoiceNo}
                 onChange={(e) => setInvoiceNo(e.target.value)}
+                onKeyDown={(e) => handleHeaderKeyDown(e, 'invoice')}
                 placeholder="Inv#"
                 className="form-input"
               />
             </div>
             <div className="form-group medium-width">
               <label>Supplier Name</label>
-              <input 
+              <input
+                ref={supplierRef}
                 type="text"
                 value={supplier}
                 onChange={(e) => setSupplier(e.target.value)}
+                onKeyDown={(e) => handleHeaderKeyDown(e, 'supplier')}
                 placeholder="Enter supplier name..."
                 className="form-input"
                 required
@@ -478,9 +598,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
             <div className="form-group flex-grow">
               <label>Notes</label>
               <input
+                ref={notesRef}
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
+                onKeyDown={(e) => handleHeaderKeyDown(e, 'notes')}
                 placeholder="Remarks..."
                 className="form-input"
               />
@@ -492,55 +614,48 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
           <div className="card-header">
             <h3 className="card-title">Purchase Items</h3>
           </div>
-          
+
           {/* Card 2: Items Table */}
           <div className="items-table">
             <table>
               <thead>
                 <tr>
-                  <th style={{width: '15%'}}>No. / Alias</th>
-                  <th style={{width: '40%'}}>Item Name</th>
-                  <th style={{width: '10%'}}>Qty</th>
-                  <th style={{width: '15%'}}>P. Price</th>
-                  <th style={{width: '15%'}}>Amount</th>
-                  <th style={{width: '5%'}}></th>
+                  <th style={{ width: '15%' }}>No. / Alias</th>
+                  <th style={{ width: '40%' }}>Item Name</th>
+                  <th style={{ width: '10%' }}>Qty</th>
+                  <th style={{ width: '15%' }}>P. Price</th>
+                  <th style={{ width: '15%' }}>Amount</th>
+                  <th style={{ width: '5%' }}></th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item, index) => (
                   <tr key={item.id}>
                     <td>
-                      <input 
+                      <input
                         ref={(el) => (itemNoRefs.current[item.id] = el)}
                         type="text"
                         value={item.itemNo || ''}
                         onChange={(e) => updateItem(item.id, 'itemNo', e.target.value)}
                         onBlur={(e) => handleItemNoBlur(item.id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.target.blur(); 
-                          } else {
-                            handleItemKeyDown(e, index);
-                          }
-                        }}
+                        onKeyDown={(e) => handleItemKeyDown(e, index)}
                         placeholder="Scan/Type"
                         className="form-input center-text fast-entry"
-                        autoFocus={!item.description} 
+                        autoFocus={index > 0 && !item.description}
                       />
                     </td>
                     <td>
-                      <input 
+                      <input
                         type="text"
                         value={item.description}
                         onChange={(e) => updateItem(item.id, 'description', e.target.value)}
                         placeholder="Item Name"
                         className="form-input"
-                        tabIndex="-1" 
+                        tabIndex="-1"
                       />
                     </td>
                     <td>
-                      <input 
+                      <input
                         ref={(el) => (quantityRefs.current[item.id] = el)}
                         type="text"
                         inputMode="numeric"
@@ -553,7 +668,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                       />
                     </td>
                     <td>
-                      <input 
+                      <input
                         ref={(el) => (rateRefs.current[item.id] = el)}
                         type="text"
                         inputMode="numeric"
@@ -562,7 +677,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                         onKeyDown={(e) => handleItemKeyDown(e, index)}
                         onWheel={(e) => e.target.blur()}
                         placeholder="0"
-                        className="form-input center-text"
+                        className="form-input center-text highlight-rate"
                       />
                     </td>
                     <td className="amount-cell">
@@ -570,7 +685,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                     </td>
                     <td className="action-cell">
                       {item.description || item.itemNo ? (
-                        <button 
+                        <button
                           type="button"
                           onClick={() => removeItem(item.id)}
                           className="btn-remove"
@@ -587,7 +702,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
               <tfoot>
                 <tr>
                   <td colSpan="2" className="total-label">Total:</td>
-                  <td className="center-text" style={{fontWeight: 'bold'}}>{calculateTotalQty()}</td>
+                  <td className="center-text" style={{ fontWeight: 'bold' }}>{calculateTotalQty()}</td>
                   <td className="total-label">Amount:</td>
                   <td className="total-amount">{calculateTotal().toFixed(2)}</td>
                   <td></td>
@@ -603,11 +718,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
         <div className="modal-overlay">
           <div className="modal-content">
             <h3 className="modal-title">Confirm Save</h3>
-            <p style={{marginBottom: '15px'}}>Please enter your password to save this purchase.</p>
-            
+            <p style={{ marginBottom: '15px' }}>Please enter your password to save this purchase.</p>
+
             <form onSubmit={confirmSave}>
               <div className="form-group">
-                <input 
+                <input
                   ref={passwordInputRef}
                   type="password"
                   value={password}
@@ -616,20 +731,20 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                   className="form-input"
                   disabled={isSubmitting}
                 />
-                {authError && <div className="error-text" style={{color: '#f64e60', marginTop: '5px', fontSize: '0.85rem'}}>{authError}</div>}
+                {authError && <div className="error-text" style={{ color: '#f64e60', marginTop: '5px', fontSize: '0.85rem' }}>{authError}</div>}
               </div>
-              
-              <div className="modal-actions" style={{display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px'}}>
-                <button 
-                  type="button" 
+
+              <div className="modal-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+                <button
+                  type="button"
                   onClick={() => setShowPasswordModal(false)}
                   className="btn btn-secondary sm"
                   disabled={isSubmitting}
                 >
                   Cancel
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn btn-primary sm"
                   disabled={isSubmitting}
                 >
