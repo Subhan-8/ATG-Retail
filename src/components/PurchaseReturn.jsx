@@ -3,7 +3,9 @@ import './PurchaseReturn.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function PurchaseReturn({ currentUser, onSaveSuccess }) {
+function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit }) {
+  const editReturnId = returnToEdit?.id;
+
   // Format date as DD/MM/YYYY
   const getTodayDate = () => {
     const today = new Date();
@@ -47,25 +49,62 @@ function PurchaseReturn({ currentUser, onSaveSuccess }) {
 
   useEffect(() => {
     loadProducts();
+
+    // Load return data if editing
+    if (editReturnId) {
+      loadReturnData(editReturnId);
+    }
+
     // Auto focus date on load
     setTimeout(() => {
       if (dateRef.current) dateRef.current.focus();
     }, 300);
-  }, []);
+  }, [editReturnId]);
 
   useEffect(() => {
     // Ensuring clean state on mount
-    resetFormState();
+    if (!editReturnId) {
+      resetFormState();
+    }
   }, []);
 
-  // Keyboard shortcut for Save (Ctrl+S)
-  useEffect(() => {
-    loadProducts();
-    // Auto focus date on load
-    setTimeout(() => {
-      if (dateRef.current) dateRef.current.focus();
-    }, 300);
-  }, []);
+  const loadReturnData = async (returnId) => {
+    try {
+      const returnData = await ipcRenderer.invoke('get-purchase-return', returnId);
+
+      if (returnData) {
+        // Format date from YYYY-MM-DD to DD/MM/YYYY
+        const dateParts = returnData.return_date.split('-');
+        const formattedDate = `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}`;
+
+        setDate(formattedDate);
+        setInvoiceNo(returnData.invoice_no || '');
+        setSupplier(returnData.supplier_name);
+        setNotes(returnData.notes || '');
+
+        // Load items
+        if (returnData.items && returnData.items.length > 0) {
+          const loadedItems = returnData.items.map((item, index) => ({
+            id: index + 1,
+            itemNo: item.item_code || '',
+            description: item.item_description,
+            quantity: item.quantity.toString(),
+            rate: item.rate.toString(),
+            amount: item.amount,
+            productId: item.product_id
+          }));
+
+          // Append an empty row manually for adding new items
+          const newId = loadedItems.length > 0 ? Math.max(...loadedItems.map(i => i.id)) + 1 : 1;
+          loadedItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+
+          setItems(loadedItems);
+        }
+      }
+    } catch (error) {
+      console.error('Error loading return data:', error);
+    }
+  };
 
   const loadProducts = async () => {
     const allProducts = await ipcRenderer.invoke('get-all-products');
@@ -501,6 +540,7 @@ function PurchaseReturn({ currentUser, onSaveSuccess }) {
       }
 
       const purchaseData = {
+        id: editReturnId || null,
         invoiceNo: invoiceNo.trim(),
         date: formattedDate,
         supplier: supplier.trim(),
@@ -564,22 +604,26 @@ function PurchaseReturn({ currentUser, onSaveSuccess }) {
   }, []);
 
   const handleCancelBox = () => {
-    resetFormState();
-    setTimeout(() => {
-      if (dateRef.current) dateRef.current.focus();
-    }, 300);
+    if (editReturnId && onCancelEdit) {
+      onCancelEdit();
+    } else {
+      resetFormState();
+      setTimeout(() => {
+        if (dateRef.current) dateRef.current.focus();
+      }, 300);
+    }
   };
 
   return (
     <div className="purchase-return-page">
       <div className="page-header">
-        <h2 className="title">Purchase Return</h2>
+        <h2 className="title">{editReturnId ? `Edit Return #${editReturnId}` : 'Purchase Return'}</h2>
         <div className="header-actions">
           <button onClick={handleCancelBox} className="btn btn-secondary">
-            Reset
+            {editReturnId ? 'Cancel Edit' : 'Reset'}
           </button>
           <button onClick={handleSubmit} className="btn btn-primary">
-            Save Return (Ctrl+S)
+            {editReturnId ? 'Update Return (Ctrl+S)' : 'Save Return (Ctrl+S)'}
           </button>
         </div>
       </div>
@@ -749,8 +793,8 @@ function PurchaseReturn({ currentUser, onSaveSuccess }) {
                 <tr>
                   <td colSpan="2" className="total-label">
                     {selectedItemId && stockLevels[selectedItemId] !== undefined && (
-                      <span style={{ color: stockLevels[selectedItemId] <= 0 ? 'red' : 'green', fontWeight: 'bold' }}>
-                        Available Stock: {stockLevels[selectedItemId]}
+                      <span className={`highlight-stock ${stockLevels[selectedItemId] <= 5 ? 'low-stock' : ''}`}>
+                        Stock: {stockLevels[selectedItemId]}
                       </span>
                     )}
                     {!selectedItemId && <span>Select an item to see stock</span>}

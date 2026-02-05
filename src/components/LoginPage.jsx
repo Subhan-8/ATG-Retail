@@ -20,11 +20,11 @@ function LoginPage({ onLoginSuccess }) {
 
     setIsLoading(true);
     const result = await ipcRenderer.invoke('login', { username, password });
-    
+
     if (result.success) {
       setMessage('✅ Login successful!');
       setTimeout(() => {
-        onLoginSuccess(result.userId, result.username);
+        onLoginSuccess(result.userId, result.username, result.password);
       }, 500);
     } else {
       setMessage(`❌ ${result.error}`);
@@ -51,7 +51,7 @@ function LoginPage({ onLoginSuccess }) {
 
     setIsLoading(true);
     const result = await ipcRenderer.invoke('register', { username, password });
-    
+
     if (result.success) {
       setMessage('✅ Registration successful! Now logging in...');
       setTimeout(() => {

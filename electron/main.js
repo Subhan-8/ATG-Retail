@@ -153,6 +153,42 @@ async function initDatabase() {
     );
   `);
 
+  // Add is_posted column to purchase_returns if missing
+  const returnColumns = db.exec("PRAGMA table_info(purchase_returns);");
+  const hasReturnIsPosted = Array.isArray(returnColumns) && returnColumns.length > 0 && returnColumns[0].values.some((row) => row[1] === 'is_posted');
+  if (!hasReturnIsPosted) {
+    db.run('ALTER TABLE purchase_returns ADD COLUMN is_posted INTEGER DEFAULT 0;');
+    console.log('Added is_posted column to purchase_returns');
+  }
+
+  // Sales Returns Table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sales_returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_date DATE NOT NULL,
+      invoice_no TEXT, -- Original Sale Invoice
+      customer_name TEXT,
+      total_amount REAL,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sales_return_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_id INTEGER,
+      product_id INTEGER,
+      item_code TEXT,
+      item_description TEXT,
+      quantity REAL,
+      price REAL, -- Sale Price being returned
+      amount REAL,
+      FOREIGN KEY(return_id) REFERENCES sales_returns(id)
+    )
+  `);
+
+
   // Create purchase_return_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS purchase_return_items (
@@ -652,20 +688,39 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
 
 ipcMain.handle('save-purchase-return', async (event, returnData) => {
   try {
-    const { date, invoiceNo, supplier, items, notes } = returnData;
+    const { id, date, invoiceNo, supplier, items, notes } = returnData;
 
     // Calculate total
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
 
-    // Insert new return
-    db.run(`
-      INSERT INTO purchase_returns (return_date, invoice_no, supplier_name, total_amount, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, datetime('now'))
-    `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+    let returnId = id;
 
-    // Get the last inserted ID
-    const idResult = db.exec('SELECT last_insert_rowid() as id');
-    const returnId = idResult[0].values[0][0];
+    if (returnId) {
+      // Update existing return (only if not posted)
+      const checkResult = db.exec('SELECT is_posted FROM purchase_returns WHERE id = ?', [returnId]);
+      if (checkResult.length > 0 && checkResult[0].values.length > 0 && checkResult[0].values[0][0] === 1) {
+        return { success: false, error: 'Cannot edit posted return' };
+      }
+
+      db.run(`
+        UPDATE purchase_returns 
+        SET return_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?
+        WHERE id = ?
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', returnId]);
+
+      // Remove old items
+      db.run('DELETE FROM purchase_return_items WHERE return_id = ?', [returnId]);
+    } else {
+      // Insert new return
+      db.run(`
+        INSERT INTO purchase_returns (return_date, invoice_no, supplier_name, total_amount, notes, is_posted, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, datetime('now'))
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+
+      // Get the last inserted ID
+      const idResult = db.exec('SELECT last_insert_rowid() as id');
+      returnId = idResult[0].values[0][0];
+    }
 
     // Insert return items
     items.forEach(item => {
@@ -704,6 +759,175 @@ ipcMain.handle('get-purchase-return-items', async (event, returnId) => {
     console.error('Error fetching purchase return items:', error);
     return [];
   }
+});
+
+// Get all purchase returns
+ipcMain.handle('get-purchase-returns', async () => {
+  try {
+    const result = db.exec(`
+      SELECT 
+        id,
+        return_date,
+        invoice_no,
+        supplier_name,
+        total_amount,
+        notes,
+        is_posted,
+        created_at
+      FROM purchase_returns 
+      ORDER BY return_date DESC, id DESC
+    `);
+
+    if (result.length === 0) return [];
+
+    const columns = result[0].columns;
+    const values = result[0].values;
+
+    return values.map(row => {
+      const obj = {};
+      columns.forEach((col, idx) => {
+        obj[col] = row[idx];
+      });
+      return obj;
+    });
+  } catch (error) {
+    console.error('Error fetching purchase returns:', error);
+    return [];
+  }
+});
+
+// Get single purchase return for editing
+ipcMain.handle('get-purchase-return', async (event, returnId) => {
+  try {
+    // Get return header
+    const headerResult = db.exec('SELECT * FROM purchase_returns WHERE id = ?', [returnId]);
+    if (headerResult.length === 0) return null;
+
+    const header = {};
+    headerResult[0].columns.forEach((col, idx) => {
+      header[col] = headerResult[0].values[0][idx];
+    });
+
+    // Get return items
+    const itemsResult = db.exec('SELECT * FROM purchase_return_items WHERE return_id = ?', [returnId]);
+    const items = itemsResult.length > 0 ? itemsResult[0].values.map(row => {
+      const item = {};
+      itemsResult[0].columns.forEach((col, idx) => {
+        item[col] = row[idx];
+      });
+      return item;
+    }) : [];
+
+    return { ...header, items };
+  } catch (error) {
+    console.error('Error fetching purchase return:', error);
+    return null;
+  }
+});
+
+// Post purchase returns (batch)
+ipcMain.handle('post-purchase-returns', async (event, { start, end }) => {
+  try {
+    db.run('UPDATE purchase_returns SET is_posted = 1 WHERE id >= ? AND id <= ?',
+      [Math.min(start, end), Math.max(start, end)]);
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error posting returns:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Delete purchase return
+ipcMain.handle('delete-purchase-return', async (event, returnId) => {
+  try {
+    // Check if posted
+    const checkResult = db.exec('SELECT is_posted FROM purchase_returns WHERE id = ?', [returnId]);
+    if (checkResult.length > 0 && checkResult[0].values.length > 0 && checkResult[0].values[0][0] === 1) {
+      return { success: false, error: 'Cannot delete posted return' };
+    }
+
+    db.run('DELETE FROM purchase_return_items WHERE return_id = ?', [returnId]);
+    db.run('DELETE FROM purchase_returns WHERE id = ?', [returnId]);
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting return:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// --- Sales Returns ---
+
+ipcMain.handle('save-sales-return', async (event, returnData) => {
+  try {
+    const { id, date, invoiceNo, customerName, items, notes } = returnData;
+    let returnId = id;
+    const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
+
+    if (returnId) {
+      db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ? WHERE id = ?',
+        [date, invoiceNo, customerName, totalAmount, notes, returnId]);
+      db.run('DELETE FROM sales_return_items WHERE return_id = ?', [returnId]);
+    } else {
+      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes) VALUES (?, ?, ?, ?, ?)',
+        [date, invoiceNo, customerName, totalAmount, notes]);
+      const idRes = db.exec('SELECT last_insert_rowid() as id');
+      returnId = idRes[0].values[0][0];
+    }
+
+    items.forEach(item => {
+      const amount = item.quantity * item.price;
+      db.run('INSERT INTO sales_return_items (return_id, product_id, item_code, item_description, quantity, price, amount) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [returnId, item.productId, item.itemCode, item.description, item.quantity, item.price, amount]);
+    });
+
+    saveDatabase();
+    return { success: true, returnId };
+  } catch (error) {
+    console.error('Error saving sales return:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('get-sales-returns', async () => {
+  try {
+    const result = db.exec(`SELECT * FROM sales_returns ORDER BY return_date DESC, id DESC`);
+    if (result.length > 0) {
+      return result[0].values.map(row => {
+        const obj = {};
+        result[0].columns.forEach((col, i) => obj[col] = row[i]);
+        return obj;
+      });
+    }
+    return [];
+  } catch (e) { console.error(e); return []; }
+});
+
+ipcMain.handle('get-sales-return', async (event, id) => {
+  try {
+    const headerRes = db.exec('SELECT * FROM sales_returns WHERE id = ?', [id]);
+    if (headerRes.length === 0) return null;
+    const header = {};
+    headerRes[0].columns.forEach((col, i) => header[col] = headerRes[0].values[0][i]);
+
+    const itemsRes = db.exec('SELECT * FROM sales_return_items WHERE return_id = ?', [id]);
+    const items = itemsRes.length > 0 ? itemsRes[0].values.map(row => {
+      const obj = {};
+      itemsRes[0].columns.forEach((col, i) => obj[col] = row[i]);
+      return obj;
+    }) : [];
+    return { ...header, items };
+  } catch (e) { console.error(e); return null; }
+});
+
+ipcMain.handle('post-sales-returns', async (event, { start, end }) => {
+  try {
+    db.run('UPDATE sales_returns SET is_posted = 1 WHERE id >= ? AND id <= ?',
+      [Math.min(start, end), Math.max(start, end)]);
+    saveDatabase();
+    return { success: true };
+  } catch (e) { return { success: false, error: e.message }; }
 });
 
 ipcMain.handle('get-all-purchases', async () => {
@@ -919,7 +1143,7 @@ ipcMain.handle('login', async (event, { username, password }) => {
       return { success: false, error: 'Invalid username or password' };
     }
 
-    return { success: true, userId, username: dbUsername };
+    return { success: true, userId, username: dbUsername, password };
   } catch (error) {
     return { success: false, error: error.message };
   }
@@ -954,7 +1178,7 @@ ipcMain.handle('get-stock-levels', async () => {
         COALESCE(purchases.total_purchased, 0) as total_purchased,
         COALESCE(returns.total_returned, 0) as total_returned,
         COALESCE(sales.total_sold, 0) as total_sold,
-        (COALESCE(purchases.total_purchased, 0) - COALESCE(returns.total_returned, 0) - COALESCE(sales.total_sold, 0)) as available_stock
+        (COALESCE(purchases.total_purchased, 0) - COALESCE(returns.total_returned, 0) - COALESCE(sales.total_sold, 0) + COALESCE(s_returns.total_returned, 0)) as available_stock
       FROM product_variants pv
       INNER JOIN products p ON pv.product_id = p.id
       LEFT JOIN (
@@ -964,7 +1188,7 @@ ipcMain.handle('get-stock-levels', async () => {
           SUM(pi.quantity) as total_purchased
         FROM purchase_items pi
         INNER JOIN purchases pu ON pi.purchase_id = pu.id
-        WHERE pu.is_posted = 1 OR pu.is_posted IS NULL OR pu.is_posted = 0 -- Assuming checking all for now
+        WHERE pu.is_posted = 1
         GROUP BY pi.product_id, pi.item_code
       ) purchases ON purchases.product_id = p.id 
         AND purchases.item_code = (p.item_no || pv.label)
@@ -975,9 +1199,19 @@ ipcMain.handle('get-stock-levels', async () => {
           SUM(pri.quantity) as total_returned
         FROM purchase_return_items pri
         INNER JOIN purchase_returns pr ON pri.return_id = pr.id
+        -- WHERE pr.is_posted = 1 (Removed to affect stock immediately)
         GROUP BY pri.product_id, pri.item_code
       ) returns ON returns.product_id = p.id 
         AND returns.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+         SELECT 
+           sri.product_id,
+           sri.item_code,
+           SUM(sri.quantity) as total_returned
+         FROM sales_return_items sri
+         GROUP BY sri.product_id, sri.item_code
+      ) s_returns ON s_returns.product_id = p.id 
+        AND s_returns.item_code = (p.item_no || pv.label)
       LEFT JOIN (
         SELECT 
           si.product_id,
@@ -1078,7 +1312,7 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         pv.label,
         pv.value as variant_name,
         COALESCE(pv.sale_rate, p.sale_rate) as sale_rate,
-        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) AS available_stock
+        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) AS available_stock
       FROM product_variants pv
       INNER JOIN products p ON pv.product_id = p.id
       LEFT JOIN (
@@ -1093,6 +1327,16 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         FROM sale_items
         GROUP BY item_code
       ) sal ON sal.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+        SELECT item_code, SUM(quantity) as total_returned
+        FROM purchase_return_items
+        GROUP BY item_code
+      ) ret ON ret.item_code = (p.item_no || pv.label)
+      LEFT JOIN (
+        SELECT item_code, SUM(quantity) as total_returned
+        FROM sales_return_items
+        GROUP BY item_code
+      ) s_ret ON s_ret.item_code = (p.item_no || pv.label)
       WHERE (p.item_no || pv.label) = $code
       LIMIT 1
     `);

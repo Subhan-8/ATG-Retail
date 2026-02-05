@@ -1,0 +1,305 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import './NewSale.css'; // Reusing NewSale styling for consistency
+
+const { ipcRenderer } = window.require('electron');
+
+function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
+    const [returnId, setReturnId] = useState(''); // Generated ID
+    const [returnDate, setReturnDate] = useState(new Date());
+    const [originalInvoiceNo, setOriginalInvoiceNo] = useState(''); // Original Invoice Ref
+    const [customerName, setCustomerName] = useState('');
+    const [customerPhone, setCustomerPhone] = useState('');
+    const [items, setItems] = useState([]);
+    const [customerDetailsOpen, setCustomerDetailsOpen] = useState(true);
+    const [message, setMessage] = useState('');
+
+    // Image Modal State
+    const [showImageModal, setShowImageModal] = useState(false);
+    const [previewImage, setPreviewImage] = useState(null);
+
+    const [draftCode, setDraftCode] = useState('');
+    const [focusedItem, setFocusedItem] = useState(null);
+
+    const inputRef = useRef(null);
+    const codeRefs = useRef({});
+    const rateRefs = useRef({});
+
+    useEffect(() => {
+        if (returnToEdit) {
+            setReturnId(returnToEdit.id);
+            setReturnDate(new Date(returnToEdit.return_date));
+            setOriginalInvoiceNo(returnToEdit.invoice_no || '');
+            setCustomerName(returnToEdit.customer_name || '');
+            // Load items
+            ipcRenderer.invoke('get-sales-return', returnToEdit.id).then(async (data) => {
+                if (data) {
+                    setReturnDate(new Date(data.return_date));
+                    setOriginalInvoiceNo(data.invoice_no || '');
+                    setCustomerName(data.customer_name || '');
+
+                    if (data.items) {
+                        const enriched = await Promise.all(data.items.map(async (item) => {
+                            // Fetch current details for image/stock validation
+                            const found = await ipcRenderer.invoke('find-item-by-code', item.item_code);
+                            return {
+                                ...item,
+                                // If found, enrich
+                                product_id: found ? found.product_id : item.product_id,
+                                item_description: item.item_description,
+                                size: found ? found.size : '',
+                                image: found ? found.image : null,
+                                stock: found ? found.available_stock : 0,
+                                price: item.price,
+                                quantity: item.quantity
+                            };
+                        }));
+                        setItems(enriched);
+                    }
+                }
+            });
+        } else {
+            setReturnId('New'); // Placeholder, ID generated on save
+            setReturnDate(new Date());
+        }
+    }, [returnToEdit]);
+
+    useEffect(() => {
+        if (!returnToEdit) {
+            const t = setInterval(() => setReturnDate(new Date()), 1000);
+            return () => clearInterval(t);
+        }
+    }, [returnToEdit]);
+
+    useEffect(() => {
+        setTimeout(() => {
+            if (!document.activeElement || document.activeElement.tagName !== 'INPUT') {
+                inputRef.current?.focus();
+            }
+            const tableWrap = document.querySelector('.sale-table-wrap');
+            if (tableWrap) {
+                tableWrap.scrollTo({ top: tableWrap.scrollHeight, behavior: 'smooth' });
+            }
+        }, 100);
+    }, [items.length]);
+
+    // Global Ctrl+S
+    useEffect(() => {
+        const handleGlobalKeyDown = (e) => {
+            if (e.ctrlKey && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                onSave();
+            }
+        };
+        window.addEventListener('keydown', handleGlobalKeyDown);
+        return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    }, [items, originalInvoiceNo, customerName]);
+
+    const totals = useMemo(() => {
+        const sub = items.reduce((s, it) => s + (it.quantity * it.price), 0);
+        const totalQty = items.reduce((s, it) => s + Number(it.quantity), 0);
+        return { subTotal: sub, grandTotal: sub, totalQty };
+    }, [items]);
+
+    const addItemByCode = async (code) => {
+        const cleaned = String(code || '').trim().toUpperCase();
+        if (!cleaned) return;
+        const found = await ipcRenderer.invoke('find-item-by-code', cleaned);
+        if (!found) {
+            setMessage(`Item ${cleaned} not found`);
+            return;
+        }
+
+        // Add item (Sales Return increases stock, so we don't strict check stock limit here, we just accept return)
+        // Default price for return = Sale Rate
+
+        setItems(prev => [
+            ...prev,
+            {
+                product_id: found.product_id,
+                item_code: cleaned,
+                item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
+                size: found.size,
+                image: found.image,
+                price: found.sale_rate || 0,
+                quantity: 1,
+                stock: found.available_stock
+            }
+        ]);
+        setDraftCode('');
+        setMessage('');
+    };
+
+    const addFromDraft = async () => {
+        await addItemByCode(draftCode);
+        inputRef.current?.focus();
+    };
+
+    const removeItem = (index) => {
+        setItems(prev => prev.filter((_, i) => i !== index));
+    };
+
+    const updateQty = (index, val) => {
+        const qty = parseFloat(val);
+        setItems(prev => {
+            const copy = [...prev];
+            copy[index] = { ...copy[index], quantity: isNaN(qty) ? '' : qty };
+            return copy;
+        });
+    };
+
+    const onSave = async () => {
+        if (items.length === 0) { setMessage('Add at least one item'); return; }
+
+        const payload = {
+            id: returnToEdit ? returnToEdit.id : null,
+            date: returnDate.toISOString().slice(0, 10),
+            invoiceNo: originalInvoiceNo, // Ref Original Invoice
+            customerName,
+            items: items.map(i => ({
+                productId: i.product_id,
+                itemCode: i.item_code,
+                description: i.item_description,
+                quantity: Number(i.quantity) || 0,
+                price: Number(i.price) || 0
+            })),
+            notes: ''
+        };
+
+        const res = await ipcRenderer.invoke('save-sales-return', payload);
+        if (res.success) {
+            setMessage('Return saved successfully!');
+            if (onSaveSuccess) onSaveSuccess();
+            else {
+                // Reset if staying on page
+                setItems([]);
+                setCustomerName('');
+                setOriginalInvoiceNo('');
+                setReturnId('New');
+            }
+        } else {
+            setMessage('Error saving return: ' + res.error);
+        }
+    };
+
+    return (
+        <div className="sale-page">
+            <div className="sale-topbar">
+                <div className="topbar-left">
+                    <span className="topbar-title">Sales Return</span>
+                    <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice:</label>
+                        <input
+                            value={originalInvoiceNo}
+                            onChange={e => setOriginalInvoiceNo(e.target.value)}
+                            placeholder="e.g. 1045"
+                            style={{ padding: '4px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.8rem', width: '100px' }}
+                        />
+                    </div>
+                    <span className="topbar-dt">
+                        {returnDate.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                </div>
+                <div className="topbar-right">
+                    <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewList}>Return List</button>
+                    <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
+                    <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>{returnToEdit ? 'Update Return' : 'Save Return'}</button>
+                </div>
+            </div>
+
+            <div className="customer-section">
+                <div className={`customer-details open`}>
+                    <div className="customer-fields">
+                        <div className="field">
+                            <label>Customer Name</label>
+                            <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in" />
+                        </div>
+                        {/* Original Layout had phone too, simplifying for return */}
+                    </div>
+                </div>
+            </div>
+
+            {message && <div className="message">{message}</div>}
+
+            <div className="sale-body">
+                <div className="sale-table-wrap">
+                    <table className="sale-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Code</th>
+                                <th>Description</th>
+                                <th>Size</th>
+                                <th>Qty</th>
+                                <th className="right">Refund Rate</th>
+                                <th className="right">Amount</th>
+                                <th>Image</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {items.map((it, idx) => (
+                                <tr key={`${it.item_code}-${idx}`}>
+                                    <td className="center" style={{ color: '#9ca3af', fontSize: '0.8rem', width: '30px' }}>{idx + 1}</td>
+                                    <td><span className="code-field mono item-number">{it.item_code}</span></td>
+                                    <td><div className="desc-main">{it.item_description}</div></td>
+                                    <td><span className="badge">{it.size}</span></td>
+                                    <td>
+                                        <input
+                                            className="qty-field item-number"
+                                            value={it.quantity}
+                                            onChange={e => updateQty(idx, e.target.value)}
+                                            style={{ width: '60px', textAlign: 'center' }}
+                                        />
+                                    </td>
+                                    <td className="right">PKR {it.price}</td>
+                                    <td className="right item-number">PKR {(it.quantity * it.price).toLocaleString()}</td>
+                                    <td className="center">
+                                        {it.image ? (
+                                            <img src={it.image} className="item-thumb" onClick={() => { setPreviewImage(it.image); setShowImageModal(true); }} />
+                                        ) : '-'}
+                                    </td>
+                                    <td className="center"><button className="btn-icon" onClick={() => removeItem(idx)}>✖</button></td>
+                                </tr>
+                            ))}
+                            {items.length === 0 && (
+                                <tr><td colSpan={9} className="empty">Scan item to return.</td></tr>
+                            )}
+                        </tbody>
+                    </table>
+
+                    <div className="scan-entry">
+                        <div className="scan-cell">
+                            <input
+                                ref={inputRef}
+                                value={draftCode}
+                                onChange={e => setDraftCode(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter') { addFromDraft(); } }}
+                                placeholder="Scan item code to return"
+                                className="scan-input-inline"
+                            />
+                            <button className="btn add" onClick={addFromDraft}>Add</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <footer className="sale-footer">
+                <div className="footer-left-group"></div>
+                <div className="footer-grand">
+                    <span>Total Refund</span>
+                    <strong>PKR {totals.grandTotal.toLocaleString()}</strong>
+                </div>
+            </footer>
+
+            {showImageModal && (
+                <div className="image-modal-overlay" onClick={() => setShowImageModal(false)}>
+                    <div className="image-modal-content" onClick={e => e.stopPropagation()}>
+                        <img src={previewImage} className="full-preview-image" />
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default SalesReturn;

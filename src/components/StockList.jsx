@@ -164,7 +164,9 @@ function StockList() {
                       {item.available_stock}
                     </span>
                   </td>
-                  <td className="right-text rate-green">PKR {item.sale_rate}</td>
+                  <td className="right-text">
+                    <span className="rate-green">{item.sale_rate}</span>
+                  </td>
 
                 </tr>
               ))}

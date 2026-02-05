@@ -27,7 +27,7 @@ body {
 
 /* === Sidebar === */
 .app-sidebar {
-  width: 240px;
+  width: 200px;
   background-color: #1e1e2d;
   color: #a2a3b7;
   display: flex;
@@ -98,7 +98,7 @@ body {
 .nav-item {
   display: flex;
   align-items: center;
-  padding: 10px 15px;
+  padding: 6px 10px;
   border-radius: 6px;
   border: none;
   background: transparent;

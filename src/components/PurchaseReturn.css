@@ -105,10 +105,52 @@
 .purchase-return-page .purchase-form {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
-  margin-top: 6px;
+  padding: 4px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+/* ===============================
+   COMPACT FORM CARDS
+================================ */
+
+.purchase-return-page .form-card {
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+  padding: 8px 12px;
+  border: 1px solid #ebedf3;
+}
+
+.purchase-return-page .card-title {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #b5b5c3;
+  margin: 0 0 6px 0;
+  font-weight: 600;
+}
+
+.purchase-return-page .form-row {
+  display: grid;
+  grid-template-columns: 150px 120px 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.purchase-return-page .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.purchase-return-page .form-group label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #3f4254;
+  margin-bottom: 2px;
 }
 
 /* ===============================
@@ -204,6 +246,53 @@
   font-weight: 900;
   letter-spacing: 1px;
 }
+
+/* ===============================
+   HIGHLIGHTED CELLS
+================================ */
+
+.purchase-return-page .highlight-rate {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  color: #92400e;
+  font-weight: 900;
+  font-size: 1.05rem;
+  padding: 8px 12px;
+  border-radius: 6px;
+  text-align: center;
+  border: 2px solid #fbbf24;
+  box-shadow: 0 2px 4px rgba(251, 191, 36, 0.2);
+}
+
+.purchase-return-page .highlight-stock {
+  background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+  color: #1e40af;
+  font-weight: 900;
+  font-size: 1.05rem;
+  padding: 8px 12px;
+  border-radius: 6px;
+  text-align: center;
+  border: 2px solid #60a5fa;
+  box-shadow: 0 2px 4px rgba(96, 165, 250, 0.2);
+}
+
+.purchase-return-page .highlight-stock.low-stock {
+  background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%);
+  color: #991b1b;
+  border-color: #f87171;
+}
+
+.purchase-return-page .total-amount {
+  background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+  color: #065f46;
+  font-weight: 900;
+  font-size: 1.3rem !important;
+  padding: 10px 14px;
+  border-radius: 8px;
+  text-align: right;
+  border: 2px solid #10b981;
+  box-shadow: 0 3px 6px rgba(16, 185, 129, 0.25);
+}
+
 
 /* ===============================
    RESPONSIVE

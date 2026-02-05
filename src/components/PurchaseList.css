@@ -61,7 +61,7 @@
   flex: 1;
   background: white;
   border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
   border: 1px solid #ebedf3;
   display: flex;
   flex-direction: column;
@@ -142,6 +142,26 @@
 
 .action-cell {
   text-align: center;
+}
+
+.btn-edit {
+  background: white;
+  color: #3699ff;
+  border: 1px solid #3699ff;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-weight: 600;
+  margin-left: 8px;
+}
+
+.btn-edit:hover {
+  background: #3699ff;
+  color: white;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 6px rgba(54, 153, 255, 0.2);
 }
 
 .btn-view {
@@ -356,11 +376,11 @@
   .search-input {
     width: 200px;
   }
-  
+
   .info-grid {
     grid-template-columns: 1fr;
   }
-  
+
   .info-item.full-width {
     grid-column: span 1;
   }
@@ -388,43 +408,49 @@
 }
 
 .row-posted {
-    background-color: #fcfcfc !important; /* Force override hover */
+  background-color: #fcfcfc !important;
+  /* Force override hover */
 }
 
 /* Button & Form */
 .btn-primary {
-    background: #667eea;
-    color: white;
-    border: none;
-    padding: 8px 16px;
-    border-radius: 6px;
-    cursor: pointer;
-    font-weight: 500;
-    transition: all 0.2s;
+  background: #667eea;
+  color: white;
+  border: none;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: all 0.2s;
 }
+
 .btn-primary:hover {
-    background: #5a6fd6;
+  background: #5a6fd6;
 }
+
 .btn-secondary {
-    background: #f3f6f9;
-    color: #7e8299;
-    border: none;
-    padding: 8px 16px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.2s;
+  background: #f3f6f9;
+  color: #7e8299;
+  border: none;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
 }
+
 .btn-secondary:hover {
-    background: #e4e6ef;
+  background: #e4e6ef;
 }
+
 .form-input {
-    width: 100%;
-    padding: 8px 12px;
-    border: 1px solid #e4e6ef;
-    border-radius: 6px;
-    font-size: 0.95rem;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #e4e6ef;
+  border-radius: 6px;
+  font-size: 0.95rem;
 }
+
 .form-input:focus {
-    outline: none;
-    border-color: #667eea;
+  outline: none;
+  border-color: #667eea;
 }

@@ -11,6 +11,8 @@ import StockList from './components/StockList';
 import LoginPage from './components/LoginPage';
 import NewSale from './components/NewSale';
 import SalesList from './components/SalesList';
+import SalesReturn from './components/SalesReturn';
+import SalesReturnList from './components/SalesReturnList';
 import './App.css';
 
 function App() {
@@ -20,12 +22,14 @@ function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [purchaseToEdit, setPurchaseToEdit] = useState(null);
   const [saleToEdit, setSaleToEdit] = useState(null);
+  const [returnToEdit, setReturnToEdit] = useState(null);
+  const [salesReturnToEdit, setSalesReturnToEdit] = useState(null); // Sales Return Edit State
   const [editItemData, setEditItemData] = useState(null); // Data for editing item
 
   // Handle login success
-  const handleLoginSuccess = (userId, username) => {
+  const handleLoginSuccess = (userId, username, password) => {
     setIsAuthenticated(true);
-    setCurrentUser({ id: userId, username });
+    setCurrentUser({ id: userId, username, password });
   };
 
   // Handle logout
@@ -34,8 +38,25 @@ function App() {
     setCurrentUser(null);
     setPurchaseToEdit(null);
     setSaleToEdit(null);
+    setSaleToEdit(null);
+    setReturnToEdit(null);
+    setSalesReturnToEdit(null);
     setEditItemData(null);
     setActiveTab('new-item');
+  };
+
+
+
+  const handleEditSalesReturn = (ret) => {
+    setSalesReturnToEdit(ret);
+    setActiveTab('sales-return');
+  };
+
+  const handleSalesReturnAction = (action) => {
+    setSalesReturnToEdit(null);
+    if (action === 'saved' || action === 'cancel') {
+      setActiveTab('sales-return-list');
+    }
   };
 
   // Show login page if not authenticated
@@ -72,6 +93,18 @@ function App() {
     setActiveTab('sale');
   };
 
+  const handleEditReturn = (returnData) => {
+    setReturnToEdit(returnData);
+    setActiveTab('purchase-return');
+  };
+
+  const handleReturnAction = (action) => {
+    setReturnToEdit(null);
+    if (action === 'saved' || action === 'cancel') {
+      setActiveTab('purchase-return-list');
+    }
+  };
+
   // Handle Edit Product
   const handleEditProduct = (product) => {
     setEditItemData(product);
@@ -87,11 +120,23 @@ function App() {
           setSaleToEdit(null);
         }}
         onSaveSuccess={() => {
-          setActiveTab('sales'); // Save Edit -> Sales List
+          setActiveTab('sales-list'); // Save Edit -> Sales List
           setSaleToEdit(null);
         }}
-        onViewSalesList={() => setActiveTab('sales')} // "View Sales List" button
+        onViewSalesList={() => setActiveTab('sales-list')} // "View Sales List" button
         saleToEdit={saleToEdit}
+      />
+    );
+  }
+
+  // Full-screen Sales Return page without sidebar
+  if (activeTab === 'sales-return') {
+    return (
+      <SalesReturn
+        onExit={() => setActiveTab('new-item')}
+        onSaveSuccess={() => handleSalesReturnAction('saved')}
+        onViewList={() => setActiveTab('sales-return-list')}
+        returnToEdit={salesReturnToEdit}
       />
     );
   }
@@ -151,7 +196,7 @@ function App() {
           </button>
           <button
             className={`nav-item ${activeTab === 'purchase-return' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('purchase-return'); }}
+            onClick={() => { setActiveTab('purchase-return'); setReturnToEdit(null); }}
           >
             <span className="icon">🔙</span> Purchase Return
           </button>
@@ -176,9 +221,27 @@ function App() {
           <div className="nav-divider"></div>
           <button
             className={`nav-item ${activeTab === 'sale' ? 'active' : ''}`}
-            onClick={() => setActiveTab('sale')}
+            onClick={() => { setActiveTab('sale'); setSaleToEdit(null); }}
           >
             <span className="icon">🧾</span> New Sale
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'sales-return' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('sales-return'); setSalesReturnToEdit(null); }}
+          >
+            <span className="icon">↩️</span> Sales Return
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'sales-return-list' ? 'active' : ''}`}
+            onClick={() => setActiveTab('sales-return-list')}
+          >
+            <span className="icon">📋</span> Sales Returns
+          </button>
+          <button
+            className={`nav-item ${activeTab === 'sales-list' ? 'active' : ''}`}
+            onClick={() => setActiveTab('sales-list')}
+          >
+            <span className="icon">📈</span> Sales History
           </button>
 
         </nav>
@@ -226,12 +289,34 @@ function App() {
         {activeTab === 'purchase-return' && (
           <PurchaseReturn
             currentUser={currentUser}
-            onSaveSuccess={() => setActiveTab('purchase-return-list')}
+            returnToEdit={returnToEdit}
+            onSaveSuccess={() => handleReturnAction('saved')}
+            onCancelEdit={() => handleReturnAction('cancel')}
           />
         )}
-        {activeTab === 'purchase-return-list' && <PurchaseReturnList />}
+        {activeTab === 'purchase-return-list' && (
+          <PurchaseReturnList
+            currentUser={currentUser}
+            onEditReturn={handleEditReturn}
+          />
+        )}
         {activeTab === 'purchases' && <PurchaseList onEditPurchase={handleEditPurchase} />}
         {activeTab === 'barcode-print' && <BarcodePrint />}
+
+        {activeTab === 'sales-list' && (
+          <SalesList
+            onEditSale={(sale) => {
+              setSaleToEdit(sale);
+              setActiveTab('sale');
+            }}
+          />
+        )}
+        {activeTab === 'sales-return-list' && (
+          <SalesReturnList
+            onEditReturn={handleEditSalesReturn}
+            currentUser={currentUser}
+          />
+        )}
       </main>
     </div>
   );
