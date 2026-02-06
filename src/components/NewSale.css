@@ -736,3 +736,130 @@ input[type=number] {
 .btn-cancel-add:hover {
   background: #d1d5db;
 }
+
+/* Receipt Preview Modal */
+.receipt-preview-modal {
+  background: white;
+  border-radius: 12px;
+  width: 450px;
+  max-width: 95vw;
+  height: 85vh;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+}
+
+.receipt-preview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e5e7eb;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.receipt-preview-header h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: #111827;
+  flex: 1;
+}
+
+.btn-edit-receipt {
+  padding: 8px 16px;
+  background: #4f46e5;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 0.875rem;
+  transition: background 0.15s;
+}
+
+.btn-edit-receipt:hover {
+  background: #4338ca;
+}
+
+.receipt-preview-content {
+  flex: 1;
+  overflow: auto;
+  padding: 0;
+  background: #f9fafb;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 0;
+}
+
+.receipt-edit-panel {
+  flex: 1;
+  padding: 20px;
+  background: white;
+  overflow: auto;
+  min-height: 0;
+}
+
+.receipt-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 500px;
+  margin: 0 auto;
+}
+
+.receipt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.receipt-field label {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: #374151;
+}
+
+.receipt-field input {
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 1rem;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+
+.receipt-field input:focus {
+  outline: none;
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+}
+
+.receipt-preview-footer {
+  padding: 16px 20px;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.receipt-preview-footer .btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.receipt-preview-footer .btn-secondary {
+  background: #6b7280;
+  color: white;
+}
+
+.receipt-preview-footer .btn-secondary:hover {
+  background: #4b5563;
+}

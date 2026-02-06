@@ -231,18 +231,12 @@ function App() {
           >
             <span className="icon">↩️</span> Sales Return
           </button>
-          <button
-            className={`nav-item ${activeTab === 'sales-return-list' ? 'active' : ''}`}
-            onClick={() => setActiveTab('sales-return-list')}
-          >
-            <span className="icon">📋</span> Sales Returns
-          </button>
-          <button
+          {/*<button
             className={`nav-item ${activeTab === 'sales-list' ? 'active' : ''}`}
             onClick={() => setActiveTab('sales-list')}
           >
             <span className="icon">📈</span> Sales History
-          </button>
+          </button>*/}
 
         </nav>
 

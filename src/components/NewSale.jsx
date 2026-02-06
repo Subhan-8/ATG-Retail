@@ -16,10 +16,25 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentInvoiceNo, setPaymentInvoiceNo] = useState('');
   const [paymentGrandTotal, setPaymentGrandTotal] = useState(0);
+  const [isPrintMode, setIsPrintMode] = useState(false);
 
   // Image Modal State
   const [showImageModal, setShowImageModal] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
+  const [showReceiptPreview, setShowReceiptPreview] = useState(false);
+  const [previewPaymentData, setPreviewPaymentData] = useState(null);
+  
+  // Receipt settings - editable business info
+  const [receiptSettings, setReceiptSettings] = useState(() => {
+    const saved = localStorage.getItem('receiptSettings');
+    return saved ? JSON.parse(saved) : {
+      businessName: 'AL-TOUHEED GARMENTS',
+      address: 'Your Address Here',
+      phone: 'Contact: 03XX-XXXXXXX',
+      footerText: 'Visit Again!'
+    };
+  });
+  const [editingReceipt, setEditingReceipt] = useState(false);
 
   // Bottom draft row for continuous entry
   const [draftCode, setDraftCode] = useState('');
@@ -121,12 +136,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     }, 100);
   }, [items.length]); // Only run when item count changes (added/removed)
 
-  // Global Ctrl+S listener
+  // Global Ctrl+S and Ctrl+P listener
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onSave();
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        onPrint();
       }
     };
 
@@ -520,6 +539,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     if (items.length === 0) { setMessage('Add at least one item'); return; }
 
     // Open payment modal for both new and edit
+    setIsPrintMode(false);
+    setPaymentInvoiceNo(invoiceNo);
+    setPaymentGrandTotal(totals.grandTotal);
+    setPaymentModalOpen(true);
+  };
+
+  const onPrint = async () => {
+    if (items.length === 0) { setMessage('Add at least one item'); return; }
+
+    // Open payment modal in print mode
+    setIsPrintMode(true);
     setPaymentInvoiceNo(invoiceNo);
     setPaymentGrandTotal(totals.grandTotal);
     setPaymentModalOpen(true);
@@ -544,8 +574,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       const res = await ipcRenderer.invoke('update-sale', payload);
       if (res?.success !== false) {
         setPaymentModalOpen(false);
-        setMessage('Sale updated successfully!');
-        setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
+        if (isPrintMode) {
+          // Print after save
+          printReceipt(paymentData);
+        } else {
+          setMessage('Sale updated successfully!');
+          setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
+        }
       } else {
         setMessage(res?.error || 'Failed to update sale');
         setPaymentModalOpen(false);
@@ -554,10 +589,21 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       const res = await ipcRenderer.invoke('save-sale', payload);
       if (res?.success) {
         setPaymentModalOpen(false);
-        setMessage('Sale saved successfully');
-        setItems([]);
-        setCustomerName('');
-        setCustomerPhone('');
+        if (isPrintMode) {
+          // Print after save
+          printReceipt(paymentData);
+          // Reset form after print
+          setTimeout(() => {
+            setItems([]);
+            setCustomerName('');
+            setCustomerPhone('');
+          }, 500);
+        } else {
+          setMessage('Sale saved successfully');
+          setItems([]);
+          setCustomerName('');
+          setCustomerPhone('');
+        }
         const next = await ipcRenderer.invoke('get-next-sale-invoice');
         setInvoiceNo(next);
         inputRef.current?.focus();
@@ -565,6 +611,114 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         setMessage(res?.error || 'Failed to save');
         setPaymentModalOpen(false);
       }
+    }
+  };
+
+  const showPreview = () => {
+    if (items.length === 0) { setMessage('Add at least one item'); return; }
+    
+    // Show preview with mock payment data
+    const mockPaymentData = {
+      payments: [{ method: 'Cash', amount: totals.grandTotal }],
+      totalReceived: totals.grandTotal,
+      change: 0
+    };
+    setPreviewPaymentData(mockPaymentData);
+    setShowReceiptPreview(true);
+  };
+
+  const generateReceiptHTML = (paymentData) => {
+    return `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8">
+        <style>
+          @page { margin: 0; size: 80mm auto; }
+          * { margin: 0; padding: 0; box-sizing: border-box; }
+          body {
+            font-family: 'Courier New', Courier, monospace;
+            width: 80mm;
+            max-width: 100%;
+            padding: 5mm;
+            margin: 0 auto;
+            font-size: 12px;
+            line-height: 1.4;
+            background: white;
+            overflow-x: hidden;
+          }
+          .center { text-align: center; }
+          .bold { font-weight: bold; }
+          .header { font-size: 16px; margin-bottom: 4px; font-weight: bold; }
+          .subheader { font-size: 10px; margin-bottom: 2px; }
+          .line { border-top: 1px dashed #000; margin: 5px 0; }
+          .line-solid { border-top: 2px solid #000; margin: 5px 0; }
+          .row { display: flex; justify-content: space-between; margin: 2px 0; }
+          .item-row { margin-bottom: 5px; }
+          .item-code { font-weight: bold; font-size: 11px; }
+          .item-desc { font-size: 10px; color: #333; }
+          .item-calc { font-size: 11px; margin-top: 2px; }
+          .total-row { font-size: 14px; font-weight: bold; margin-top: 5px; }
+          .footer { margin-top: 10px; font-size: 11px; }
+          .payment-section { margin-top: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="center header">${receiptSettings.businessName}</div>
+        <div class="center subheader">${receiptSettings.address}</div>
+        <div class="center subheader">${receiptSettings.phone}</div>
+        <div class="center" style="margin-top: 5px; font-style: italic; font-size: 10px;">Thank You For Shopping</div>
+        <div class="line"></div>
+        <div class="row"><span>Invoice:</span><span class="bold">${invoiceNo}</span></div>
+        <div class="row"><span>Date:</span><span>${saleDate.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
+        ${customerName ? `<div class="row"><span>Customer:</span><span>${customerName}</span></div>` : ''}
+        ${customerPhone ? `<div class="row"><span>Phone:</span><span>${customerPhone}</span></div>` : ''}
+        <div class="line-solid"></div>
+        <div class="row bold"><span>Item</span><span>Amount</span></div>
+        <div class="line"></div>
+        ${items.map(it => `
+          <div class="item-row">
+            <div class="item-code">${it.item_code}</div>
+            <div class="item-desc">${it.item_description}</div>
+            <div class="row item-calc">
+              <span>${it.quantity} x ${it.sale_rate}</span>
+              <span class="bold">PKR ${(it.quantity * it.sale_rate).toLocaleString()}</span>
+            </div>
+          </div>
+        `).join('')}
+        <div class="line-solid"></div>
+        <div class="row total-row"><span>TOTAL:</span><span>PKR ${Math.round(totals.grandTotal).toLocaleString()}</span></div>
+        <div class="row"><span>Total Items:</span><span>${totals.totalQty}</span></div>
+        <div class="line"></div>
+        <div class="payment-section">
+          <div class="bold center" style="margin-bottom: 5px;">Payment Details</div>
+          ${paymentData.payments.map(p => `<div class="row"><span>${p.method}:</span><span>PKR ${p.amount.toLocaleString()}</span></div>`).join('')}
+          <div class="line"></div>
+          <div class="row bold"><span>Total Paid:</span><span>PKR ${paymentData.totalReceived.toLocaleString()}</span></div>
+          ${paymentData.change > 0 ? `<div class="row bold"><span>Change:</span><span>PKR ${paymentData.change.toLocaleString()}</span></div>` : ''}
+        </div>
+        <div class="line"></div>
+        <div class="center footer">${receiptSettings.footerText}</div>
+      </body>
+      </html>
+    `;
+  };
+
+  const printReceipt = async (paymentData) => {
+    // Create receipt HTML
+    const receiptHTML = generateReceiptHTML(paymentData);
+
+    // Use Electron IPC to print
+    try {
+      const result = await ipcRenderer.invoke('print-receipt', receiptHTML);
+      if (result.mode === 'pdf') {
+        setMessage('📄 Receipt PDF opened for preview');
+      } else {
+        setMessage('✓ Receipt sent to thermal printer');
+      }
+    } catch (error) {
+      console.error('Print error:', error);
+      setMessage('Print failed: ' + error.message);
     }
   };
 
@@ -593,7 +747,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
           <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
+          <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
+          <button type="button" className="topbar-btn topbar-btn-primary" onClick={onPrint}>🖨️ Print</button>
         </div>
       </div>
 
@@ -823,6 +979,98 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           <div className="image-modal-content" onClick={e => e.stopPropagation()}>
             <button className="modal-close-btn" onClick={() => setShowImageModal(false)}>✕</button>
             <img src={previewImage} alt="Full Preview" className="full-preview-image" />
+          </div>
+        </div>
+      )}
+
+      {/* Receipt Preview Modal */}
+      {showReceiptPreview && previewPaymentData && (
+        <div className="image-modal-overlay" onClick={() => setShowReceiptPreview(false)}>
+          <div className="receipt-preview-modal" onClick={e => e.stopPropagation()}>
+            <div className="receipt-preview-header">
+              <h3>Receipt Preview</h3>
+              <button 
+                className="btn-edit-receipt" 
+                onClick={() => setEditingReceipt(!editingReceipt)}
+              >
+                {editingReceipt ? '✓ Done' : '✏️ Edit'}
+              </button>
+              <button className="modal-close-btn" onClick={() => setShowReceiptPreview(false)}>✕</button>
+            </div>
+            
+            {editingReceipt ? (
+              <div className="receipt-edit-panel">
+                <div className="receipt-edit-form">
+                  <div className="receipt-field">
+                    <label>Business Name</label>
+                    <input 
+                      type="text" 
+                      value={receiptSettings.businessName}
+                      onChange={e => {
+                        const updated = { ...receiptSettings, businessName: e.target.value };
+                        setReceiptSettings(updated);
+                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
+                      }}
+                    />
+                  </div>
+                  <div className="receipt-field">
+                    <label>Address</label>
+                    <input 
+                      type="text" 
+                      value={receiptSettings.address}
+                      onChange={e => {
+                        const updated = { ...receiptSettings, address: e.target.value };
+                        setReceiptSettings(updated);
+                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
+                      }}
+                    />
+                  </div>
+                  <div className="receipt-field">
+                    <label>Phone</label>
+                    <input 
+                      type="text" 
+                      value={receiptSettings.phone}
+                      onChange={e => {
+                        const updated = { ...receiptSettings, phone: e.target.value };
+                        setReceiptSettings(updated);
+                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
+                      }}
+                    />
+                  </div>
+                  <div className="receipt-field">
+                    <label>Footer Text</label>
+                    <input 
+                      type="text" 
+                      value={receiptSettings.footerText}
+                      onChange={e => {
+                        const updated = { ...receiptSettings, footerText: e.target.value };
+                        setReceiptSettings(updated);
+                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="receipt-preview-content">
+                <iframe 
+                  srcDoc={generateReceiptHTML(previewPaymentData)}
+                  style={{ 
+                    width: '100%', 
+                    height: '100%', 
+                    border: 'none', 
+                    background: 'white'
+                  }}
+                  scrolling="no"
+                  title="Receipt Preview"
+                />
+              </div>
+            )}
+            
+            
+            <div className="receipt-preview-footer">
+              <button className="btn btn-secondary" onClick={() => setShowReceiptPreview(false)}>Close</button>
+            </div>
           </div>
         </div>
       )}
