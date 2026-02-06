@@ -12,6 +12,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
       '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
       'S-M-L': ['S', 'M', 'L'],
+      'M-L-XL': ['M', 'L', 'XL'],
       '20-22': ['20', '22']
     },
     'Girl': {
@@ -20,6 +21,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
       '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
       '18-20-22': ['18', '20', '22'],
+      '20-22-24': ['20', '22', '24'],
       '24-26-28': ['24', '26', '28'],
       '30-32-34': ['30', '32', '34']
     }
@@ -86,6 +88,8 @@ function NewItemForm({ editItemData, onClearEdit }) {
             defaultMargins[size] = 20;
           } else if (size === '3' || size === 'L' || size === '28' || size === '34') {
             defaultMargins[size] = 30;
+          } else if (size === 'XL') {
+            defaultMargins[size] = 40;
           } else if (size === '20') {
             defaultMargins[size] = category === 'Boy' ? 10 : 20;
           } else if (size === '22') {
@@ -203,7 +207,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
       });
 
       // Define all sizes and populate with defaults from current code logic
-      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', '20', '22'];
+      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', 'XL', '20', '22'];
       const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
 
       boySizes.forEach(size => {
@@ -213,6 +217,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
           if (size === 'Zero' || size === '1' || size === 'S') defaultPercent = 10;
           else if (size === '2' || size === 'M') defaultPercent = 20;
           else if (size === '3' || size === 'L') defaultPercent = 30;
+          else if (size === 'XL') defaultPercent = 40;
           else if (size === '20') defaultPercent = 10;
           else if (size === '22') defaultPercent = 20;
           map.Boy[size] = { percent: defaultPercent, rs: 0 };

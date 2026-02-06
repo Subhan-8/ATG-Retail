@@ -638,7 +638,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body {
             font-family: 'Courier New', Courier, monospace;
-            width: 80mm;
+            width: 63.5mm;
             max-width: 100%;
             padding: 5mm;
             margin: 0 auto;
@@ -711,8 +711,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     // Use Electron IPC to print
     try {
       const result = await ipcRenderer.invoke('print-receipt', receiptHTML);
-      if (result.mode === 'pdf') {
-        setMessage('📄 Receipt PDF opened for preview');
+      if (result.mode === 'window') {
+        setMessage('✓ Print dialog opened');
       } else {
         setMessage('✓ Receipt sent to thermal printer');
       }
@@ -1061,7 +1061,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                     border: 'none', 
                     background: 'white'
                   }}
-                  scrolling="no"
                   title="Receipt Preview"
                 />
               </div>

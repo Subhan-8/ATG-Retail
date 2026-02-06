@@ -1370,63 +1370,69 @@ ipcMain.handle('get-next-sale-invoice', async () => {
 });
 
 // Print receipt directly to thermal printer
-// Print receipt - Testing mode: PDF in Chrome | Production mode: Silent thermal print
+// Print receipt - Testing mode: Window with print dialog | Production mode: Silent thermal print
 ipcMain.handle('print-receipt', async (event, htmlContent) => {
   try {
-    const win = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: false } });
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
-    
-    // Wait for content to render
-    await new Promise(resolve => setTimeout(resolve, 500));
-    
-    // ===== TESTING MODE: Generate PDF and open in Chrome =====
-    const pdfData = await win.webContents.printToPDF({
-      printBackground: true,
-      margins: { marginType: 0 },
-      pageSize: {
-        width: 80000, // 80mm
-        height: 297000
-      }
+    // ===== TESTING MODE: Open receipt in visible window with print dialog =====
+    const receiptWindow = new BrowserWindow({
+      width: 400,
+      height: 800,
+      webPreferences: { 
+        nodeIntegration: false,
+        contextIsolation: true
+      },
+      title: 'Receipt',
+      autoHideMenuBar: true
     });
     
-    const pdfPath = path.join(app.getPath('temp'), `receipt-${Date.now()}.pdf`);
-    fs.writeFileSync(pdfPath, pdfData);
-    win.close();
+    // Load the HTML content
+    await receiptWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
     
-    // Open PDF in Chrome
-    const { exec } = require('child_process');
-    const chromePaths = [
-      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-      path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe')
-    ];
-
-    let chromeFound = false;
-    for (const chromePath of chromePaths) {
-      if (fs.existsSync(chromePath)) {
-        exec(`"${chromePath}" "${pdfPath}"`);
-        chromeFound = true;
-        break;
-      }
-    }
-
-    // Fallback to default if Chrome not found
-    if (!chromeFound) {
-      shell.openPath(pdfPath);
-    }
+    // Show the window
+    receiptWindow.show();
     
-    return { success: true, mode: 'pdf', path: pdfPath };
+    // Wait a bit then trigger print dialog
+    setTimeout(() => {
+      receiptWindow.webContents.print({
+        silent: false,
+        printBackground: true,
+        margins: { marginType: 'none' },
+        pageSize: {
+          width: 63500, // 63.5mm
+          height: 297000
+        }
+      }, (success, errorType) => {
+        if (success) {
+          // Close window after successful print
+          setTimeout(() => receiptWindow.close(), 500);
+        } else {
+          console.error('Print failed:', errorType);
+        }
+      });
+    }, 1000);
+    
+    return { success: true, mode: 'window' };
     
     // ===== PRODUCTION MODE: Silent print to thermal printer =====
     // Uncomment below and comment out above section for deployment
     /*
-    await new Promise(resolve => setTimeout(resolve, 500));
+    const win = new BrowserWindow({ 
+      show: false, 
+      webPreferences: { 
+        nodeIntegration: false,
+        contextIsolation: true
+      } 
+    });
+    
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    
     await win.webContents.print({
       silent: true,
       printBackground: true,
       margins: { marginType: 'none' },
       pageSize: {
-        width: 80000, // 80mm
+        width: 63500, // 63.5mm
         height: 297000
       }
     });
