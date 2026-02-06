@@ -80,7 +80,7 @@
 }
 
 .payment-row.payment-grand strong {
-  font-size: 1.05rem;
+  font-size: 1.5rem;
   color: #111827;
 }
 
@@ -115,7 +115,7 @@
   padding: 10px 12px;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
-  font-size: 1rem;
+  font-size: 1.4rem;
   box-sizing: border-box;
 }
 
@@ -132,8 +132,12 @@
 }
 
 .payment-row.payment-total-received strong {
-  font-size: 1.05rem;
+  font-size: 1.5rem;
   color: #111827;
+}
+
+.payment-row.payment-change strong {
+  font-size: 1.3rem;
 }
 
 .payment-modal-footer {

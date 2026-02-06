@@ -5,7 +5,7 @@ const PAYMENT_METHODS = ['Cash', 'JazzCash', 'EasyPaisa'];
 
 const initialAmounts = () => ({ Cash: '', JazzCash: '', EasyPaisa: '' });
 
-function PaymentModal({ open, invoiceNo, grandTotal, onConfirm, onCancel }) {
+function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm, onCancel }) {
   const [amounts, setAmounts] = useState(initialAmounts);
   const inputRef = useRef({});
 
@@ -23,10 +23,15 @@ function PaymentModal({ open, invoiceNo, grandTotal, onConfirm, onCancel }) {
 
   useEffect(() => {
     if (open) {
-      setAmounts(initialAmounts());
+      // If existingPayments provided, pre-fill; otherwise reset
+      if (existingPayments) {
+        setAmounts(existingPayments);
+      } else {
+        setAmounts(initialAmounts());
+      }
       setTimeout(() => inputRef.current[0]?.focus(), 50);
     }
-  }, [open]);
+  }, [open, existingPayments]);
 
   useEffect(() => {
     const handleKey = (e) => {
@@ -58,10 +63,10 @@ function PaymentModal({ open, invoiceNo, grandTotal, onConfirm, onCancel }) {
           <button type="button" className="payment-modal-close" onClick={onCancel} aria-label="Close">&times;</button>
         </div>
         <div className="payment-modal-body">
-          <div className="payment-row">
+          {/*<div className="payment-row">
             <span>Invoice</span>
             <strong>{invoiceNo}</strong>
-          </div>
+          </div>*/}
           <div className="payment-row payment-grand">
             <span>Grand Total</span>
             <strong>PKR {total.toLocaleString()}</strong>

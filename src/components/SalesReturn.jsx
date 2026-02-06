@@ -109,6 +109,24 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
             return;
         }
 
+        // Check returnable quantity (sold - already returned)
+        const returnableInfo = await ipcRenderer.invoke('get-returnable-quantity', cleaned);
+        if (returnableInfo.returnable <= 0) {
+            setMessage(`⚠️ Cannot return ${cleaned}: No returnable quantity (Sold: ${returnableInfo.totalSold}, Already Returned: ${returnableInfo.totalReturned})`);
+            setDraftCode('');
+            return;
+        }
+
+        // Check if already in current return session
+        const inSessionQty = items.filter(it => it.item_code === cleaned).reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+        const effectiveReturnable = returnableInfo.returnable - inSessionQty;
+
+        if (effectiveReturnable <= 0) {
+            setMessage(`⚠️ ${cleaned}: Returnable: ${returnableInfo.returnable}, but ${inSessionQty} already in this return`);
+            setDraftCode('');
+            return;
+        }
+
         // Add item (Sales Return increases stock, so we don't strict check stock limit here, we just accept return)
         // Default price for return = Sale Rate
 
@@ -122,7 +140,10 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
                 image: found.image,
                 price: found.sale_rate || 0,
                 quantity: 1,
-                stock: found.available_stock
+                stock: found.available_stock,
+                returnable: returnableInfo.returnable,
+                totalSold: returnableInfo.totalSold,
+                totalReturned: returnableInfo.totalReturned
             }
         ]);
         setDraftCode('');
@@ -140,11 +161,31 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
 
     const updateQty = (index, val) => {
         const qty = parseFloat(val);
+        const item = items[index];
+        
+        // Calculate in-session quantity for this item code (excluding current row)
+        const inSessionQty = items.filter((it, idx) => it.item_code === item.item_code && idx !== index)
+            .reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+        
+        const maxAllowed = item.returnable - inSessionQty;
+        
+        if (!isNaN(qty) && qty > maxAllowed) {
+            setMessage(`⚠️ Cannot return ${qty} of ${item.item_code}. Max returnable: ${maxAllowed} (Sold: ${item.totalSold}, Returned: ${item.totalReturned}, In session: ${inSessionQty})`);
+            // Cap at maximum
+            setItems(prev => {
+                const copy = [...prev];
+                copy[index] = { ...copy[index], quantity: Math.max(1, maxAllowed) };
+                return copy;
+            });
+            return;
+        }
+        
         setItems(prev => {
             const copy = [...prev];
             copy[index] = { ...copy[index], quantity: isNaN(qty) ? '' : qty };
             return copy;
         });
+        setMessage('');
     };
 
     const onSave = async () => {
@@ -248,6 +289,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
                                             className="qty-field item-number"
                                             value={it.quantity}
                                             onChange={e => updateQty(idx, e.target.value)}
+                                            onFocus={() => setFocusedItem(it)}
+                                            onBlur={() => setFocusedItem(null)}
                                             style={{ width: '60px', textAlign: 'center' }}
                                         />
                                     </td>
@@ -284,7 +327,24 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
             </div>
 
             <footer className="sale-footer">
-                <div className="footer-left-group"></div>
+                <div className="footer-left-group">
+                    {focusedItem && (
+                        <>
+                            <div className="footer-stock-box">
+                                <span className="footer-box-label">Returnable</span>
+                                <strong>{focusedItem.returnable ?? 'N/A'}</strong>
+                            </div>
+                            <div className="footer-purchase-box">
+                                <span className="footer-box-label">Sold</span>
+                                <strong>{focusedItem.totalSold ?? 'N/A'}</strong>
+                            </div>
+                            <div className="footer-purchase-box">
+                                <span className="footer-box-label">Already Returned</span>
+                                <strong>{focusedItem.totalReturned ?? 'N/A'}</strong>
+                            </div>
+                        </>
+                    )}
+                </div>
                 <div className="footer-grand">
                     <span>Total Refund</span>
                     <strong>PKR {totals.grandTotal.toLocaleString()}</strong>

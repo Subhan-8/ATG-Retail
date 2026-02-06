@@ -26,6 +26,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [message, setMessage] = useState('');
   const [focusedItem, setFocusedItem] = useState(null);
   const [editingOriginalCode, setEditingOriginalCode] = useState({});
+  const [stockWarningItem, setStockWarningItem] = useState(null);
 
   const inputRef = useRef(null);
   const codeRefs = useRef({});
@@ -36,7 +37,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   useEffect(() => {
     if (saleToEdit) {
       setInvoiceNo(saleToEdit.invoice_no);
-      setSaleDate(new Date(saleToEdit.created_at || saleToEdit.sale_date));
+      // Show updated_at if exists (edited), otherwise created_at (original)
+      const displayDate = saleToEdit.updated_at || saleToEdit.created_at || saleToEdit.sale_date;
+      setSaleDate(new Date(displayDate));
       setCustomerName(saleToEdit.customer_name || '');
       setCustomerPhone(saleToEdit.customer_phone || '');
 
@@ -138,6 +141,36 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   }, [items]);
 
 
+  // Count how many of a given item_code are already in the current sale session
+  const getInSessionQty = (itemCode) => {
+    return items.filter(it => it.item_code === itemCode).reduce((sum, it) => sum + (parseInt(it.quantity) || 1), 0);
+  };
+
+  const addItemToList = (found, cleaned) => {
+    setItems(prev => [
+      ...prev,
+      {
+        product_id: found.product_id,
+        item_code: cleaned,
+        item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
+        variant_name: found.variant_name,
+        size: found.size,
+        image: found.image,
+        sale_rate: Math.round(found.sale_rate || 0),
+        product_purchase_rate: Math.round(found.purchase_rate || 0),
+        quantity: 1,
+        available_stock: found.available_stock
+      }
+    ]);
+    setDraftCode('');
+    setStockWarningItem(null);
+    setTimeout(() => {
+      const newIndex = items.length;
+      setSelectedIndex(newIndex);
+      codeRefs.current[newIndex]?.focus();
+    }, 0);
+  };
+
   const addItemByCode = async (code) => {
     const cleaned = String(code || '').trim().toUpperCase();
     if (!cleaned) return;
@@ -147,37 +180,36 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       return;
     }
 
-    // Always add new row with quantity 1 (same item = another row)
-    setItems(prev => {
-      if (found.available_stock !== null && found.available_stock !== undefined && 1 > found.available_stock) {
-        setMessage(`Only ${found.available_stock} in stock`);
-        return prev;
-      }
-      const next = [
-        ...prev,
-        {
-          product_id: found.product_id,
-          item_code: cleaned,
-          item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
-          variant_name: found.variant_name,
-          size: found.size,
-          image: found.image,
-          sale_rate: Math.round(found.sale_rate || 0),
-          product_purchase_rate: Math.round(found.purchase_rate || 0),
-          quantity: 1,
-          available_stock: found.available_stock
-        }
-      ];
-      return next;
-    });
-    setDraftCode('');
+    const inSessionQty = getInSessionQty(cleaned);
+    const availableStock = found.available_stock;
+    const effectiveRemaining = (availableStock !== null && availableStock !== undefined)
+      ? availableStock - inSessionQty
+      : null;
+
+    // If no stock remaining (considering items already added in this sale)
+    if (effectiveRemaining !== null && effectiveRemaining <= 0) {
+      setStockWarningItem({ found, cleaned, availableStock, inSessionQty });
+      setMessage(`⚠️ ${cleaned}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
+      setDraftCode('');
+      return;
+    }
+
     setMessage('');
-    // Focus the newly added row's first field (code)
-    setTimeout(() => {
-      const newIndex = items.length; // will be appended
-      setSelectedIndex(newIndex);
-      codeRefs.current[newIndex]?.focus();
-    }, 0);
+    addItemToList(found, cleaned);
+  };
+
+  // Force add despite stock warning
+  const forceAddItem = () => {
+    if (!stockWarningItem) return;
+    const { found, cleaned } = stockWarningItem;
+    setMessage(`⚠️ Added ${cleaned} despite zero stock (override)`);
+    addItemToList(found, cleaned);
+  };
+
+  const cancelStockWarning = () => {
+    setStockWarningItem(null);
+    setMessage('');
+    inputRef.current?.focus();
   };
 
   const updateQty = (index, qty) => {
@@ -487,32 +519,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const onSave = async () => {
     if (items.length === 0) { setMessage('Add at least one item'); return; }
 
-    if (saleToEdit) {
-      // Direct update without modal
-      // Using existing received payments or defaulting to just Cash total if missing?
-      // Requirement: "save it but it must not open popup window"
-      // We assume payment info stays same unless we want to edit it?
-      // User said: "when editing a sale on the right side there must be amount received weitten"
-      // We will preserve original payment method string for simplicity or reconstruct it from loaded payments
-      const paymentMethodStr = saleToEdit.payment_method;
-
-      const payload = {
-        saleDate: saleDate.toISOString().slice(0, 10),
-        invoiceNo,
-        customerName,
-        customerPhone,
-        items,
-        paymentMethod: paymentMethodStr,
-        id: saleToEdit.id
-      };
-
-      await ipcRenderer.invoke('update-sale', payload);
-      setMessage('Sale updated successfully!');
-      setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
-      return;
-    }
-
-    // Just open the modal, don't save yet
+    // Open payment modal for both new and edit
     setPaymentInvoiceNo(invoiceNo);
     setPaymentGrandTotal(totals.grandTotal);
     setPaymentModalOpen(true);
@@ -531,21 +538,33 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       paymentMethod: paymentMethodStr
     };
 
-    const res = await ipcRenderer.invoke('save-sale', payload);
-
-    if (res?.success) {
-      setPaymentModalOpen(false);
-      setMessage('Sale saved successfully');
-      setItems([]);
-      setCustomerName('');
-      setCustomerPhone('');
-      const next = await ipcRenderer.invoke('get-next-sale-invoice');
-      setInvoiceNo(next);
-      inputRef.current?.focus();
+    // Check if editing or creating new
+    if (saleToEdit) {
+      payload.id = saleToEdit.id;
+      const res = await ipcRenderer.invoke('update-sale', payload);
+      if (res?.success !== false) {
+        setPaymentModalOpen(false);
+        setMessage('Sale updated successfully!');
+        setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
+      } else {
+        setMessage(res?.error || 'Failed to update sale');
+        setPaymentModalOpen(false);
+      }
     } else {
-      setMessage(res?.error || 'Failed to save');
-      // Ideally keep modal open or show error therein, but for now just show message
-      setPaymentModalOpen(false);
+      const res = await ipcRenderer.invoke('save-sale', payload);
+      if (res?.success) {
+        setPaymentModalOpen(false);
+        setMessage('Sale saved successfully');
+        setItems([]);
+        setCustomerName('');
+        setCustomerPhone('');
+        const next = await ipcRenderer.invoke('get-next-sale-invoice');
+        setInvoiceNo(next);
+        inputRef.current?.focus();
+      } else {
+        setMessage(res?.error || 'Failed to save');
+        setPaymentModalOpen(false);
+      }
     }
   };
 
@@ -597,6 +616,21 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       </div>
 
       {message && <div className="message">{message}</div>}
+
+      {/* Stock Warning Confirmation */}
+      {stockWarningItem && (
+        <div className="stock-warning-bar">
+          <span className="stock-warning-text">
+            ⚠️ <strong>{stockWarningItem.cleaned}</strong> has <strong>{stockWarningItem.availableStock}</strong> in stock,
+            but <strong>{stockWarningItem.inSessionQty}</strong> already added to this sale.
+            No remaining stock!
+          </span>
+          <div className="stock-warning-actions">
+            <button className="btn-force-add" onClick={forceAddItem}>Add Anyway</button>
+            <button className="btn-cancel-add" onClick={cancelStockWarning}>Cancel</button>
+          </div>
+        </div>
+      )}
 
       <div className="sale-body">
         <div className="sale-table-wrap">
@@ -713,27 +747,27 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               <h4 style={{ margin: '0 0 8px 0', fontSize: '0.9rem', color: '#4b5563' }}>Received Amounts</h4>
               {Object.entries(receivedPayments).map(([method, amount]) => (
                 <div key={method} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #f3f4f6' }}>
-                  <span style={{ fontWeight: 500, fontSize: '0.85rem' }}>{method}</span>
-                  <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>PKR {amount.toLocaleString()}</span>
+                  <span style={{ fontWeight: 700, fontSize: '1.2rem' }}>{method}</span>
+                  <span style={{ fontWeight: 800, fontSize: '1.5rem' }}>PKR {amount.toLocaleString()}</span>
                 </div>
               ))}
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '2px solid #e5e7eb' }}>
                 <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Total Received</span>
-                <span style={{ fontWeight: 700, color: '#4f46e5', fontSize: '0.9rem' }}>
+                <span style={{ fontWeight: 900, color: '#4f46e5', fontSize: '1.5rem' }}>
                   PKR {Object.values(receivedPayments).reduce((a, b) => a + b, 0).toLocaleString()}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '1px dashed #e5e7eb' }}>
                 <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>Current Bill</span>
-                <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                <span style={{ fontWeight: 900, fontSize: '1.4rem' }}>
                   PKR {Math.round(totals.grandTotal).toLocaleString()}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0 0', marginTop: '6px', borderTop: '2px solid #e5e7eb' }}>
                 <span style={{ fontWeight: 700, fontSize: '1rem' }}>Balance</span>
                 <span style={{
-                  fontWeight: 800,
-                  fontSize: '1rem',
+                  fontWeight: 900,
+                  fontSize: '1.3rem',
                   color: (Math.round(totals.grandTotal) - Object.values(receivedPayments).reduce((a, b) => a + b, 0)) > 0 ? '#dc2626' : '#16a34a'
                 }}>
                   PKR {(Math.round(totals.grandTotal) - Object.values(receivedPayments).reduce((a, b) => a + b, 0)).toLocaleString()}
@@ -778,6 +812,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         open={paymentModalOpen}
         invoiceNo={paymentInvoiceNo}
         grandTotal={paymentGrandTotal}
+        existingPayments={saleToEdit && receivedPayments ? receivedPayments : null}
         onConfirm={handlePaymentConfirm}
         onCancel={handlePaymentCancel}
       />

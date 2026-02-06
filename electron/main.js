@@ -238,6 +238,13 @@ async function initDatabase() {
     );
   `);
 
+  // Add updated_at column to sales if missing
+  const salesColumns = db.exec("PRAGMA table_info(sales);");
+  const salesHasUpdatedAt = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'updated_at');
+  if (!salesHasUpdatedAt) {
+    db.run('ALTER TABLE sales ADD COLUMN updated_at DATETIME;');
+  }
+
   // Create sale_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS sale_items (
@@ -858,6 +865,71 @@ ipcMain.handle('delete-purchase-return', async (event, returnId) => {
 });
 
 // --- Sales Returns ---
+
+// Get returnable quantity for an item (sold qty - already returned qty)
+ipcMain.handle('get-returnable-quantity', async (event, itemCode) => {
+  try {
+    const cleanCode = String(itemCode).trim().toUpperCase();
+    
+    // Get total sold quantity
+    const soldStmt = db.prepare(`
+      SELECT COALESCE(SUM(quantity), 0) as total_sold 
+      FROM sale_items 
+      WHERE item_code = $code
+    `);
+    soldStmt.bind({ $code: cleanCode });
+    let totalSold = 0;
+    if (soldStmt.step()) {
+      totalSold = soldStmt.getAsObject().total_sold;
+    }
+    soldStmt.free();
+
+    // Get total already returned quantity
+    const returnedStmt = db.prepare(`
+      SELECT COALESCE(SUM(quantity), 0) as total_returned 
+      FROM sales_return_items 
+      WHERE item_code = $code
+    `);
+    returnedStmt.bind({ $code: cleanCode });
+    let totalReturned = 0;
+    if (returnedStmt.step()) {
+      totalReturned = returnedStmt.getAsObject().total_returned;
+    }
+    returnedStmt.free();
+
+    const returnable = totalSold - totalReturned;
+    return {
+      totalSold,
+      totalReturned,
+      returnable: Math.max(0, returnable)
+    };
+  } catch (error) {
+    console.error('Error getting returnable quantity:', error);
+    return { totalSold: 0, totalReturned: 0, returnable: 0 };
+  }
+});
+
+// Check if an item has been sold (exists in sale_items)
+ipcMain.handle('check-item-was-sold', async (event, itemCode) => {
+  try {
+    const stmt = db.prepare(`
+      SELECT COUNT(*) as count 
+      FROM sale_items 
+      WHERE item_code = $code
+    `);
+    stmt.bind({ $code: String(itemCode).trim().toUpperCase() });
+    let wasSold = false;
+    if (stmt.step()) {
+      const result = stmt.getAsObject();
+      wasSold = result.count > 0;
+    }
+    stmt.free();
+    return wasSold;
+  } catch (error) {
+    console.error('Error checking if item was sold:', error);
+    return false;
+  }
+});
 
 ipcMain.handle('save-sales-return', async (event, returnData) => {
   try {

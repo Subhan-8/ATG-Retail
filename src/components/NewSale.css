@@ -288,6 +288,9 @@
   width: 7ch;
   min-width: 7ch;
   max-width: 12ch;
+  font-size: 1.5rem;
+  font-weight: 1100;
+  background: #eff6ff;
 }
 
 .sale-table .qty-field {
@@ -300,6 +303,9 @@
   width: 6ch;
   min-width: 6ch;
   max-width: 6ch;
+  font-size: 1.5rem;
+  font-weight: 1100;
+  background: #fef9c3;
 }
 
 /* Qty fixed to 1 (read-only display) */
@@ -334,11 +340,19 @@
 
 .code-field {
   font-family: Consolas, Monaco, monospace;
-  font-weight: 600;
-  color: #4f46e5;
+  font-weight: 1100;
+  font-size: 1.5rem;
+  color: #1e40af;
+  background: #eff6ff;
 }
 
-.rate-field,
+.rate-field {
+  font-weight: 1100;
+  font-size: 1.5rem;
+  background: #fef9c3;
+  color: #854d0e;
+}
+
 .qty-field {
   max-width: 100%;
 }
@@ -662,4 +676,63 @@ input[type=number] {
   to {
     opacity: 1;
   }
+}
+
+/* Stock Warning Bar */
+.stock-warning-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  border-left: 4px solid #f59e0b;
+  padding: 8px 14px;
+  margin: 0;
+  gap: 12px;
+  flex-shrink: 0;
+  animation: fadeIn 0.2s;
+}
+
+.stock-warning-text {
+  font-size: 0.85rem;
+  color: #92400e;
+  flex: 1;
+}
+
+.stock-warning-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-force-add {
+  background: #dc2626;
+  color: white;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-force-add:hover {
+  background: #b91c1c;
+}
+
+.btn-cancel-add {
+  background: #e5e7eb;
+  color: #374151;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-cancel-add:hover {
+  background: #d1d5db;
 }

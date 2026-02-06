@@ -70,7 +70,9 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
               {filtered.map(s => {
                 const items = saleItems[s.id] || [];
                 const totalQty = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
-                const saleDateTime = new Date(s.created_at || s.sale_date);
+                // Show updated_at if exists (edited), otherwise created_at (original)
+                const displayDateTime = s.updated_at || s.created_at || s.sale_date;
+                const saleDateTime = new Date(displayDateTime);
                 return (
                   <tr key={s.id} onClick={() => onEditSale && onEditSale(s)} className="clickable-row">
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
