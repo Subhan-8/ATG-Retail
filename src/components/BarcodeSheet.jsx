@@ -18,7 +18,7 @@ function BarcodeSheet({ items, onClose }) {
             JsBarcode(canvas, item.item_code, {
               format: 'CODE128',
               width: 1,
-              height: 18,
+              height: 15,
               displayValue: false,
               fontSize: 12,
               margin: 0

@@ -103,6 +103,17 @@
   border-color: #d1d5db;
 }
 
+.topbar-btn-danger {
+  background: #fff;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.topbar-btn-danger:hover {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
 /* ---- Collapsible Customer Details (expandable/shrinkable) ---- */
 .customer-section {
   flex-shrink: 0;
@@ -223,7 +234,7 @@
   text-align: left;
   font-size: 0.7rem;
   font-weight: 600;
-  color: #6b7280;
+  color: black;
   border-bottom: 1px solid #e5e7eb;
   white-space: nowrap;
 }
@@ -308,6 +319,23 @@
   background: #fef9c3;
 }
 
+/* Editable description field for placeholder items */
+.sale-table .desc-field {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 0.95rem;
+  background: #fffbeb;
+  font-family: inherit;
+}
+
+.sale-table .desc-field:focus {
+  outline: none;
+  border-color: #3b82f6;
+  background: #ffffff;
+}
+
 /* Qty fixed to 1 (read-only display) */
 .sale-table .qty-fixed {
   display: inline-block;
@@ -324,10 +352,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 250px;
+  max-width: 350px;
   /* Truncate description */
-  font-size: 0.95rem;
-  color: #374151;
+  font-size: 1rem;
+  font-weight: 700;
+  color: black;
   display: block;
   /* Required for ellipsis */
 }
@@ -394,8 +423,8 @@
   gap: 6px;
   align-items: center;
   /* Fixed width for the input cell */
-  width: 350px;
-  min-width: 350px;
+  width: 120px;
+  min-width: 120px;
   flex-shrink: 0;
 }
 

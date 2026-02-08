@@ -50,8 +50,14 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const [showProfitSheet, setShowProfitSheet] = useState(false);
   const [profitSheet, setProfitSheet] = useState({ Boy: {}, Girl: {} });
   const [profitSheetStatus, setProfitSheetStatus] = useState('');
+  const [showCompanySheet, setShowCompanySheet] = useState(false);
+  const [companies, setCompanies] = useState([]);
+  const [selectedCompany, setSelectedCompany] = useState('');
+  const [newCompanyName, setNewCompanyName] = useState('');
   const fileInputRef = React.useRef(null);
   const inputRefs = React.useRef({}); // Combined refs for navigation
+  const companyDropdownRef = React.useRef(null);
+  const newCompanyInputRef = React.useRef(null);
 
   // Update sizes when category or range changes
   useEffect(() => {
@@ -116,7 +122,33 @@ function NewItemForm({ editItemData, onClearEdit }) {
       loadNextItemNo();
     }
     loadProfitSheet();
+    loadCompanies();
   }, []);
+
+  // Set first company as default when companies load (only on initial mount, not in edit mode)
+  useEffect(() => {
+    if (!editItemData && companies.length > 0 && !selectedCompany) {
+      setSelectedCompany(companies[0]);
+    }
+  }, [companies, editItemData, selectedCompany]);
+
+  // Auto-focus on company dropdown when form loads (not in edit mode)
+  useEffect(() => {
+    if (!editItemData && !showCompanySheet && companyDropdownRef.current) {
+      setTimeout(() => {
+        companyDropdownRef.current?.focus();
+      }, 200);
+    }
+  }, [editItemData, companies, showCompanySheet]);
+
+  // Auto-focus on company name input when company sheet opens
+  useEffect(() => {
+    if (showCompanySheet && newCompanyInputRef.current) {
+      setTimeout(() => {
+        newCompanyInputRef.current?.focus();
+      }, 100);
+    }
+  }, [showCompanySheet]);
 
   // Handle Edit Data Population
   useEffect(() => {
@@ -172,6 +204,19 @@ function NewItemForm({ editItemData, onClearEdit }) {
     }
   }, [editItemData]);
 
+  // Sync selectedCompany with description when editing
+  useEffect(() => {
+    if (editItemData && description) {
+      // Check if description starts with any company name
+      const matchingCompany = companies.find(comp => description.startsWith(comp));
+      if (matchingCompany) {
+        setSelectedCompany(matchingCompany);
+      } else {
+        setSelectedCompany('');
+      }
+    }
+  }, [editItemData, description, companies]);
+
   // If category is SALE, set default sale rates for S/M/L
   useEffect(() => {
     if (category === 'SALE') {
@@ -180,6 +225,35 @@ function NewItemForm({ editItemData, onClearEdit }) {
       setMarginPercentages({ S: 0, M: 0, L: 0 });
     }
   }, [category, sizes]);
+
+  const loadCompanies = async () => {
+    try {
+      const list = await ipcRenderer.invoke('get-companies');
+      setCompanies(list || []);
+    } catch (error) {
+      console.error('Failed to load companies:', error);
+    }
+  };
+
+  const saveCompany = async () => {
+    if (!newCompanyName.trim()) return;
+    try {
+      await ipcRenderer.invoke('save-company', newCompanyName.trim());
+      setNewCompanyName('');
+      await loadCompanies();
+    } catch (error) {
+      console.error('Error saving company:', error);
+    }
+  };
+
+  const deleteCompany = async (companyName) => {
+    try {
+      await ipcRenderer.invoke('delete-company', companyName);
+      await loadCompanies();
+    } catch (error) {
+      console.error('Error deleting company:', error);
+    }
+  };
 
   const loadNextItemNo = async () => {
     try {
@@ -533,20 +607,19 @@ function NewItemForm({ editItemData, onClearEdit }) {
       return;
     }
 
-    // Keep category, sizeRange, and packingQuantity from previous entry
+    // Keep category, sizeRange, packingQuantity, and selectedCompany from previous entry
     setDescription('');
+    // Keep selectedCompany as is - don't reset it
     setPurchaseRate('');
     setSaleRates({});
     setPhotoFile(null);
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
     loadNextItemNo();
-    // Focus Description field after reset
+    // Focus Company dropdown after reset
     setTimeout(() => {
-      // User requested focus on Description after restart
-      if (inputRefs.current.description) {
-        inputRefs.current.description.focus();
-        inputRefs.current.description.select();
+      if (companyDropdownRef.current) {
+        companyDropdownRef.current.focus();
       }
     }, 100);
   };
@@ -605,6 +678,14 @@ function NewItemForm({ editItemData, onClearEdit }) {
           >
             📊 Profit Sheet
           </button>
+          <button
+            type="button"
+            onClick={() => setShowCompanySheet(true)}
+            className="btn btn-secondary sm"
+            style={{ marginRight: '8px' }}
+          >
+            🏢 Companies
+          </button>
           <button type="button" onClick={handleReset} className="btn btn-secondary sm" disabled={isSubmitting}>
             {isEditing ? 'Cancel Edit' : 'Reset'}
           </button>
@@ -622,10 +703,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
             <h3 className="card-title">Basic Information</h3>
             <div className="form-grid">
               {/* Category & Range Selection */}
-              {/* Row 1: Item No & Packing Qty */}
-              <div className="form-group span-half">
-                <label>Item No</label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+              {/* Row 1: Item No & Packing Qty & Company */}
+              <div className="form-group" style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '100px 80px 1fr', gap: '12px' }}>
+                <div>
+                  <label>Item No</label>
                   <input
                     ref={el => inputRefs.current.itemNo = el}
                     type="text"
@@ -635,28 +716,49 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     onKeyDown={(e) => handleEnterKey(e, 'packing')}
                     placeholder="Auto"
                     className="form-input"
-                  // tabIndex="-1" // made focusable for navigation
                   />
-                  {/*<div className="read-only-field" style={{ minWidth: '60px', textAlign: 'center' }}>
-                    {itemNo}
-                  </div>*/}
                 </div>
-              </div>
-              <div className="form-group span-half">
-                <label>Packing Qty</label>
-                <select
-                  ref={el => inputRefs.current.packing = el}
-                  value={packingQuantity}
-                  onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
-                  onKeyDown={(e) => handleEnterKey(e, 'description')}
-                  className="form-input"
-                >
-                  {PACKING_OPTIONS
-                    .filter(qty => (category === 'SALE' ? qty === 6 : true))
-                    .map(qty => (
-                      <option key={qty} value={qty}>{qty}</option>
+                <div>
+                  <label>Packing Qty</label>
+                  <select
+                    ref={el => inputRefs.current.packing = el}
+                    value={packingQuantity}
+                    onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
+                    onKeyDown={(e) => handleEnterKey(e, 'company')}
+                    className="form-input"
+                  >
+                    {PACKING_OPTIONS
+                      .filter(qty => (category === 'SALE' ? qty === 6 : true))
+                      .map(qty => (
+                        <option key={qty} value={qty}>{qty}</option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label>Company</label>
+                  <select
+                    ref={el => {
+                      inputRefs.current.company = el;
+                      companyDropdownRef.current = el;
+                    }}
+                    value={selectedCompany}
+                    onChange={(e) => setSelectedCompany(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (selectedCompany) {
+                          setDescription(selectedCompany + ' ');
+                        }
+                        inputRefs.current.description?.focus();
+                      }
+                    }}
+                    className="form-input"
+                  >
+                    {companies.map(comp => (
+                      <option key={comp} value={comp}>{comp}</option>
                     ))}
-                </select>
+                  </select>
+                </div>
               </div>
 
               {/* Row 2: Description (Full Width) */}
@@ -1157,6 +1259,133 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   💾 Save Profit Sheet
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Company Sheet Modal */}
+      {showCompanySheet && (
+        <div
+          className="photo-modal-overlay"
+          style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+          onClick={() => setShowCompanySheet(false)}
+        >
+          <div
+            style={{
+              background: '#fff',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '600px',
+              width: '90%',
+              maxHeight: '85vh',
+              overflow: 'auto',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+              position: 'relative'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="photo-modal-close"
+              onClick={() => setShowCompanySheet(false)}
+              style={{ position: 'absolute', top: '16px', right: '16px' }}
+            >
+              ✕
+            </button>
+
+            <h3 style={{ margin: '0 0 20px 0', fontSize: '1.3rem', fontWeight: '600' }}>🏢 Company Names</h3>
+
+            {/* Add New Company */}
+            <div style={{ marginBottom: '24px', display: 'flex', gap: '8px' }}>
+              <input
+                ref={newCompanyInputRef}
+                type="text"
+                value={newCompanyName}
+                onChange={(e) => setNewCompanyName(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    await saveCompany();
+                    // Restore focus after save completes
+                    setTimeout(() => {
+                      newCompanyInputRef.current?.focus();
+                    }, 0);
+                  }
+                }}
+                placeholder="Enter new company name..."
+                style={{
+                  flex: 1,
+                  padding: '10px 12px',
+                  border: '1px solid #d1d5db',
+                  borderRadius: '6px',
+                  fontSize: '0.95rem'
+                }}
+              />
+              <button
+                onClick={saveCompany}
+                className="btn btn-primary"
+                style={{ padding: '10px 20px', whiteSpace: 'nowrap' }}
+              >
+                ➕ Add
+              </button>
+            </div>
+
+            {/* Company List */}
+            <div style={{ border: '1px solid #e0e0e0', borderRadius: '8px', overflow: 'hidden' }}>
+              <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd' }}>
+                    <th style={{ padding: '12px', textAlign: 'left', fontWeight: '600' }}>Company Name</th>
+                    <th style={{ padding: '12px', textAlign: 'center', fontWeight: '600', width: '100px' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {companies.length === 0 ? (
+                    <tr>
+                      <td colSpan="2" style={{ padding: '20px', textAlign: 'center', color: '#999' }}>
+                        No companies added yet. Add your first company above.
+                      </td>
+                    </tr>
+                  ) : (
+                    companies.map(company => (
+                      <tr key={company} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                        <td style={{ padding: '12px', fontWeight: '500', color: '#333' }}>{company}</td>
+                        <td style={{ padding: '12px', textAlign: 'center' }}>
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`Delete "${company}"?`)) {
+                                deleteCompany(company);
+                              }
+                            }}
+                            style={{
+                              background: '#ef4444',
+                              color: 'white',
+                              border: 'none',
+                              padding: '6px 12px',
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              fontSize: '0.85rem',
+                              fontWeight: '600'
+                            }}
+                          >
+                            🗑️ Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{ marginTop: '20px', textAlign: 'center' }}>
+              <button
+                onClick={() => setShowCompanySheet(false)}
+                className="btn btn-secondary"
+                style={{ padding: '10px 20px' }}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

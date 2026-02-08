@@ -217,6 +217,59 @@ async function initDatabase() {
     );
   `);
 
+  // Create companies table for storing company names
+  db.run(`
+    CREATE TABLE IF NOT EXISTS companies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // Insert default placeholder item "N" if it doesn't exist, or update if it exists
+  const existingN = db.exec("SELECT id, item_no FROM products WHERE item_no = 'N' LIMIT 1;");
+  if (existingN && existingN.length > 0 && existingN[0].values && existingN[0].values.length > 0) {
+    // N exists, update it to new structure
+    const productId = existingN[0].values[0][0];
+    
+    // Delete old variants
+    db.run('DELETE FROM product_variants WHERE product_id = ?', [productId]);
+    
+    // Update product to Zero size
+    db.run(`
+      UPDATE products 
+      SET size_range = 'Zero', sizing = 'Zero', purchase_rate = 0, sale_rate = 0, description = 'Placeholder'
+      WHERE id = ?
+    `, [productId]);
+    
+    // Insert single variant for N (just "N", no size variants)
+    db.run(`
+      INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
+      VALUES (?, 'Zero', '', 'Zero+', 0, 0)
+    `, [productId]);
+    
+    console.log('Updated existing placeholder item N to new structure');
+  } else {
+    // Create new placeholder item N with purchase rate 0 and sale rate 0
+    db.run(`
+      INSERT INTO products (item_no, description, category, size_range, purchase_rate, sale_rate, packing_quantity, sizing, created_at)
+      VALUES ('N', 'Placeholder', 'Boy F/S', 'Zero', 0, 0, 6, 'Zero', datetime('now'))
+    `);
+    
+    const productResult = db.exec("SELECT id FROM products WHERE item_no = 'N' LIMIT 1;");
+    if (productResult && productResult.length > 0 && productResult[0].values && productResult[0].values.length > 0) {
+      const productId = productResult[0].values[0][0];
+      
+      // Insert single variant for N (just "N", no size variants)
+      db.run(`
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
+        VALUES (?, 'Zero', '', 'Zero+', 0, 0)
+      `, [productId]);
+    }
+    
+    console.log('Created default placeholder item N with 0 rates');
+  }
+
   // Add item_code column to purchase_items if missing
   const piColumns = db.exec("PRAGMA table_info(purchase_items);");
   const hasItemCode = Array.isArray(piColumns) && piColumns.length > 0 && piColumns[0].values.some((row) => row[1] === 'item_code');
@@ -1345,6 +1398,41 @@ ipcMain.handle('save-profit-sheet', async (event, entries) => {
     return { success: true };
   } catch (error) {
     console.error('Error saving profit sheet:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Company handlers
+ipcMain.handle('get-companies', async () => {
+  try {
+    const result = db.exec('SELECT name FROM companies ORDER BY name ASC');
+    if (result.length === 0) return [];
+    const companies = result[0].values.map(r => r[0]);
+    return companies;
+  } catch (error) {
+    console.error('Error fetching companies:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('save-company', async (event, companyName) => {
+  try {
+    db.run('INSERT OR IGNORE INTO companies (name) VALUES ($name)', { $name: companyName });
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving company:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('delete-company', async (event, companyName) => {
+  try {
+    db.run('DELETE FROM companies WHERE name = $name', { $name: companyName });
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting company:', error);
     return { success: false, error: error.message };
   }
 });

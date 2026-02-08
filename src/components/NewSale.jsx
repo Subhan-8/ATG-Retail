@@ -45,6 +45,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
   const inputRef = useRef(null);
   const codeRefs = useRef({});
+  const descRefs = useRef({});
   const qtyRefs = useRef({});
   const rateRefs = useRef({});
   const editingOriginal = useRef({});
@@ -118,10 +119,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
   useEffect(() => {
     setTimeout(() => {
-      // Only auto-focus if not already focused on another input (like rate)
-      // modifying focus behavior to be less aggressive but still helpful
-      // User said "focus must always be on it" but checking active element is safer for edits
-      if (!document.activeElement || document.activeElement.tagName !== 'INPUT') {
+      // Auto-focus scan input when items list changes
+      // Skip if actively editing a description or rate field for placeholder N items
+      const activeEl = document.activeElement;
+      const isEditingPlaceholder = activeEl?.classList.contains('desc-field') || 
+                                    (activeEl?.classList.contains('editable-rate'));
+      
+      if (!isEditingPlaceholder) {
         inputRef.current?.focus();
       }
 
@@ -166,28 +170,45 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   };
 
   const addItemToList = (found, cleaned) => {
+    // Check if this is the special placeholder item "N"
+    const isPlaceholderN = cleaned.toUpperCase() === 'N';
+    
+    const newIndex = items.length;
+    
     setItems(prev => [
       ...prev,
       {
         product_id: found.product_id,
         item_code: cleaned,
-        item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
+        item_description: isPlaceholderN ? '' : (found.variant_name || `${found.size}+${found.description} ${found.label}`),
         variant_name: found.variant_name,
         size: found.size,
         image: found.image,
         sale_rate: Math.round(found.sale_rate || 0),
         product_purchase_rate: Math.round(found.purchase_rate || 0),
         quantity: 1,
-        available_stock: found.available_stock
+        available_stock: found.available_stock,
+        isPlaceholderN: isPlaceholderN  // Mark if this is a placeholder item
       }
     ]);
     setDraftCode('');
     setStockWarningItem(null);
-    setTimeout(() => {
-      const newIndex = items.length;
-      setSelectedIndex(newIndex);
-      codeRefs.current[newIndex]?.focus();
-    }, 0);
+    setSelectedIndex(newIndex);
+    
+    // Use requestAnimationFrame for better timing
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        // For placeholder N, focus on description field, otherwise on code field
+        if (isPlaceholderN) {
+          const descField = descRefs.current[newIndex];
+          if (descField) {
+            descField.focus();
+          }
+        } else {
+          codeRefs.current[newIndex]?.focus();
+        }
+      }, 50);
+    });
   };
 
   const addItemByCode = async (code) => {
@@ -199,18 +220,23 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       return;
     }
 
-    const inSessionQty = getInSessionQty(cleaned);
-    const availableStock = found.available_stock;
-    const effectiveRemaining = (availableStock !== null && availableStock !== undefined)
-      ? availableStock - inSessionQty
-      : null;
+    // Skip stock validation for placeholder "N" items
+    const isPlaceholderN = cleaned === 'N';
+    
+    if (!isPlaceholderN) {
+      const inSessionQty = getInSessionQty(cleaned);
+      const availableStock = found.available_stock;
+      const effectiveRemaining = (availableStock !== null && availableStock !== undefined)
+        ? availableStock - inSessionQty
+        : null;
 
-    // If no stock remaining (considering items already added in this sale)
-    if (effectiveRemaining !== null && effectiveRemaining <= 0) {
-      setStockWarningItem({ found, cleaned, availableStock, inSessionQty });
-      setMessage(`⚠️ ${cleaned}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
-      setDraftCode('');
-      return;
+      // If no stock remaining (considering items already added in this sale)
+      if (effectiveRemaining !== null && effectiveRemaining <= 0) {
+        setStockWarningItem({ found, cleaned, availableStock, inSessionQty });
+        setMessage(`⚠️ ${cleaned}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
+        setDraftCode('');
+        return;
+      }
     }
 
     setMessage('');
@@ -244,7 +270,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const updateRate = (index, rate) => {
     setItems(prev => {
       const copy = [...prev];
-      copy[index] = { ...copy[index], sale_rate: Math.max(0, parseFloat(rate) || 0) };
+      // Allow empty string during editing, otherwise parse to number
+      copy[index] = { ...copy[index], sale_rate: rate === '' ? '' : Math.max(0, parseFloat(rate) || 0) };
+      return copy;
+    });
+  };
+
+  const updateDescription = (index, desc) => {
+    setItems(prev => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], item_description: desc };
       return copy;
     });
   };
@@ -301,6 +336,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
     const currentField = e.target;
     const isCodeField = codeRefs.current[index] === currentField;
+    const isDescField = descRefs.current[index] === currentField;
     const isRateField = rateRefs.current[index] === currentField;
 
     // Handle Ctrl+D to delete item
@@ -311,15 +347,23 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       return;
     }
 
-    // Handle Enter on rate - move to scan row
-    if (e.key === 'Enter' && isRateField) {
+    // Handle Enter - move to next field or scan row
+    if (e.key === 'Enter') {
       e.preventDefault();
-      inputRef.current?.focus();
-      inputRef.current?.select();
-      return;
+      if (isDescField) {
+        // Move from description to rate
+        rateRefs.current[index]?.focus();
+        return;
+      }
+      if (isRateField) {
+        // Move from rate to scan row
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        return;
+      }
     }
 
-    // Handle Up/Down arrow navigation (Qty is fixed, skip it)
+    // Handle Up/Down arrow navigation
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       let targetIndex = index;
@@ -327,31 +371,50 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         targetIndex = Math.max(0, index - 1);
       } else if (e.key === 'ArrowDown') {
         if (index === items.length - 1) {
-          if (isCodeField || isRateField) inputRef.current?.focus();
+          inputRef.current?.focus();
           return;
         }
         targetIndex = Math.min(items.length - 1, index + 1);
       }
       if (targetIndex !== index) {
         if (isCodeField) codeRefs.current[targetIndex]?.focus();
+        else if (isDescField) descRefs.current[targetIndex]?.focus();
         else if (isRateField) rateRefs.current[targetIndex]?.focus();
       }
       return;
     }
 
-    // Left/Right: code <-> rate only (no qty field)
+    // Left/Right: code <-> description <-> rate navigation
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const cursorAtStart = currentField.selectionStart === 0;
       const cursorAtEnd = currentField.selectionStart === currentField.value.length;
-      if (e.key === 'ArrowLeft' && cursorAtStart && isRateField) {
+      
+      if (e.key === 'ArrowLeft' && cursorAtStart) {
         e.preventDefault();
-        codeRefs.current[index]?.focus();
-        return;
+        if (isRateField && item.isPlaceholderN) {
+          descRefs.current[index]?.focus();
+          return;
+        } else if (isRateField && !item.isPlaceholderN) {
+          codeRefs.current[index]?.focus();
+          return;
+        } else if (isDescField) {
+          codeRefs.current[index]?.focus();
+          return;
+        }
       }
-      if (e.key === 'ArrowRight' && cursorAtEnd && isCodeField) {
+      
+      if (e.key === 'ArrowRight' && cursorAtEnd) {
         e.preventDefault();
-        rateRefs.current[index]?.focus();
-        return;
+        if (isCodeField && item.isPlaceholderN) {
+          descRefs.current[index]?.focus();
+          return;
+        } else if (isCodeField && !item.isPlaceholderN) {
+          rateRefs.current[index]?.focus();
+          return;
+        } else if (isDescField) {
+          rateRefs.current[index]?.focus();
+          return;
+        }
       }
     }
 
@@ -527,8 +590,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   };
 
   const addFromDraft = async () => {
+    const code = String(draftCode || '').trim().toUpperCase();
+    const isN = code === 'N';
     await addItemByCode(draftCode);
-    inputRef.current?.focus();
+    // For N item, don't focus back to input - let addItemToList handle focus
+    // Add a small delay to ensure addItemToList has finished its focus operation
+    if (!isN) {
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 200);
+    }
   };
 
   const removeItem = (index) => {
@@ -746,6 +817,22 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         </div>
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
+          {items.length > 0 && (
+            <button 
+              type="button" 
+              className="topbar-btn topbar-btn-danger" 
+              onClick={() => {
+                if (window.confirm('Clear all items?')) {
+                  setItems([]);
+                  setDraftCode('');
+                  setMessage('All items cleared');
+                  setTimeout(() => setMessage(''), 2000);
+                }
+              }}
+            >
+              🗑️ Clear All
+            </button>
+          )}
           <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
@@ -796,7 +883,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                 <th>#</th>
                 <th>Code</th>
                 <th>Description</th>
-                <th>Size</th>
+                {/*<th>Size</th>*/}
                 <th>Qty</th>
                 <th className="right">Rate</th>
                 {/* <th className="right">Amount</th> */}
@@ -808,7 +895,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               {/* Draft entry row at bottom for continuous entry */}
               {items.map((it, idx) => (
                 <tr key={`${it.item_code}-${idx}`} className={focusedItem === it ? 'row-active' : ''}>
-                  <td className="center" style={{ color: '#9ca3af', fontSize: '0.8rem', width: '30px' }}>{idx + 1}</td>
+                  <td className="center" style={{ color: 'black', fontSize: '1.2rem',fontWeight: '700', width: '30px' }}>{idx + 1}</td>
                   <td>
                     <input
                       ref={el => (codeRefs.current[idx] = el)}
@@ -821,9 +908,22 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                     />
                   </td>
                   <td>
-                    <div className="desc-main" title={it.item_description}>{it.item_description}</div>
+                    {it.isPlaceholderN ? (
+                      <input
+                        ref={el => (descRefs.current[idx] = el)}
+                        className="desc-field"
+                        value={it.item_description}
+                        onChange={(e) => updateDescription(idx, e.target.value)}
+                        onKeyDown={(e) => handleItemKeyDown(e, idx)}
+                        onFocus={() => setFocusedItem(it)}
+                        onBlur={() => setFocusedItem(null)}
+                        placeholder="Enter description..."
+                      />
+                    ) : (
+                      <div className="desc-main" title={it.item_description}>{it.item_description}</div>
+                    )}
                   </td>
-                  <td><span className="badge">{it.size}</span></td>
+                  {/*<td><span className="badge">{it.size}</span></td>*/}
                   <td>
                     <span className="qty-fixed item-number">1</span>
                   </td>
@@ -833,11 +933,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                       className="rate-field right item-number"
                       type="number"
                       value={it.sale_rate}
-                      readOnly
+                      readOnly={!it.isPlaceholderN}
+                      onChange={it.isPlaceholderN ? (e) => updateRate(idx, e.target.value) : undefined}
                       onKeyDown={(e) => handleItemKeyDown(e, idx)}
                       onWheel={(e) => e.target.blur()}
                       onFocus={() => setFocusedItem(it)}
-                      onBlur={() => setFocusedItem(null)}
+                      onBlur={(e) => {
+                        setFocusedItem(null);
+                        // For placeholder N, ensure rate is a valid number when leaving field
+                        if (it.isPlaceholderN && (e.target.value === '' || isNaN(parseFloat(e.target.value)))) {
+                          updateRate(idx, '0');
+                        }
+                      }}
                     />
                   </td>
                   {/* <td className="right item-number">PKR {Math.round(it.quantity * it.sale_rate)}</td> */}
@@ -877,14 +984,21 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   } else if (e.key === 'ArrowUp' && items.length > 0) {
                     e.preventDefault();
                     codeRefs.current[items.length - 1]?.focus();
+                  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                    e.preventDefault();
+                    if (items.length > 0) {
+                      removeItem(items.length - 1);
+                      setMessage('Last item removed');
+                      setTimeout(() => setMessage(''), 2000);
+                    }
                   }
                 }}
-                placeholder="Scan or type code"
+                placeholder=""
                 className="scan-input-inline"
               />
-              <button className="btn add" onClick={addFromDraft} onMouseDown={(e) => e.preventDefault()}>Add</button>
+              {/*<button className="btn add" onClick={addFromDraft} onMouseDown={(e) => e.preventDefault()}>Add</button>*/}
             </div>
-            <span className="scan-hint">New rows keep adding below</span>
+            {/*<span className="scan-hint">New rows keep adding below</span>*/}
           </div>
         </div>
 
