@@ -3,6 +3,12 @@ const path = require('path');
 const fs = require('fs');
 const initSqlJs = require('sql.js');
 const bcrypt = require('bcryptjs');
+const nodemailer = require('nodemailer');
+const PDFDocument = require('pdfkit');
+const Store = require('electron-store');
+
+// Initialize electron-store for email settings
+const store = new Store();
 
 // Enable Chromium print preview instead of system dialog
 app.commandLine.appendSwitch('enable-print-preview');
@@ -296,6 +302,18 @@ async function initDatabase() {
   const salesHasUpdatedAt = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'updated_at');
   if (!salesHasUpdatedAt) {
     db.run('ALTER TABLE sales ADD COLUMN updated_at DATETIME;');
+  }
+
+  // Add discount column to sales if missing
+  const salesHasDiscount = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'discount');
+  if (!salesHasDiscount) {
+    db.run('ALTER TABLE sales ADD COLUMN discount REAL DEFAULT 0;');
+  }
+
+  // Add customer_phone column to sales if missing
+  const salesHasCustomerPhone = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'customer_phone');
+  if (!salesHasCustomerPhone) {
+    db.run('ALTER TABLE sales ADD COLUMN customer_phone TEXT;');
   }
 
   // Create sale_items table
@@ -1440,20 +1458,31 @@ ipcMain.handle('delete-company', async (event, companyName) => {
 // Sales utilities
 ipcMain.handle('get-next-sale-invoice', async () => {
   try {
-    const today = new Date();
-    const yyyy = today.getFullYear();
-    const mm = String(today.getMonth() + 1).padStart(2, '0');
-    const dd = String(today.getDate()).padStart(2, '0');
-    const dateStr = `${yyyy}${mm}${dd}`;
-
-    // Count existing sales for today
-    const result = db.exec('SELECT COUNT(*) as cnt FROM sales WHERE date(sale_date) = date("now")');
-    const countToday = (result.length > 0 && result[0].values.length > 0) ? (result[0].values[0][0] || 0) : 0;
-    const seq = String(countToday + 1).padStart(3, '0');
-    return `INV-${dateStr}-${seq}`;
+    // Get the maximum invoice number from all sales
+    // Try to extract numeric value from invoice_no field
+    const result = db.exec(`
+      SELECT MAX(CAST(invoice_no AS INTEGER)) as max_invoice 
+      FROM sales 
+      WHERE invoice_no GLOB '[0-9]*'
+    `);
+    
+    let maxInvoice = 0;
+    if (result.length > 0 && result[0].values.length > 0 && result[0].values[0][0] !== null) {
+      maxInvoice = result[0].values[0][0];
+    }
+    
+    // Return next sequential number
+    return String(maxInvoice + 1);
   } catch (error) {
     console.error('Error generating invoice no:', error);
-    return `INV-${Date.now()}`;
+    // Fallback: count all sales and add 1
+    try {
+      const countResult = db.exec('SELECT COUNT(*) as cnt FROM sales');
+      const totalCount = (countResult.length > 0 && countResult[0].values.length > 0) ? (countResult[0].values[0][0] || 0) : 0;
+      return String(totalCount + 1);
+    } catch (e) {
+      return '1';
+    }
   }
 });
 
@@ -1599,17 +1628,18 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
 // Save sale with items
 ipcMain.handle('save-sale', async (event, saleData) => {
   try {
-    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod } = saleData;
+    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount } = saleData;
     if (!Array.isArray(items) || items.length === 0) {
       return { success: false, error: 'No items to save' };
     }
 
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+    const discountAmount = parseFloat(discount) || 0;
 
     db.run(`
-      INSERT INTO sales (sale_date, invoice_no, customer_name, total_amount, payment_method, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', totalAmount, paymentMethod || 'Cash', notes || '']);
+      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, payment_method, notes, discount, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, paymentMethod || 'Cash', notes || '', discountAmount]);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -1640,6 +1670,42 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     insertItem.free();
 
     saveDatabase();
+    
+    // Send invoice email if enabled
+    // Enrich items with images for PDF
+    const enrichedItems = items.map(it => {
+      const item = { ...it };
+      if (it.product_id) {
+        try {
+          const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
+          productStmt.bind([it.product_id]);
+          if (productStmt.step()) {
+            const product = productStmt.getAsObject();
+            if (product.photo_path && fs.existsSync(product.photo_path)) {
+              const buffer = fs.readFileSync(product.photo_path);
+              item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+            }
+          }
+          productStmt.free();
+        } catch (e) {
+          console.error('Error loading product image for email:', e);
+        }
+      }
+      return item;
+    });
+
+    // Send email asynchronously (don't wait for it)
+    sendInvoiceEmail(saleId, {
+      invoiceNo,
+      saleDate: saleDate || new Date().toISOString().slice(0, 10),
+      customerName,
+      customerPhone,
+      paymentMethod,
+      discount: discountAmount
+    }, enrichedItems).catch(err => {
+      console.error('Failed to send invoice email:', err);
+    });
+
     return { success: true, saleId };
   } catch (error) {
     console.error('Error saving sale:', error);
@@ -1692,7 +1758,7 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
 
 ipcMain.handle('update-sale', async (event, saleData) => {
   try {
-    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod } = saleData;
+    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount } = saleData;
 
     if (!id) return { success: false, error: 'Missing sale ID' };
     if (!Array.isArray(items) || items.length === 0) {
@@ -1700,13 +1766,14 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     }
 
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+    const discountAmount = parseFloat(discount) || 0;
 
     // Update sale record
     db.run(`
       UPDATE sales 
-      SET sale_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, payment_method = ?, notes = ?, updated_at = datetime('now', 'localtime')
+      SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, payment_method = ?, notes = ?, discount = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
-    `, [saleDate, invoiceNo, customerName, totalAmount, paymentMethod, notes || '', id]);
+    `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, paymentMethod, notes || '', discountAmount, id]);
 
     // Delete existing items
     db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
@@ -1738,9 +1805,301 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     insertItem.free();
 
     saveDatabase();
+    
+    // Send updated invoice email if enabled
+    // Enrich items with images for PDF
+    const enrichedItems = items.map(it => {
+      const item = { ...it };
+      if (it.product_id) {
+        try {
+          const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
+          productStmt.bind([it.product_id]);
+          if (productStmt.step()) {
+            const product = productStmt.getAsObject();
+            if (product.photo_path && fs.existsSync(product.photo_path)) {
+              const buffer = fs.readFileSync(product.photo_path);
+              item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+            }
+          }
+          productStmt.free();
+        } catch (e) {
+          console.error('Error loading product image for email:', e);
+        }
+      }
+      return item;
+    });
+
+    // Send email asynchronously (don't wait for it)
+    sendInvoiceEmail(id, {
+      invoiceNo,
+      saleDate,
+      customerName,
+      customerPhone,
+      paymentMethod,
+      discount: discountAmount
+    }, enrichedItems).catch(err => {
+      console.error('Failed to send updated invoice email:', err);
+    });
+
     return { success: true };
   } catch (error) {
     console.error('Error updating sale:', error);
     return { success: false, error: error.message };
   }
 });
+
+// ==================== EMAIL SETTINGS HANDLERS ====================
+
+ipcMain.handle('get-email-settings', async () => {
+  try {
+    const settings = store.get('emailSettings');
+    return settings || {
+      enabled: false,
+      smtpHost: 'smtp.gmail.com',
+      smtpPort: '587',
+      smtpSecure: false,
+      smtpUser: '',
+      smtpPass: '',
+      recipientEmail: '',
+      senderName: 'Al-Touheed Garments'
+    };
+  } catch (error) {
+    console.error('Error getting email settings:', error);
+    return null;
+  }
+});
+
+ipcMain.handle('save-email-settings', async (event, settings) => {
+  try {
+    store.set('emailSettings', settings);
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving email settings:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('test-email', async (event, settings) => {
+  try {
+    const transporter = nodemailer.createTransport({
+      host: settings.smtpHost,
+      port: parseInt(settings.smtpPort),
+      secure: settings.smtpSecure,
+      auth: {
+        user: settings.smtpUser,
+        pass: settings.smtpPass
+      }
+    });
+
+    await transporter.sendMail({
+      from: `"${settings.senderName}" <${settings.smtpUser}>`,
+      to: settings.recipientEmail || settings.smtpUser,
+      subject: 'Test Email - Al-Touheed Garments',
+      text: 'This is a test email from Al-Touheed Garments billing system.',
+      html: '<p>This is a <b>test email</b> from Al-Touheed Garments billing system.</p><p>Your email settings are working correctly!</p>'
+    });
+
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending test email:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// ==================== PDF GENERATION & EMAIL SENDING ====================
+
+async function generateInvoicePDF(saleId, saleData, items) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const chunks = [];
+
+      doc.on('data', chunk => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      // Header
+      doc.fontSize(20).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
+      doc.fontSize(10).font('Helvetica').text('Invoice', { align: 'center' });
+      doc.moveDown();
+
+      // Invoice Details
+      doc.fontSize(10);
+      doc.text(`Invoice #: ${saleData.invoiceNo}`, 50, 120);
+      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleDateString()}`, 50, 135);
+      
+      if (saleData.customerName) {
+        doc.text(`Customer: ${saleData.customerName}`, 50, 150);
+        if (saleData.customerPhone) {
+          doc.text(`Phone: ${saleData.customerPhone}`, 50, 165);
+        }
+      }
+
+      // Items Table Header
+      const tableTop = saleData.customerName ? 200 : 170;
+      doc.moveDown();
+      doc.fontSize(10).font('Helvetica-Bold');
+      
+      const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
+      const lineY = tableTop - 5;
+      
+      doc.text('#', colX.no, tableTop);
+      doc.text('Code', colX.code, tableTop);
+      doc.text('Description', colX.desc, tableTop);
+      doc.text('Qty', colX.qty, tableTop);
+      doc.text('Rate', colX.rate, tableTop);
+      doc.text('Total', colX.total, tableTop);
+      
+      doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
+
+      // Items
+      doc.font('Helvetica');
+      let yPos = tableTop + 25;
+      const lineHeight = 20;
+
+      items.forEach((item, index) => {
+        // Check if we need a new page
+        if (yPos > 700) {
+          doc.addPage();
+          yPos = 50;
+        }
+
+        const total = (item.quantity || 0) * (item.sale_rate || 0);
+        
+        doc.text(`${index + 1}`, colX.no, yPos, { width: 25 });
+        doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
+        doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
+        doc.text(`${item.quantity}`, colX.qty, yPos, { width: 55 });
+        doc.text(`${item.sale_rate}`, colX.rate, yPos, { width: 65 });
+        doc.text(`${total.toFixed(0)}`, colX.total, yPos, { width: 65 });
+        
+        yPos += lineHeight;
+
+        // Add image if available
+        if (item.image && item.image.startsWith('data:image')) {
+          try {
+            // Extract base64 data
+            const base64Data = item.image.split(',')[1];
+            const imgBuffer = Buffer.from(base64Data, 'base64');
+            
+            // Check if we need a new page for image
+            if (yPos > 650) {
+              doc.addPage();
+              yPos = 50;
+            }
+            
+            doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
+            yPos += 90;
+          } catch (imgError) {
+            console.error('Error adding image to PDF:', imgError);
+          }
+        }
+      });
+
+      // Totals Section
+      yPos += 20;
+      if (yPos > 680) {
+        doc.addPage();
+        yPos = 50;
+      }
+
+      doc.moveTo(350, yPos).lineTo(550, yPos).stroke();
+      yPos += 10;
+
+      const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0);
+      const discount = parseFloat(saleData.discount) || 0;
+      const grandTotal = subtotal - discount;
+
+      doc.fontSize(11).font('Helvetica');
+      doc.text('Subtotal:', 350, yPos);
+      doc.text(`PKR ${subtotal.toFixed(0)}`, 480, yPos, { align: 'right' });
+      
+      if (discount > 0) {
+        yPos += 20;
+        doc.text('Discount:', 350, yPos);
+        doc.text(`PKR ${discount.toFixed(0)}`, 480, yPos, { align: 'right' });
+      }
+
+      yPos += 20;
+      doc.fontSize(12).font('Helvetica-Bold');
+      doc.text('Grand Total:', 350, yPos);
+      doc.text(`PKR ${grandTotal.toFixed(0)}`, 480, yPos, { align: 'right' });
+
+      if (saleData.paymentMethod) {
+        yPos += 25;
+        doc.fontSize(10).font('Helvetica');
+        doc.text(`Payment: ${saleData.paymentMethod}`, 350, yPos);
+      }
+
+      // Footer
+      doc.fontSize(9).font('Helvetica-Oblique');
+      doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
+
+      doc.end();
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+async function sendInvoiceEmail(saleId, saleData, items) {
+  try {
+    const settings = store.get('emailSettings');
+    
+    if (!settings || !settings.enabled) {
+      console.log('Email sending is disabled');
+      return { success: false, reason: 'disabled' };
+    }
+
+    if (!settings.recipientEmail) {
+      console.log('No recipient email configured');
+      return { success: false, reason: 'no-recipient' };
+    }
+
+    // Generate PDF
+    const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+    // Create transporter
+    const transporter = nodemailer.createTransport({
+      host: settings.smtpHost,
+      port: parseInt(settings.smtpPort),
+      secure: settings.smtpSecure,
+      auth: {
+        user: settings.smtpUser,
+        pass: settings.smtpPass
+      }
+    });
+
+    // Send email with PDF attachment
+    await transporter.sendMail({
+      from: `"${settings.senderName}" <${settings.smtpUser}>`,
+      to: settings.recipientEmail,
+      subject: `Invoice #${saleData.invoiceNo} - Al-Touheed Garments`,
+      text: `Please find attached invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
+      html: `
+        <div style="font-family: Arial, sans-serif; padding: 20px;">
+          <h2>Invoice #${saleData.invoiceNo}</h2>
+          <p>Date: ${new Date(saleData.saleDate).toLocaleDateString()}</p>
+          ${saleData.customerName ? `<p>Customer: ${saleData.customerName}</p>` : ''}
+          <p>Total Amount: <strong>PKR ${items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0) - (parseFloat(saleData.discount) || 0)}</strong></p>
+          <p>Please find the detailed invoice attached as PDF.</p>
+          <p style="color: #666; font-size: 12px; margin-top: 30px;">Thank you for your business!</p>
+          <p style="color: #666; font-size: 12px;">Al-Touheed Garments</p>
+        </div>
+      `,
+      attachments: [
+        {
+          filename: `Invoice-${saleData.invoiceNo}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf'
+        }
+      ]
+    });
+
+    console.log(`Invoice email sent successfully for sale #${saleId}`);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending invoice email:', error);
+    return { success: false, error: error.message };
+  }
+}

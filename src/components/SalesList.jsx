@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './SalesList.css';
 
 const { ipcRenderer } = window.require('electron');
@@ -8,6 +8,8 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
   const [saleItems, setSaleItems] = useState({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedRowRef = useRef(null);
 
   useEffect(() => { load(); }, []);
 
@@ -35,6 +37,41 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
   }, [rows, search]);
 
   const total = filtered.reduce((sum, r) => sum + (r.total_amount || 0), 0);
+
+  // Arrow key navigation
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (filtered.length === 0) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex(prev => Math.min(prev + 1, filtered.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex(prev => Math.max(prev - 1, 0));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (onEditSale && filtered[selectedIndex]) {
+          onEditSale(filtered[selectedIndex]);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [filtered, selectedIndex, onEditSale]);
+
+  // Reset selected index when filtered data changes
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [filtered.length, search]);
+
+  // Scroll selected row into view
+  useEffect(() => {
+    if (selectedRowRef.current) {
+      selectedRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [selectedIndex]);
 
   return (
     <div className="sales-list">
@@ -67,14 +104,19 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
               </tr>
             </thead>
             <tbody>
-              {filtered.map(s => {
+              {filtered.map((s, idx) => {
                 const items = saleItems[s.id] || [];
                 const totalQty = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
                 // Show updated_at if exists (edited), otherwise created_at (original)
                 const displayDateTime = s.updated_at || s.created_at || s.sale_date;
                 const saleDateTime = new Date(displayDateTime);
                 return (
-                  <tr key={s.id} onClick={() => onEditSale && onEditSale(s)} className="clickable-row">
+                  <tr 
+                    key={s.id} 
+                    ref={idx === selectedIndex ? selectedRowRef : null}
+                    onClick={() => onEditSale && onEditSale(s)} 
+                    className={`clickable-row ${idx === selectedIndex ? 'selected-row' : ''}`}
+                  >
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
                     <td>
                       {saleDateTime.toLocaleString('en-GB', {

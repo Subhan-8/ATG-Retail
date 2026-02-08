@@ -76,16 +76,30 @@
 }
 
 .payment-row span {
-  color: #6b7280;
+  color: black;
+
+  font-weight: 700;
+}
+.payment-row.payment-grand {
+  gap: 12px;
 }
 
+.payment-row.payment-grand span {
+  flex: 0 0 240px;
+  text-align: end;
+  font-size: 2rem;
+}
 .payment-row.payment-grand strong {
   font-size: 1.5rem;
   color: #111827;
+   background-color: rgb(214, 217, 255);
+  padding: 10px 12px;
+  border: 1px solid #02040a;
+  border-radius: 8px;
 }
 
 .payment-row.payment-change strong {
-  color: #059669;
+  color: black;
 }
 
 .payment-split-label {
@@ -106,17 +120,22 @@
 .payment-field-row label {
   flex: 0 0 80px;
   font-size: 0.85rem;
-  color: #6b7280;
-  font-weight: 500;
+  color: black;
+  font-weight: 700;
 }
 
 .payment-field-row input {
   flex: 1;
+  background-color: rgb(214, 217, 255);
+  max-width: 295px;
   padding: 10px 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #02040a;
   border-radius: 8px;
   font-size: 1.4rem;
+  font-weight: 700;
   box-sizing: border-box;
+  text-align: right;
+  font-style: bold;
 }
 
 .payment-field-row input:focus {
@@ -136,8 +155,26 @@
   color: #111827;
 }
 
+.payment-row.payment-change {
+  gap: 12px;
+}
+
+.payment-row.payment-change span {
+  flex: 0 0 80px;
+  font-size: 0.85rem;
+}
+
 .payment-row.payment-change strong {
-  font-size: 1.3rem;
+  flex: 1;
+  max-width: 295px;
+  font-size: 1.4rem;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid hsl(0, 0%, 0%);
+  border-radius: 8px;
+  text-align: right;
+  font-weight: 700;
+  box-sizing: border-box;
 }
 
 .payment-modal-footer {

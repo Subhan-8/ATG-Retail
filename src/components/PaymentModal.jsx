@@ -1,20 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './PaymentModal.css';
 
-const PAYMENT_METHODS = ['Cash', 'JazzCash', 'EasyPaisa'];
+const PAYMENT_METHODS_NEW = ['Cash Received'];
+const PAYMENT_METHODS_EDIT = ['Cash Received', 'JazzCash', 'EasyPaisa'];
 
-const initialAmounts = () => ({ Cash: '', JazzCash: '', EasyPaisa: '' });
+const initialAmounts = () => ({ 'Cash Received': '', JazzCash: '', EasyPaisa: '' });
 
-function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm, onCancel }) {
+function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel }) {
   const [amounts, setAmounts] = useState(initialAmounts);
   const inputRef = useRef({});
 
   const total = Math.round(grandTotal) || 0;
-  const cash = parseFloat(amounts.Cash) || 0;
+  const cash = parseFloat(amounts['Cash Received']) || 0;
   const jazzCash = parseFloat(amounts.JazzCash) || 0;
   const easyPaisa = parseFloat(amounts.EasyPaisa) || 0;
   const totalReceived = cash + jazzCash + easyPaisa;
-  const change = Math.max(0, totalReceived - total);
+  const hasInput = amounts['Cash Received'] || amounts.JazzCash || amounts.EasyPaisa;
+  const change = hasInput ? totalReceived - total : 0;
   const canConfirm = totalReceived >= total && totalReceived > 0;
 
   const updateAmount = (method, value) => {
@@ -47,7 +49,8 @@ function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm
 
   const handleConfirm = () => {
     if (!canConfirm) return;
-    const payments = PAYMENT_METHODS
+    const paymentMethods = isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW;
+    const payments = paymentMethods
       .filter(m => (parseFloat(amounts[m]) || 0) > 0)
       .map(method => ({ method, amount: parseFloat(amounts[method]) || 0 }));
     onConfirm({ payments, totalReceived, change });
@@ -68,11 +71,11 @@ function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm
             <strong>{invoiceNo}</strong>
           </div>*/}
           <div className="payment-row payment-grand">
-            <span>Grand Total</span>
-            <strong>PKR {total.toLocaleString()}</strong>
+            <span>Bill</span>
+            <strong>{total.toLocaleString()}</strong>
           </div>
-          <div className="payment-split-label">Amount per method (PKR)</div>
-          {PAYMENT_METHODS.map((method, index) => (
+          {/*<div className="payment-split-label">Amount per method (PKR)</div>}*/}
+          {(isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW).map((method, index) => (
             <div key={method} className="payment-field-row">
               <label>{method}</label>
               <input
@@ -92,7 +95,8 @@ function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm
                   }
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
-                    const nextIndex = Math.min(PAYMENT_METHODS.length - 1, index + 1);
+                    const paymentMethods = isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW;
+                    const nextIndex = Math.min(paymentMethods.length - 1, index + 1);
                     inputRef.current[nextIndex]?.focus();
                     inputRef.current[nextIndex]?.select();
                   }
@@ -101,13 +105,13 @@ function PaymentModal({ open, invoiceNo, grandTotal, existingPayments, onConfirm
               />
             </div>
           ))}
-          <div className="payment-row payment-total-received">
+          {/*<div className="payment-row payment-total-received">
             <span>Total Received</span>
-            <strong>PKR {totalReceived.toLocaleString()}</strong>
-          </div>
+            <strong>{totalReceived.toLocaleString()}</strong>
+          </div>}*/}
           <div className="payment-row payment-change">
             <span>Change</span>
-            <strong>PKR {change.toLocaleString()}</strong>
+            <strong>{change.toLocaleString()}</strong>
           </div>
         </div>
         <div className="payment-modal-footer">

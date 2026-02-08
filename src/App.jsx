@@ -13,6 +13,7 @@ import NewSale from './components/NewSale';
 import SalesList from './components/SalesList';
 import SalesReturn from './components/SalesReturn';
 import SalesReturnList from './components/SalesReturnList';
+import EmailSettings from './components/EmailSettings';
 import './App.css';
 
 function App() {
@@ -238,6 +239,15 @@ function App() {
             <span className="icon">📈</span> Sales History
           </button>*/}
 
+          <div className="nav-divider"></div>
+          
+          <button
+            className={`nav-item ${activeTab === 'email-settings' ? 'active' : ''}`}
+            onClick={() => setActiveTab('email-settings')}
+          >
+            <span className="icon">✉️</span> Email Settings
+          </button>
+
         </nav>
 
         <div className="sidebar-footer">
@@ -310,6 +320,9 @@ function App() {
             onEditReturn={handleEditSalesReturn}
             currentUser={currentUser}
           />
+        )}
+        {activeTab === 'email-settings' && (
+          <EmailSettings onBack={() => setActiveTab('new-item')} />
         )}
       </main>
     </div>

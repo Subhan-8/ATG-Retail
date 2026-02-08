@@ -42,6 +42,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [focusedItem, setFocusedItem] = useState(null);
   const [editingOriginalCode, setEditingOriginalCode] = useState({});
   const [stockWarningItem, setStockWarningItem] = useState(null);
+  const [resetKey, setResetKey] = useState(0); // Key to force input recreation
+  const [lastItemImage, setLastItemImage] = useState(null); // Track last item's image for display
+  const [discount, setDiscount] = useState(0); // Discount in rupees
+  const [isEditMode, setIsEditMode] = useState(false); // Track if currently in edit mode
 
   const inputRef = useRef(null);
   const codeRefs = useRef({});
@@ -52,6 +56,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
   useEffect(() => {
     if (saleToEdit) {
+      setIsEditMode(true);
       setInvoiceNo(saleToEdit.invoice_no);
       // Show updated_at if exists (edited), otherwise created_at (original)
       const displayDate = saleToEdit.updated_at || saleToEdit.created_at || saleToEdit.sale_date;
@@ -88,6 +93,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           };
         }));
         setItems(enriched);
+        
+        // Set last item image if items exist - always update, even if null
+        if (enriched.length > 0) {
+          const lastItem = enriched[enriched.length - 1];
+          setLastItemImage(lastItem.image || null);
+        }
       });
 
       // Parse payments
@@ -100,6 +111,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           if (type && amount) payments[type] = parseFloat(amount);
         });
         setReceivedPayments(payments);
+      }
+
+      // Load discount if exists
+      if (saleToEdit.discount !== undefined && saleToEdit.discount !== null) {
+        setDiscount(saleToEdit.discount);
       }
     } else {
       const loadInvoice = async () => {
@@ -140,7 +156,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     }, 100);
   }, [items.length]); // Only run when item count changes (added/removed)
 
-  // Global Ctrl+S and Ctrl+P listener
+  // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+E listener
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
@@ -151,17 +167,31 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         e.preventDefault();
         onPrint();
       }
+      if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        onViewSalesList();
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        if (isEditMode) {
+          // Cancel edit and go to new sale
+          setIsEditMode(false);
+          resetFormState();
+        }
+      }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [items, invoiceNo, customerName, saleDate, receivedPayments]); // Dependencies needed for onSave closure context
+  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit]); // Dependencies needed for onSave closure context
 
   const totals = useMemo(() => {
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
     const totalQty = items.reduce((s, it) => s + it.quantity, 0);
-    return { subTotal: sub, grandTotal: sub, totalQty };
-  }, [items]);
+    const discountAmount = parseFloat(discount) || 0;
+    const grand = Math.max(0, sub - discountAmount); // Ensure grand total doesn't go negative
+    return { subTotal: sub, grandTotal: grand, totalQty, discount: discountAmount };
+  }, [items, discount]);
 
 
   // Count how many of a given item_code are already in the current sale session
@@ -191,6 +221,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         isPlaceholderN: isPlaceholderN  // Mark if this is a placeholder item
       }
     ]);
+    
+    // Update last item image - always update, even if null
+    setLastItemImage(found.image || null);
+    
     setDraftCode('');
     setStockWarningItem(null);
     setSelectedIndex(newIndex);
@@ -603,7 +637,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   };
 
   const removeItem = (index) => {
-    setItems(prev => prev.filter((_, i) => i !== index));
+    setItems(prev => {
+      const newItems = prev.filter((_, i) => i !== index);
+      // Update last item image if items remain
+      if (newItems.length > 0) {
+        const lastItem = newItems[newItems.length - 1];
+        setLastItemImage(lastItem.image || null);
+      } else {
+        setLastItemImage(null);
+      }
+      return newItems;
+    });
   };
 
   const onSave = async () => {
@@ -636,11 +680,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       customerName,
       customerPhone,
       items,
-      paymentMethod: paymentMethodStr
+      paymentMethod: paymentMethodStr,
+      discount: parseFloat(discount) || 0
     };
 
     // Check if editing or creating new
-    if (saleToEdit) {
+    if (isEditMode && saleToEdit) {
       payload.id = saleToEdit.id;
       const res = await ipcRenderer.invoke('update-sale', payload);
       if (res?.success !== false) {
@@ -648,10 +693,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         if (isPrintMode) {
           // Print after save
           printReceipt(paymentData);
-        } else {
-          setMessage('Sale updated successfully!');
-          setTimeout(() => onSaveSuccess && onSaveSuccess(), 1000);
         }
+        setMessage('Sale updated successfully!');
+        // Go to new sale after saving edit
+        setIsEditMode(false);
+        setTimeout(() => {
+          resetFormState();
+        }, 500);
       } else {
         setMessage(res?.error || 'Failed to update sale');
         setPaymentModalOpen(false);
@@ -668,12 +716,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             setItems([]);
             setCustomerName('');
             setCustomerPhone('');
+            setLastItemImage(null);
+            setDiscount(0);
           }, 500);
         } else {
           setMessage('Sale saved successfully');
           setItems([]);
           setCustomerName('');
           setCustomerPhone('');
+          setLastItemImage(null);
+          setDiscount(0);
         }
         const next = await ipcRenderer.invoke('get-next-sale-invoice');
         setInvoiceNo(next);
@@ -797,11 +849,77 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     setPaymentModalOpen(false);
   };
 
+  const resetFormState = async () => {
+    // Load new invoice number
+    const inv = await ipcRenderer.invoke('get-next-sale-invoice');
+    setInvoiceNo(inv);
+    
+    // Reset all state to initial values
+    setSaleDate(new Date());
+    setCustomerName('');
+    setCustomerPhone('');
+    setItems([]);
+    setReceivedPayments(null);
+    setSelectedIndex(null);
+    setDraftCode('');
+    setMessage('Form reset successfully');
+    setFocusedItem(null);
+    setStockWarningItem(null);
+    setCustomerDetailsOpen(false);
+    setLastItemImage(null);
+    setDiscount(0);
+    editingOriginal.current = {};
+    
+    // Increment reset key to force input recreation
+    setResetKey(prev => prev + 1);
+    
+    // Clear the message after 2 seconds
+    setTimeout(() => setMessage(''), 2000);
+    
+    // Multiple attempts to ensure focus works
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+      }
+    }, 0);
+    
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.click();
+      }
+    });
+    
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.select();
+      }
+    }, 100);
+    
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+      }
+    }, 300);
+  };
+
+  const handleResetOrCancel = () => {
+    if (saleToEdit) {
+      // Cancel edit mode - exit back to list
+      onExit();
+    } else {
+      // Reset form for new sale
+      if (window.confirm('Reset the form and clear all items?')) {
+        resetFormState();
+      }
+    }
+  };
+
   return (
     <div className="sale-page">
       <div className="sale-topbar">
         <div className="topbar-left">
-          <span className="topbar-title">New Sale</span>
           <span className="topbar-inv">Invoice: <strong>{invoiceNo}</strong></span>
           <span className="topbar-dt">
             {saleDate.toLocaleString('en-GB', {
@@ -814,25 +932,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               hour12: true
             }).toUpperCase()}
           </span>
+          <span className="topbar-title">New Sale</span>
         </div>
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
-          {items.length > 0 && (
-            <button 
-              type="button" 
-              className="topbar-btn topbar-btn-danger" 
-              onClick={() => {
-                if (window.confirm('Clear all items?')) {
-                  setItems([]);
-                  setDraftCode('');
-                  setMessage('All items cleared');
-                  setTimeout(() => setMessage(''), 2000);
-                }
-              }}
-            >
-              🗑️ Clear All
-            </button>
-          )}
+          {/*<button 
+            type="button" 
+            className="topbar-btn topbar-btn-secondary" 
+            onClick={handleResetOrCancel}
+          >
+            {saleToEdit ? 'Cancel' : 'Reset'}
+          </button>*/}
           <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
@@ -974,9 +1084,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           <div className="scan-entry">
             <div className="scan-cell">
               <input
+                key={`scan-input-${resetKey}`}
                 ref={inputRef}
+                type="text"
+                autoFocus
+                tabIndex={0}
                 value={draftCode}
                 onChange={(e) => setDraftCode(e.target.value)}
+                onClick={(e) => {
+                  e.target.focus();
+                  e.target.select();
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -1051,6 +1169,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             </div>
           </div>
         )}
+        
+        {/* Last Item Image Panel */}
+        {lastItemImage && (
+          <div className="last-item-image-panel">
+            <h4 className="image-panel-title">Last Item</h4>
+            <img 
+              src={lastItemImage} 
+              alt="Last Item" 
+              className="last-item-full-image"
+            />
+          </div>
+        )}
       </div>
 
       <footer className="sale-footer">
@@ -1066,7 +1196,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         </div>
         <div className="footer-subtotal">
           <span>Subtotal</span>
-          <span>PKR {Math.round(totals.subTotal).toLocaleString()}</span>
+          <span>{Math.round(totals.subTotal).toLocaleString()}</span>
+        </div>
+        <div className="footer-discount">
+          <span>Discount</span>
+          <input 
+            type="number" 
+            className="discount-input"
+            value={discount}
+            onChange={(e) => setDiscount(e.target.value)}
+            placeholder="0"
+            min="0"
+          />
         </div>
         <div className="footer-total-qty">
           <span>Total Qty</span>
@@ -1074,15 +1215,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         </div>
         <div className="footer-grand">
           <span>Grand Total</span>
-          <strong>PKR {Math.round(totals.grandTotal).toLocaleString()}</strong>
+          <strong>{Math.round(totals.grandTotal).toLocaleString()}</strong>
         </div>
       </footer>
 
       <PaymentModal
         open={paymentModalOpen}
         invoiceNo={paymentInvoiceNo}
-        grandTotal={paymentGrandTotal}
-        existingPayments={saleToEdit && receivedPayments ? receivedPayments : null}
+        grandTotal={totals.grandTotal}
+        isEditMode={isEditMode}
+        existingPayments={isEditMode && receivedPayments ? receivedPayments : null}
         onConfirm={handlePaymentConfirm}
         onCancel={handlePaymentCancel}
       />

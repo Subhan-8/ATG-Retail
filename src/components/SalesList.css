@@ -93,6 +93,15 @@
   background: #e0e7ff !important;
 }
 
+.selected-row {
+  background: #c7d2fe !important;
+}
+
+.selected-row td {
+  background: #c7d2fe !important;
+  border-color: #4f46e5;
+}
+
 .font-bold {
   font-weight: 700;
   color: #4f46e5;
