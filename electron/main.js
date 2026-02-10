@@ -316,6 +316,25 @@ async function initDatabase() {
     db.run('ALTER TABLE sales ADD COLUMN customer_phone TEXT;');
   }
 
+  // Add total_quantity column to sales if missing
+  const salesHasTotalQty = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'total_quantity');
+  if (!salesHasTotalQty) {
+    db.run('ALTER TABLE sales ADD COLUMN total_quantity INTEGER DEFAULT 0;');
+    // Backfill existing sales with calculated quantities
+    try {
+      db.run(`
+        UPDATE sales 
+        SET total_quantity = (
+          SELECT COALESCE(SUM(quantity), 0) 
+          FROM sale_items 
+          WHERE sale_items.sale_id = sales.id
+        )
+      `);
+    } catch (e) {
+      console.error('Error backfilling total_quantity:', e);
+    }
+  }
+
   // Create sale_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS sale_items (
@@ -1634,12 +1653,13 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     }
 
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+    const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
     const discountAmount = parseFloat(discount) || 0;
 
     db.run(`
-      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, payment_method, notes, discount, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, paymentMethod || 'Cash', notes || '', discountAmount]);
+      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount]);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -1766,14 +1786,15 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     }
 
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+    const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
     const discountAmount = parseFloat(discount) || 0;
 
     // Update sale record
     db.run(`
       UPDATE sales 
-      SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, payment_method = ?, notes = ?, discount = ?, updated_at = datetime('now', 'localtime')
+      SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, total_quantity = ?, payment_method = ?, notes = ?, discount = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
-    `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, paymentMethod, notes || '', discountAmount, id]);
+    `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, id]);
 
     // Delete existing items
     db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);

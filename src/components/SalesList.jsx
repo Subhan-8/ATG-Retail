@@ -5,7 +5,6 @@ const { ipcRenderer } = window.require('electron');
 
 function SalesList({ onEditSale, onNewSale, onExit }) {
   const [rows, setRows] = useState([]);
-  const [saleItems, setSaleItems] = useState({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -17,14 +16,6 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
     setLoading(true);
     const data = await ipcRenderer.invoke('get-all-sales');
     setRows(data || []);
-
-    // Load items for each sale to calculate quantities
-    const itemsData = {};
-    for (const sale of data || []) {
-      const items = await ipcRenderer.invoke('get-sale-items', sale.id);
-      itemsData[sale.id] = items;
-    }
-    setSaleItems(itemsData);
     setLoading(false);
   };
 
@@ -105,8 +96,7 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
             </thead>
             <tbody>
               {filtered.map((s, idx) => {
-                const items = saleItems[s.id] || [];
-                const totalQty = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+                const totalQty = s.total_quantity || 0;
                 // Show updated_at if exists (edited), otherwise created_at (original)
                 const displayDateTime = s.updated_at || s.created_at || s.sale_date;
                 const saleDateTime = new Date(displayDateTime);
@@ -136,10 +126,7 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
               })}
               <tr style={{ borderTop: '2px solid #e5e7eb', background: '#f8fafc' }}>
                 <td colSpan={2} className="right-text"><strong>Total Sales</strong></td>
-                <td className="center-text"><strong>{filtered.reduce((sum, s) => {
-                  const items = saleItems[s.id] || [];
-                  return sum + items.reduce((itemSum, item) => itemSum + (item.quantity || 0), 0);
-                }, 0)}</strong></td>
+                <td className="center-text"><strong>{filtered.reduce((sum, s) => sum + (s.total_quantity || 0), 0)}</strong></td>
                 <td className="right-text"><strong>PKR {Math.round(total).toLocaleString()}</strong></td>
               </tr>
             </tbody>

@@ -39,8 +39,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   // Bottom draft row for continuous entry
   const [draftCode, setDraftCode] = useState('');
   const [message, setMessage] = useState('');
-  const [focusedItem, setFocusedItem] = useState(null);
-  const [editingOriginalCode, setEditingOriginalCode] = useState({});
+  const [focusedItemIndex, setFocusedItemIndex] = useState(null);
   const [stockWarningItem, setStockWarningItem] = useState(null);
   const [resetKey, setResetKey] = useState(0); // Key to force input recreation
   const [lastItemImage, setLastItemImage] = useState(null); // Track last item's image for display
@@ -280,9 +279,43 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   // Force add despite stock warning
   const forceAddItem = () => {
     if (!stockWarningItem) return;
-    const { found, cleaned } = stockWarningItem;
-    setMessage(`⚠️ Added ${cleaned} despite zero stock (override)`);
-    addItemToList(found, cleaned);
+    const { found, cleaned, itemIndex } = stockWarningItem;
+    
+    if (itemIndex !== undefined && itemIndex !== null) {
+      // Force updating an existing item
+      setMessage(`⚠️ Updated to ${cleaned} despite zero stock (override)`);
+      const currentSaleRate = items[itemIndex].sale_rate;
+      setItems(prev => {
+        const copy = [...prev];
+        copy[itemIndex] = {
+          ...copy[itemIndex],
+          item_code: cleaned,
+          product_id: found.product_id,
+          item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
+          variant_name: found.variant_name,
+          size: found.size,
+          image: found.image,
+          sale_rate: currentSaleRate,
+          product_purchase_rate: Math.round(found.purchase_rate || 0),
+          available_stock: found.available_stock
+        };
+        return copy;
+      });
+      
+      // Update last item image if this is the last item
+      if (itemIndex === items.length - 1) {
+        setLastItemImage(found.image || null);
+      }
+      
+      // Clear editing state
+      delete editingOriginal.current[itemIndex];
+    } else {
+      // Force adding a new item
+      setMessage(`⚠️ Added ${cleaned} despite zero stock (override)`);
+      addItemToList(found, cleaned);
+    }
+    
+    setStockWarningItem(null);
   };
 
   const cancelStockWarning = () => {
@@ -314,6 +347,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     setItems(prev => {
       const copy = [...prev];
       copy[index] = { ...copy[index], item_description: desc };
+      return copy;
+    });
+  };
+
+  const updateItemCode = (index, code) => {
+    setItems(prev => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], item_code: code };
       return copy;
     });
   };
@@ -384,6 +425,15 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     // Handle Enter - move to next field or scan row
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (isCodeField) {
+        // Validate and lookup the code, then move to draft row
+        validateAndLookupCode(index);
+        setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 100);
+        return;
+      }
       if (isDescField) {
         // Move from description to rate
         rateRefs.current[index]?.focus();
@@ -457,28 +507,65 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
   const validateAndLookupCode = async (index) => {
     const currentCode = items[index].item_code.trim().toUpperCase();
-    const originalCode = editingOriginalCode[index];
+    const originalItem = editingOriginal.current[index];
 
     if (!currentCode) {
       setMessage('Item code cannot be empty');
-      if (originalCode) {
-        // Revert to original code
+      if (originalItem) {
+        // Revert to original item
         setItems(prev => {
           const copy = [...prev];
-          copy[index] = { ...copy[index], item_code: originalCode };
+          copy[index] = originalItem;
           return copy;
         });
       }
-      // Clear editing state but keep focus
-      delete editingOriginalCode[index];
-      setEditingOriginalCode({ ...editingOriginalCode });
+      // Clear editing state
+      delete editingOriginal.current[index];
+      return;
+    }
+
+    // If code hasn't changed, just clear editing state
+    if (originalItem && currentCode === originalItem.item_code) {
+      delete editingOriginal.current[index];
       return;
     }
 
     try {
       const found = await ipcRenderer.invoke('find-item-by-code', currentCode);
       if (found) {
-        // Update item with new data
+        // Check stock including items already in session (excluding current item being edited)
+        const inSessionQty = items.reduce((sum, it, idx) => {
+          if (idx !== index && it.item_code === currentCode) {
+            return sum + (parseFloat(it.quantity) || 0);
+          }
+          return sum;
+        }, 0);
+        
+        const availableStock = found.available_stock;
+        const effectiveRemaining = (availableStock !== null && availableStock !== undefined)
+          ? availableStock - inSessionQty
+          : null;
+
+        // If no stock remaining (considering items already added in this sale), prevent the change
+        if (effectiveRemaining !== null && effectiveRemaining <= 0) {
+          // Revert to original item code
+          if (originalItem) {
+            setItems(prev => {
+              const copy = [...prev];
+              copy[index] = { ...copy[index], item_code: originalItem.item_code };
+              return copy;
+            });
+          }
+          
+          setStockWarningItem({ found, cleaned: currentCode, availableStock, inSessionQty, itemIndex: index });
+          setMessage(`⚠️ ${currentCode}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
+          return;
+        }
+
+        setMessage('');
+
+        // Update item with new data, but keep the current sale_rate if user had edited it
+        const currentSaleRate = items[index].sale_rate;
         setItems(prev => {
           const copy = [...prev];
           copy[index] = {
@@ -489,16 +576,21 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             variant_name: found.variant_name,
             size: found.size,
             image: found.image,
-            sale_rate: Math.round(found.sale_rate || 0),
+            // Keep current rate if it was manually changed, otherwise use found rate
+            sale_rate: currentSaleRate,
             product_purchase_rate: Math.round(found.purchase_rate || 0),
             available_stock: found.available_stock
           };
           return copy;
         });
 
-        // Clear editing state and move to draft row for new item
-        delete editingOriginalCode[index];
-        setEditingOriginalCode({ ...editingOriginalCode });
+        // Update last item image if this is the last item
+        if (index === items.length - 1) {
+          setLastItemImage(found.image || null);
+        }
+
+        // Clear editing state
+        delete editingOriginal.current[index];
         setMessage('');
 
         // Move to draft row for next entry
@@ -507,19 +599,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           inputRef.current?.select();
         }, 0);
       } else {
-        // Item not found - revert to original code
-        setMessage(`Item ${currentCode} not found`);
+        // Item not found - revert to original item
+        setMessage(`Item ${currentCode} not found - reverted to original`);
 
-        // Revert to the previous/original item code
-        setItems(prev => {
-          const copy = [...prev];
-          copy[index] = { ...copy[index], item_code: originalCode || '' };
-          return copy;
-        });
+        // Revert to the complete original item
+        if (originalItem) {
+          setItems(prev => {
+            const copy = [...prev];
+            copy[index] = originalItem;
+            return copy;
+          });
+        }
 
         // Clear editing state
-        delete editingOriginalCode[index];
-        setEditingOriginalCode({ ...editingOriginalCode });
+        delete editingOriginal.current[index];
 
         // Keep focus on code field for retry
         setTimeout(() => {
@@ -539,17 +632,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       });
 
       // Clear editing state
-      delete editingOriginalCode[index];
-      setEditingOriginalCode({ ...editingOriginalCode });
+      delete editingOriginal.current[index];
     }
   };
 
   const handleCodeFieldFocus = (index, item) => {
-    // Store original code when starting to edit (only if not already editing)
-    if (editingOriginalCode[index] === undefined) {
-      setEditingOriginalCode(prev => ({ ...prev, [index]: item.item_code }));
+    // Store original item when starting to edit (only if not already editing)
+    if (!editingOriginal.current[index]) {
+      editingOriginal.current[index] = { ...item };
     }
-    setFocusedItem(item);
+    setFocusedItemIndex(index);
 
     // Select all text
     setTimeout(() => {
@@ -561,21 +653,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     if (e?.relatedTarget?.tagName === 'BUTTON') return;
 
     const currentCode = items[index]?.item_code;
-    const originalCode = editingOriginalCode[index];
+    const originalItem = editingOriginal.current[index];
 
-    if (currentCode === originalCode) {
-      delete editingOriginalCode[index];
-      setEditingOriginalCode({ ...editingOriginalCode });
+    if (originalItem && currentCode === originalItem.item_code) {
+      delete editingOriginal.current[index];
     }
 
     // ✅ only clear if focus really moved away
     if (document.activeElement !== codeRefs.current[index]) {
-      setFocusedItem(null);
+      setFocusedItemIndex(null);
     }
   };
 
   const handleQtyFieldFocus = (index, item) => {
-    setFocusedItem(item);
+    setFocusedItemIndex(index);
     // Select all text in quantity field
     setTimeout(() => {
       qtyRefs.current[index]?.select();
@@ -611,7 +702,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       return copy;
     });
 
-    setFocusedItem(null);
+    setFocusedItemIndex(null);
   };
 
 
@@ -863,7 +954,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     setSelectedIndex(null);
     setDraftCode('');
     setMessage('Form reset successfully');
-    setFocusedItem(null);
+    setFocusedItemIndex(null);
     setStockWarningItem(null);
     setCustomerDetailsOpen(false);
     setLastItemImage(null);
@@ -1004,17 +1095,50 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             <tbody>
               {/* Draft entry row at bottom for continuous entry */}
               {items.map((it, idx) => (
-                <tr key={`${it.item_code}-${idx}`} className={focusedItem === it ? 'row-active' : ''}>
+                <tr key={idx} className={focusedItemIndex === idx ? 'row-active' : ''}>
                   <td className="center" style={{ color: 'black', fontSize: '1.2rem',fontWeight: '700', width: '30px' }}>{idx + 1}</td>
                   <td>
                     <input
                       ref={el => (codeRefs.current[idx] = el)}
                       className="code-field mono item-number"
                       value={it.item_code}
-                      readOnly
+                      onChange={(e) => updateItemCode(idx, e.target.value.toUpperCase())}
                       onKeyDown={(e) => handleItemKeyDown(e, idx)}
-                      onFocus={() => setFocusedItem(it)}
-                      onBlur={() => setFocusedItem(null)}
+                      onFocus={(e) => {
+                        setFocusedItemIndex(idx);
+                        if (!editingOriginal.current[idx]) {
+                          // Store the complete original item (only in ref, no state update)
+                          editingOriginal.current[idx] = { ...it };
+                        }
+                        // Don't select immediately to allow typing
+                        setTimeout(() => {
+                          if (document.activeElement === e.target) {
+                            e.target.select();
+                          }
+                        }, 0);
+                      }}
+                      onBlur={(e) => {
+                        // Only validate if focus is moving outside, not to another field in the row
+                        const relatedTarget = e.relatedTarget;
+                        const isFocusStayingInTable = relatedTarget && 
+                          (relatedTarget.classList.contains('code-field') ||
+                           relatedTarget.classList.contains('desc-field') ||
+                           relatedTarget.classList.contains('rate-field') ||
+                           relatedTarget.classList.contains('btn-icon'));
+                        
+                        // Only clear focused item if leaving the row completely
+                        if (!isFocusStayingInTable) {
+                          setFocusedItemIndex(null);
+                        }
+                        
+                        // Delay validation slightly to allow state updates
+                        setTimeout(() => {
+                          if (!isFocusStayingInTable || !document.activeElement || 
+                              !document.activeElement.closest('tr')) {
+                            validateAndLookupCode(idx);
+                          }
+                        }, 50);
+                      }}
                     />
                   </td>
                   <td>
@@ -1025,8 +1149,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                         value={it.item_description}
                         onChange={(e) => updateDescription(idx, e.target.value)}
                         onKeyDown={(e) => handleItemKeyDown(e, idx)}
-                        onFocus={() => setFocusedItem(it)}
-                        onBlur={() => setFocusedItem(null)}
+                        onFocus={() => setFocusedItemIndex(idx)}
+                        onBlur={(e) => {
+                          const relatedTarget = e.relatedTarget;
+                          const isFocusStayingInTable = relatedTarget && 
+                            (relatedTarget.classList.contains('code-field') ||
+                             relatedTarget.classList.contains('desc-field') ||
+                             relatedTarget.classList.contains('rate-field') ||
+                             relatedTarget.classList.contains('btn-icon'));
+                          if (!isFocusStayingInTable) {
+                            setFocusedItemIndex(null);
+                          }
+                        }}
                         placeholder="Enter description..."
                       />
                     ) : (
@@ -1040,18 +1174,28 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   <td className="right">
                     <input
                       ref={el => (rateRefs.current[idx] = el)}
-                      className="rate-field right item-number"
+                      className="rate-field right item-number editable-rate"
                       type="number"
                       value={it.sale_rate}
-                      readOnly={!it.isPlaceholderN}
-                      onChange={it.isPlaceholderN ? (e) => updateRate(idx, e.target.value) : undefined}
+                      onChange={(e) => updateRate(idx, e.target.value)}
                       onKeyDown={(e) => handleItemKeyDown(e, idx)}
                       onWheel={(e) => e.target.blur()}
-                      onFocus={() => setFocusedItem(it)}
+                      onFocus={(e) => {
+                        setFocusedItemIndex(idx);
+                        e.target.select();
+                      }}
                       onBlur={(e) => {
-                        setFocusedItem(null);
-                        // For placeholder N, ensure rate is a valid number when leaving field
-                        if (it.isPlaceholderN && (e.target.value === '' || isNaN(parseFloat(e.target.value)))) {
+                        const relatedTarget = e.relatedTarget;
+                        const isFocusStayingInTable = relatedTarget && 
+                          (relatedTarget.classList.contains('code-field') ||
+                           relatedTarget.classList.contains('desc-field') ||
+                           relatedTarget.classList.contains('rate-field') ||
+                           relatedTarget.classList.contains('btn-icon'));
+                        if (!isFocusStayingInTable) {
+                          setFocusedItemIndex(null);
+                        }
+                        // Ensure rate is a valid number when leaving field
+                        if (e.target.value === '' || isNaN(parseFloat(e.target.value))) {
                           updateRate(idx, '0');
                         }
                       }}
@@ -1187,11 +1331,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         <div className="footer-left-group">
           <div className="footer-stock-box">
             <span className="footer-box-label">Stock</span>
-            {focusedItem ? <strong>{focusedItem.available_stock ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
+            {focusedItemIndex !== null && items[focusedItemIndex] ? <strong>{items[focusedItemIndex].available_stock ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
           </div>
           <div className="footer-purchase-box">
             <span className="footer-box-label">Purchase</span>
-            {focusedItem ? <strong>PKR {focusedItem.product_purchase_rate ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
+            {focusedItemIndex !== null && items[focusedItemIndex] ? <strong>PKR {items[focusedItemIndex].product_purchase_rate ?? 'N/A'}</strong> : <span className="footer-placeholder">—</span>}
           </div>
         </div>
         <div className="footer-subtotal">
