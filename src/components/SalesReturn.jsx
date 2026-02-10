@@ -85,6 +85,18 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
     // Global Ctrl+S
     useEffect(() => {
         const handleGlobalKeyDown = (e) => {
+            // ESC key to exit (or close modals if open)
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                // Close image modal if open, otherwise exit
+                if (showImageModal) {
+                    setShowImageModal(false);
+                } else {
+                    onExit();
+                }
+                return;
+            }
+            
             if (e.ctrlKey && e.key.toLowerCase() === 's') {
                 e.preventDefault();
                 onSave();
@@ -92,7 +104,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
         };
         window.addEventListener('keydown', handleGlobalKeyDown);
         return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-    }, [items, originalInvoiceNo, customerName]);
+    }, [items, originalInvoiceNo, customerName, showImageModal]);
 
     const totals = useMemo(() => {
         const sub = items.reduce((s, it) => s + (it.quantity * it.price), 0);

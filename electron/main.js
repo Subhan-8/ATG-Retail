@@ -1751,21 +1751,52 @@ ipcMain.handle('get-all-sales', async () => {
 ipcMain.handle('get-sale-items', async (event, saleId) => {
   try {
     const stmt = db.prepare(`
-      SELECT si.*, p.photo_path 
+      SELECT 
+        si.*,
+        p.photo_path,
+        p.id as current_product_id,
+        p.size as current_size,
+        p.available_stock as current_stock,
+        p.variant_name as current_variant_name,
+        p.description as current_description,
+        p.label as current_label,
+        p.purchase_rate as current_purchase_rate,
+        p.sale_rate as current_sale_rate
       FROM sale_items si 
-      LEFT JOIN products p ON si.product_id = p.id
+      LEFT JOIN products p ON si.item_code = p.item_code
       WHERE si.sale_id = $id 
       ORDER BY si.id
     `);
-    const out = []; stmt.bind({ $id: saleId });
+    const out = []; 
+    stmt.bind({ $id: saleId });
     while (stmt.step()) {
       const item = stmt.getAsObject();
+      
+      // Handle item image
       if (item.photo_path && fs.existsSync(item.photo_path)) {
         try {
           const buffer = fs.readFileSync(item.photo_path);
           item.image = `data:image/png;base64,${buffer.toString('base64')}`;
-        } catch (e) { console.error('Error reading sale item photo', e); }
+        } catch (e) { 
+          console.error('Error reading sale item photo', e); 
+        }
       }
+      
+      // Check if this is a placeholder N item
+      const isPlaceholderN = item.item_code.toUpperCase() === 'N';
+      
+      // Merge current product details if available and not placeholder
+      if (!isPlaceholderN && item.current_product_id) {
+        item.product_id = item.current_product_id;
+        item.size = item.current_size;
+        item.available_stock = item.current_stock;
+        item.product_purchase_rate = item.current_purchase_rate;
+        item.current_description_formatted = item.current_variant_name || 
+          `${item.current_size}+${item.current_description} ${item.current_label}`;
+      }
+      
+      item.isPlaceholderN = isPlaceholderN;
+      
       out.push(item);
     }
     stmt.free();

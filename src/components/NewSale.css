@@ -334,18 +334,54 @@
 /* Editable description field for placeholder items */
 .sale-table .desc-field {
   width: 100%;
-  padding: 4px 8px;
-  border: 1px solid #d1d5db;
-  border-radius: 4px;
-  font-size: 0.95rem;
-  background: #fffbeb;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: black;
+  background: transparent;
   font-family: inherit;
 }
 
 .sale-table .desc-field:focus {
-  outline: none;
-  border-color: #3b82f6;
+  outline: 1px solid #3b82f6;
+  outline-offset: -1px;
   background: #ffffff;
+}
+
+/* Autocomplete dropdown for company suggestions */
+.autocomplete-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  max-height: 200px;
+  overflow-y: auto;
+  z-index: 1000;
+  margin-top: 2px;
+}
+
+.suggestion-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 0.95rem;
+  color: #374151;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.suggestion-item:last-child {
+  border-bottom: none;
+}
+
+.suggestion-item:hover,
+.suggestion-item.selected {
+  background: #dbeafe;
+  color: #1e40af;
 }
 
 /* Qty fixed to 1 (read-only display) */

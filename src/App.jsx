@@ -26,6 +26,17 @@ function App() {
   const [returnToEdit, setReturnToEdit] = useState(null);
   const [salesReturnToEdit, setSalesReturnToEdit] = useState(null); // Sales Return Edit State
   const [editItemData, setEditItemData] = useState(null); // Data for editing item
+  const [purchaseMenuOpen, setPurchaseMenuOpen] = useState(false); // Purchase dropdown state
+  const [purchaseMenuIndex, setPurchaseMenuIndex] = useState(0); // Selected index in purchase menu
+
+  // Purchase menu options
+  const purchaseMenuOptions = [
+    { label: 'New Purchase', tab: 'new-purchase', icon: '🛒' },
+    { label: 'Purchase List', tab: 'purchases', icon: '📋' },
+    { label: 'Purchase Return', tab: 'purchase-return', icon: '🔙' },
+    { label: 'Returns List', tab: 'purchase-return-list', icon: '📋' },
+    { label: 'Barcode Print', tab: 'barcode-print', icon: '🏷️' }
+  ];
 
   // Handle login success
   const handleLoginSuccess = (userId, username, password) => {
@@ -189,36 +200,63 @@ function App() {
 
           <div className="nav-divider"></div>
 
-          <button
-            className={`nav-item ${activeTab === 'new-purchase' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('new-purchase'); setPurchaseToEdit(null); }}
-          >
-            <span className="icon">🛒</span> New Purchase
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'purchase-return' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('purchase-return'); setReturnToEdit(null); }}
-          >
-            <span className="icon">🔙</span> Purchase Return
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'purchase-return-list' ? 'active' : ''}`}
-            onClick={() => setActiveTab('purchase-return-list')}
-          >
-            <span className="icon">📋</span> Returns List
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'purchases' ? 'active' : ''}`}
-            onClick={() => setActiveTab('purchases')}
-          >
-            <span className="icon">📋</span> Purchase List
-          </button>
-          <button
-            className={`nav-item ${activeTab === 'barcode-print' ? 'active' : ''}`}
-            onClick={() => setActiveTab('barcode-print')}
-          >
-            <span className="icon">🏷️</span> Barcode Print
-          </button>
+          <div className="nav-item-with-dropdown">
+            <button
+              className={`nav-item ${purchaseMenuOptions.some(opt => opt.tab === activeTab) ? 'active' : ''}`}
+              onClick={() => {
+                setPurchaseMenuOpen(!purchaseMenuOpen);
+                setPurchaseMenuIndex(0);
+              }}
+              onKeyDown={(e) => {
+                if (purchaseMenuOpen) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setPurchaseMenuIndex(prev => (prev + 1) % purchaseMenuOptions.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setPurchaseMenuIndex(prev => (prev - 1 + purchaseMenuOptions.length) % purchaseMenuOptions.length);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const selected = purchaseMenuOptions[purchaseMenuIndex];
+                    setActiveTab(selected.tab);
+                    if (selected.tab === 'new-purchase') setPurchaseToEdit(null);
+                    if (selected.tab === 'purchase-return') setReturnToEdit(null);
+                    setPurchaseMenuOpen(false);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setPurchaseMenuOpen(false);
+                  }
+                }
+              }}
+              onBlur={(e) => {
+                // Close dropdown if focus leaves the button and dropdown
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setTimeout(() => setPurchaseMenuOpen(false), 150);
+                }
+              }}
+            >
+              <span className="icon">🛒</span> Purchase {purchaseMenuOpen ? '▲' : '▼'}
+            </button>
+            {purchaseMenuOpen && (
+              <div className="dropdown-menu">
+                {purchaseMenuOptions.map((option, idx) => (
+                  <button
+                    key={option.tab}
+                    className={`dropdown-item ${purchaseMenuIndex === idx ? 'selected' : ''} ${activeTab === option.tab ? 'current' : ''}`}
+                    onMouseEnter={() => setPurchaseMenuIndex(idx)}
+                    onClick={() => {
+                      setActiveTab(option.tab);
+                      if (option.tab === 'new-purchase') setPurchaseToEdit(null);
+                      if (option.tab === 'purchase-return') setReturnToEdit(null);
+                      setPurchaseMenuOpen(false);
+                    }}
+                  >
+                    <span className="icon">{option.icon}</span> {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="nav-divider"></div>
           <button
             className={`nav-item ${activeTab === 'sale' ? 'active' : ''}`}

@@ -45,6 +45,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [lastItemImage, setLastItemImage] = useState(null); // Track last item's image for display
   const [discount, setDiscount] = useState(0); // Discount in rupees
   const [isEditMode, setIsEditMode] = useState(false); // Track if currently in edit mode
+  const [companies, setCompanies] = useState([]); // Available companies for autocomplete
+  const [showSuggestions, setShowSuggestions] = useState(false); // Show/hide autocomplete dropdown
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0); // Currently selected suggestion
+  const [suggestionAnchor, setSuggestionAnchor] = useState(null); // Which field is showing suggestions
 
   const inputRef = useRef(null);
   const codeRefs = useRef({});
@@ -52,6 +56,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const qtyRefs = useRef({});
   const rateRefs = useRef({});
   const editingOriginal = useRef({});
+
+  // Load companies for autocomplete
+  useEffect(() => {
+    ipcRenderer.invoke('get-companies').then(setCompanies);
+  }, []);
 
   useEffect(() => {
     if (saleToEdit) {
@@ -64,33 +73,35 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       setCustomerPhone(saleToEdit.customer_phone || '');
 
       // Load items and enrich with current product details (Size, Stock, etc.)
-      ipcRenderer.invoke('get-sale-items', saleToEdit.id).then(async (loadedItems) => {
-        const enriched = await Promise.all(loadedItems.map(async (item) => {
-          // Fetch current details for Size, Stock, Description reuse
-          const found = await ipcRenderer.invoke('find-item-by-code', item.item_code);
-          if (found) {
+      ipcRenderer.invoke('get-sale-items', saleToEdit.id).then((loadedItems) => {
+        const enriched = loadedItems.map((item) => {
+          const isPlaceholderN = item.item_code.toUpperCase() === 'N';
+          
+          // For placeholder N items, keep the original description
+          if (isPlaceholderN) {
             return {
               ...item,
-              // Merge current product details
-              product_id: found.product_id,
-              size: found.size,
-              available_stock: found.available_stock,
-              item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
-              // Keep sale specific details from history
-              quantity: item.quantity,
-              sale_rate: item.sale_rate,
-              // Use current purchase rate for footer reference, fall back to historical
-              product_purchase_rate: found.purchase_rate || item.purchase_rate,
-              total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0)
+              product_purchase_rate: item.purchase_rate,
+              total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0),
+              isPlaceholderN: true,
+              available_stock: null
             };
           }
-          // Fallback if not found (deleted product?)
+          
+          // For real items, use current product details (already fetched by backend)
           return {
             ...item,
-            product_purchase_rate: item.purchase_rate,
-            total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0)
+            product_id: item.product_id || item.current_product_id,
+            size: item.current_size || item.size,
+            available_stock: item.current_stock !== undefined ? item.current_stock : item.available_stock,
+            item_description: item.current_description_formatted || item.item_description,
+            quantity: item.quantity,
+            sale_rate: item.sale_rate,
+            product_purchase_rate: item.current_purchase_rate || item.purchase_rate,
+            total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0),
+            isPlaceholderN: false
           };
-        }));
+        });
         setItems(enriched);
         
         // Set last item image if items exist - always update, even if null
@@ -158,6 +169,24 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+E listener
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
+      // ESC key to exit (or close modals if open)
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        // Close modals first if any are open, otherwise exit
+        if (paymentModalOpen) {
+          setPaymentModalOpen(false);
+        } else if (showImageModal) {
+          setShowImageModal(false);
+        } else if (showReceiptPreview) {
+          setShowReceiptPreview(false);
+        } else if (showSuggestions) {
+          setShowSuggestions(false);
+        } else {
+          onExit();
+        }
+        return;
+      }
+      
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onSave();
@@ -182,7 +211,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit]); // Dependencies needed for onSave closure context
+  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit, paymentModalOpen, showImageModal, showReceiptPreview, showSuggestions]); // Dependencies needed for onSave closure context
 
   const totals = useMemo(() => {
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
@@ -284,7 +313,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     if (itemIndex !== undefined && itemIndex !== null) {
       // Force updating an existing item
       setMessage(`⚠️ Updated to ${cleaned} despite zero stock (override)`);
-      const currentSaleRate = items[itemIndex].sale_rate;
+      
+      // Always use the new item's rate when changing item code
       setItems(prev => {
         const copy = [...prev];
         copy[itemIndex] = {
@@ -295,9 +325,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           variant_name: found.variant_name,
           size: found.size,
           image: found.image,
-          sale_rate: currentSaleRate,
+          sale_rate: Math.round(found.sale_rate || 0),
           product_purchase_rate: Math.round(found.purchase_rate || 0),
-          available_stock: found.available_stock
+          available_stock: found.available_stock,
+          isPlaceholderN: false  // No longer a placeholder
         };
         return copy;
       });
@@ -349,6 +380,46 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       copy[index] = { ...copy[index], item_description: desc };
       return copy;
     });
+    
+    // Show suggestions if typing and there are matching companies
+    if (desc && items[index]?.isPlaceholderN) {
+      const matches = getFilteredCompanies(desc);
+      if (matches.length > 0) {
+        setShowSuggestions(true);
+        setSuggestionAnchor(index);
+        setSelectedSuggestionIndex(0);
+      } else {
+        setShowSuggestions(false);
+      }
+    } else {
+      setShowSuggestions(false);
+    }
+  };
+
+  const getFilteredCompanies = (text) => {
+    if (!text) return [];
+    const lastWord = text.split(' ').pop().toLowerCase();
+    return companies.filter(c => c.toLowerCase().startsWith(lastWord));
+  };
+
+  const applyCompanyAutocomplete = (index) => {
+    const currentDesc = items[index].item_description;
+    const words = currentDesc.split(' ');
+    const lastWord = words.pop();
+    const filtered = getFilteredCompanies(lastWord);
+    
+    if (filtered.length > 0) {
+      const selected = filtered[selectedSuggestionIndex] || filtered[0];
+      const newDesc = [...words, selected, ''].join(' ');
+      setItems(prev => {
+        const copy = [...prev];
+        copy[index] = { ...copy[index], item_description: newDesc };
+        return copy;
+      });
+      setShowSuggestions(false);
+      return true;
+    }
+    return false;
   };
 
   const updateItemCode = (index, code) => {
@@ -564,8 +635,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
         setMessage('');
 
-        // Update item with new data, but keep the current sale_rate if user had edited it
-        const currentSaleRate = items[index].sale_rate;
+        // Always use the new item's rate when changing item code
         setItems(prev => {
           const copy = [...prev];
           copy[index] = {
@@ -576,10 +646,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             variant_name: found.variant_name,
             size: found.size,
             image: found.image,
-            // Keep current rate if it was manually changed, otherwise use found rate
-            sale_rate: currentSaleRate,
+            sale_rate: Math.round(found.sale_rate || 0),
             product_purchase_rate: Math.round(found.purchase_rate || 0),
-            available_stock: found.available_stock
+            available_stock: found.available_stock,
+            isPlaceholderN: false  // No longer a placeholder
           };
           return copy;
         });
@@ -1143,26 +1213,75 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   </td>
                   <td>
                     {it.isPlaceholderN ? (
-                      <input
-                        ref={el => (descRefs.current[idx] = el)}
-                        className="desc-field"
-                        value={it.item_description}
-                        onChange={(e) => updateDescription(idx, e.target.value)}
-                        onKeyDown={(e) => handleItemKeyDown(e, idx)}
-                        onFocus={() => setFocusedItemIndex(idx)}
-                        onBlur={(e) => {
-                          const relatedTarget = e.relatedTarget;
-                          const isFocusStayingInTable = relatedTarget && 
-                            (relatedTarget.classList.contains('code-field') ||
-                             relatedTarget.classList.contains('desc-field') ||
-                             relatedTarget.classList.contains('rate-field') ||
-                             relatedTarget.classList.contains('btn-icon'));
-                          if (!isFocusStayingInTable) {
-                            setFocusedItemIndex(null);
-                          }
-                        }}
-                        placeholder="Enter description..."
-                      />
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          ref={el => (descRefs.current[idx] = el)}
+                          className="desc-field"
+                          value={it.item_description}
+                          onChange={(e) => updateDescription(idx, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Tab' && showSuggestions && suggestionAnchor === idx) {
+                              e.preventDefault();
+                              applyCompanyAutocomplete(idx);
+                            } else if (e.key === 'ArrowDown' && showSuggestions && suggestionAnchor === idx) {
+                              e.preventDefault();
+                              const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
+                              setSelectedSuggestionIndex(prev => Math.min(prev + 1, filtered.length - 1));
+                            } else if (e.key === 'ArrowUp' && showSuggestions && suggestionAnchor === idx) {
+                              e.preventDefault();
+                              setSelectedSuggestionIndex(prev => Math.max(prev - 1, 0));
+                            } else if (e.key === 'Escape' && showSuggestions) {
+                              setShowSuggestions(false);
+                            } else {
+                              handleItemKeyDown(e, idx);
+                            }
+                          }}
+                          onFocus={() => {
+                            setFocusedItemIndex(idx);
+                            const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
+                            if (it.item_description && filtered.length > 0) {
+                              setShowSuggestions(true);
+                              setSuggestionAnchor(idx);
+                            }
+                          }}
+                          onBlur={(e) => {
+                            const relatedTarget = e.relatedTarget;
+                            const isFocusStayingInTable = relatedTarget && 
+                              (relatedTarget.classList.contains('code-field') ||
+                               relatedTarget.classList.contains('desc-field') ||
+                               relatedTarget.classList.contains('rate-field') ||
+                               relatedTarget.classList.contains('btn-icon') ||
+                               relatedTarget.classList.contains('suggestion-item'));
+                            if (!isFocusStayingInTable) {
+                              setFocusedItemIndex(null);
+                              setTimeout(() => setShowSuggestions(false), 150);
+                            } else {
+                              setTimeout(() => setShowSuggestions(false), 150);
+                            }
+                          }}
+                          placeholder="Enter description..."
+                        />
+                        {showSuggestions && suggestionAnchor === idx && (() => {
+                          const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
+                          return filtered.length > 0 ? (
+                            <div className="autocomplete-dropdown">
+                              {filtered.map((company, i) => (
+                                <div
+                                  key={company}
+                                  className={`suggestion-item ${i === selectedSuggestionIndex ? 'selected' : ''}`}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setSelectedSuggestionIndex(i);
+                                    applyCompanyAutocomplete(idx);
+                                  }}
+                                >
+                                  {company}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null;
+                        })()}
+                      </div>
                     ) : (
                       <div className="desc-main" title={it.item_description}>{it.item_description}</div>
                     )}
