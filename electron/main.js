@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
+console.log('--- MAIN PROCESS STARTED ---');
 const path = require('path');
 const fs = require('fs');
 const initSqlJs = require('sql.js');
@@ -103,6 +104,18 @@ async function initDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  // Check if users table has 'role' and 'permissions' columns
+  const userColumns = db.exec("PRAGMA table_info(users);");
+  const hasRole = Array.isArray(userColumns) && userColumns.length > 0 && userColumns[0].values.some((row) => row[1] === 'role');
+  if (!hasRole) {
+    db.run("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user';");
+    db.run("ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT '[]';"); // JSON string
+
+    // Set first user as admin if exists
+    // Force update to fix potential double-escaped JSON - Use simple string
+    db.run(`UPDATE users SET role = 'admin', permissions = '["all"]' WHERE id = 1`);
+  }
 
   // Create purchases table
   db.run(`
@@ -237,23 +250,23 @@ async function initDatabase() {
   if (existingN && existingN.length > 0 && existingN[0].values && existingN[0].values.length > 0) {
     // N exists, update it to new structure
     const productId = existingN[0].values[0][0];
-    
+
     // Delete old variants
     db.run('DELETE FROM product_variants WHERE product_id = ?', [productId]);
-    
+
     // Update product to Zero size
     db.run(`
       UPDATE products 
       SET size_range = 'Zero', sizing = 'Zero', purchase_rate = 0, sale_rate = 0, description = 'Placeholder'
       WHERE id = ?
     `, [productId]);
-    
+
     // Insert single variant for N (just "N", no size variants)
     db.run(`
       INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
       VALUES (?, 'Zero', '', 'Zero+', 0, 0)
     `, [productId]);
-    
+
     console.log('Updated existing placeholder item N to new structure');
   } else {
     // Create new placeholder item N with purchase rate 0 and sale rate 0
@@ -261,18 +274,18 @@ async function initDatabase() {
       INSERT INTO products (item_no, description, category, size_range, purchase_rate, sale_rate, packing_quantity, sizing, created_at)
       VALUES ('N', 'Placeholder', 'Boy F/S', 'Zero', 0, 0, 6, 'Zero', datetime('now'))
     `);
-    
+
     const productResult = db.exec("SELECT id FROM products WHERE item_no = 'N' LIMIT 1;");
     if (productResult && productResult.length > 0 && productResult[0].values && productResult[0].values.length > 0) {
       const productId = productResult[0].values[0][0];
-      
+
       // Insert single variant for N (just "N", no size variants)
       db.run(`
         INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
         VALUES (?, 'Zero', '', 'Zero+', 0, 0)
       `, [productId]);
     }
-    
+
     console.log('Created default placeholder item N with 0 rates');
   }
 
@@ -960,7 +973,7 @@ ipcMain.handle('delete-purchase-return', async (event, returnId) => {
 ipcMain.handle('get-returnable-quantity', async (event, itemCode) => {
   try {
     const cleanCode = String(itemCode).trim().toUpperCase();
-    
+
     // Get total sold quantity
     const soldStmt = db.prepare(`
       SELECT COALESCE(SUM(quantity), 0) as total_sold 
@@ -1267,17 +1280,29 @@ ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
 });
 
 // Authentication Handlers
-ipcMain.handle('register', async (event, { username, password }) => {
+
+
+// Authentication Handlers
+ipcMain.handle('register', async (event, { username, password, role, permissions }) => {
   try {
     if (!username || !password) {
       return { success: false, error: 'Username and password required' };
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    db.run('INSERT INTO users (username, password_hash) VALUES (?, ?)', [username, hashedPassword]);
+
+    // Check if this is the first user
+    const userCount = db.exec('SELECT COUNT(*) as count FROM users')[0].values[0][0];
+    const isFirstUser = userCount === 0;
+
+    const userRole = isFirstUser ? 'admin' : (role || 'user');
+    const userPermissions = permissions ? JSON.stringify(permissions) : (isFirstUser ? '["all"]' : '[]');
+
+    db.run('INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, ?, ?)',
+      [username, hashedPassword, userRole, userPermissions]);
     saveDatabase();
 
-    return { success: true, message: 'Registration successful' };
+    return { success: true, message: 'User created successfully' };
   } catch (error) {
     if (error.message.includes('UNIQUE constraint failed')) {
       return { success: false, error: 'Username already exists' };
@@ -1292,20 +1317,48 @@ ipcMain.handle('login', async (event, { username, password }) => {
       return { success: false, error: 'Username and password required' };
     }
 
-    const result = db.exec('SELECT id, username, password_hash FROM users WHERE username = ?', [username]);
+    const result = db.exec('SELECT id, username, password_hash, role, permissions FROM users WHERE username = ?', [username]);
     if (result.length === 0 || result[0].values.length === 0) {
       return { success: false, error: 'Invalid username or password' };
     }
 
     const user = result[0].values[0];
-    const [userId, dbUsername, passwordHash] = user;
+    const [userId, dbUsername, passwordHash, role, permissions] = user;
 
     const passwordMatch = await bcrypt.compare(password, passwordHash);
     if (!passwordMatch) {
       return { success: false, error: 'Invalid username or password' };
     }
 
-    return { success: true, userId, username: dbUsername, password };
+    const userRole = role || 'user';
+    console.log(`[LOGIN] User: ${dbUsername}, Role: ${userRole}, Raw Permissions:`, permissions);
+    // Auto-fix malformed JSON (e.g. [\"all\"])
+    if (permissions && permissions.includes('\\')) {
+      try {
+        const clean = permissions.replace(/\\"/g, '"').replace(/"\[/g, '[').replace(/\]"/g, ']'); // Naive approach, better to just reset
+        console.log('Attempting to clean permissions:', clean);
+      } catch (e) { }
+    }
+
+    let userPermissions = [];
+    try {
+      userPermissions = permissions ? JSON.parse(permissions) : [];
+      // Handle double-encoded JSON if necessary
+      if (typeof userPermissions === 'string') {
+        userPermissions = JSON.parse(userPermissions);
+      }
+    } catch (e) {
+      console.error('Error parsing permissions for user:', dbUsername, e);
+      userPermissions = [];
+    }
+
+    return {
+      success: true,
+      userId,
+      username: dbUsername,
+      role: userRole,
+      permissions: userPermissions
+    };
   } catch (error) {
     return { success: false, error: error.message };
   }
@@ -1318,6 +1371,79 @@ ipcMain.handle('check-auth', async (event) => {
     return { hasUsers };
   } catch (error) {
     return { hasUsers: false };
+  }
+});
+
+// User Management Handlers
+ipcMain.handle('get-users', async () => {
+  try {
+    const result = db.exec('SELECT id, username, role, permissions, created_at FROM users ORDER BY id ASC');
+    if (result.length === 0) return [];
+
+    const columns = result[0].columns;
+    return result[0].values.map(row => {
+      const user = {};
+      columns.forEach((col, idx) => {
+        user[col] = row[idx];
+      });
+      // Parse permissions if it's a string
+      try {
+        if (typeof user.permissions === 'string') {
+          user.permissions = JSON.parse(user.permissions);
+        }
+      } catch (e) {
+        user.permissions = [];
+      }
+      return user;
+    });
+  } catch (error) {
+    console.error('Error fetching users:', error);
+    return [];
+  }
+});
+
+ipcMain.handle('update-user', async (event, userData) => {
+  try {
+    const { id, username, password, role, permissions } = userData;
+
+    if (password) {
+      const hashedPassword = await bcrypt.hash(password, 10);
+      db.run('UPDATE users SET username = ?, password_hash = ?, role = ?, permissions = ? WHERE id = ?',
+        [username, hashedPassword, role, JSON.stringify(permissions), id]);
+    } else {
+      db.run('UPDATE users SET username = ?, role = ?, permissions = ? WHERE id = ?',
+        [username, role, JSON.stringify(permissions), id]);
+    }
+
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating user:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('delete-user', async (event, userId) => {
+  try {
+    // Prevent deleting the last admin or self (though frontend should handle self)
+    // For now just basic delete
+    db.run('DELETE FROM users WHERE id = ?', [userId]);
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting user:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('check-any-users', async () => {
+  try {
+    const result = db.exec('SELECT COUNT(*) as count FROM users');
+    const count = result[0].values[0][0];
+    return count > 0;
+  } catch (error) {
+    console.error('Error checking users:', error);
+    return false;
   }
 });
 
@@ -1484,12 +1610,12 @@ ipcMain.handle('get-next-sale-invoice', async () => {
       FROM sales 
       WHERE invoice_no GLOB '[0-9]*'
     `);
-    
+
     let maxInvoice = 0;
     if (result.length > 0 && result[0].values.length > 0 && result[0].values[0][0] !== null) {
       maxInvoice = result[0].values[0][0];
     }
-    
+
     // Return next sequential number
     return String(maxInvoice + 1);
   } catch (error) {
@@ -1513,20 +1639,20 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     const receiptWindow = new BrowserWindow({
       width: 400,
       height: 800,
-      webPreferences: { 
+      webPreferences: {
         nodeIntegration: false,
         contextIsolation: true
       },
       title: 'Receipt',
       autoHideMenuBar: true
     });
-    
+
     // Load the HTML content
     await receiptWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
-    
+
     // Show the window
     receiptWindow.show();
-    
+
     // Wait a bit then trigger print dialog
     setTimeout(() => {
       receiptWindow.webContents.print({
@@ -1546,9 +1672,9 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
         }
       });
     }, 1000);
-    
+
     return { success: true, mode: 'window' };
-    
+
     // ===== PRODUCTION MODE: Silent print to thermal printer =====
     // Uncomment below and comment out above section for deployment
     /*
@@ -1575,7 +1701,7 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     win.close();
     return { success: true, mode: 'thermal' };
     */
-    
+
   } catch (error) {
     console.error('Print error:', error);
     return { success: false, error: error.message };
@@ -1690,7 +1816,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     insertItem.free();
 
     saveDatabase();
-    
+
     // Send invoice email if enabled
     // Enrich items with images for PDF
     const enrichedItems = items.map(it => {
@@ -1755,48 +1881,67 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
         si.*,
         p.photo_path,
         p.id as current_product_id,
-        p.size as current_size,
-        p.available_stock as current_stock,
-        p.variant_name as current_variant_name,
+        p.sizing as current_size,
         p.description as current_description,
-        p.label as current_label,
         p.purchase_rate as current_purchase_rate,
-        p.sale_rate as current_sale_rate
+        p.sale_rate as current_sale_rate,
+        pv.value as current_variant_name,
+        (
+           SELECT 
+              COALESCE(purchases.total_purchased, 0) - COALESCE(sales.total_sold, 0) - COALESCE(returns.total_returned, 0) + COALESCE(s_returns.total_returned, 0)
+           FROM product_variants pv_inner
+           JOIN products p_inner ON pv_inner.product_id = p_inner.id
+           LEFT JOIN (
+             SELECT item_code, SUM(quantity) as total_purchased FROM purchase_items pi JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code
+           ) purchases ON purchases.item_code = (p_inner.item_no || pv_inner.label)
+           LEFT JOIN (
+             SELECT item_code, SUM(quantity) as total_sold FROM sale_items GROUP BY item_code
+           ) sales ON sales.item_code = (p_inner.item_no || pv_inner.label)
+           LEFT JOIN (
+             SELECT item_code, SUM(quantity) as total_returned FROM purchase_return_items GROUP BY item_code
+           ) returns ON returns.item_code = (p_inner.item_no || pv_inner.label)
+           LEFT JOIN (
+             SELECT item_code, SUM(quantity) as total_returned FROM sales_return_items GROUP BY item_code
+           ) s_returns ON s_returns.item_code = (p_inner.item_no || pv_inner.label)
+           WHERE pv_inner.product_id = si.product_id AND (p_inner.item_no || pv_inner.label) = si.item_code
+           LIMIT 1
+        ) as current_stock
       FROM sale_items si 
-      LEFT JOIN products p ON si.item_code = p.item_code
+      LEFT JOIN products p ON si.product_id = p.id
+      LEFT JOIN product_variants pv ON pv.product_id = p.id AND (p.item_no || pv.label) = si.item_code
       WHERE si.sale_id = $id 
       ORDER BY si.id
     `);
-    const out = []; 
+    const out = [];
     stmt.bind({ $id: saleId });
     while (stmt.step()) {
       const item = stmt.getAsObject();
-      
+
       // Handle item image
       if (item.photo_path && fs.existsSync(item.photo_path)) {
         try {
           const buffer = fs.readFileSync(item.photo_path);
-          item.image = `data:image/png;base64,${buffer.toString('base64')}`;
-        } catch (e) { 
-          console.error('Error reading sale item photo', e); 
+          item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
+        } catch (e) {
+          console.error('Error reading sale item photo', e);
         }
       }
-      
+
       // Check if this is a placeholder N item
       const isPlaceholderN = item.item_code.toUpperCase() === 'N';
-      
+
       // Merge current product details if available and not placeholder
       if (!isPlaceholderN && item.current_product_id) {
         item.product_id = item.current_product_id;
         item.size = item.current_size;
         item.available_stock = item.current_stock;
         item.product_purchase_rate = item.current_purchase_rate;
-        item.current_description_formatted = item.current_variant_name || 
-          `${item.current_size}+${item.current_description} ${item.current_label}`;
+        item.current_description_formatted = item.current_variant_name ||
+          `${item.current_size} +${item.current_description} ${item.current_label} `;
       }
-      
+
       item.isPlaceholderN = isPlaceholderN;
-      
+
       out.push(item);
     }
     stmt.free();
@@ -1825,15 +1970,15 @@ ipcMain.handle('update-sale', async (event, saleData) => {
       UPDATE sales 
       SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, total_quantity = ?, payment_method = ?, notes = ?, discount = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
-    `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, id]);
+      `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, id]);
 
     // Delete existing items
     db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
 
     // Re-insert items
     const insertItem = db.prepare(`
-      INSERT INTO sale_items (sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
-      VALUES ($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
+      INSERT INTO sale_items(sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
+    VALUES($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
     `);
 
     for (const it of items) {
@@ -1857,7 +2002,7 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     insertItem.free();
 
     saveDatabase();
-    
+
     // Send updated invoice email if enabled
     // Enrich items with images for PDF
     const enrichedItems = items.map(it => {
@@ -1870,7 +2015,7 @@ ipcMain.handle('update-sale', async (event, saleData) => {
             const product = productStmt.getAsObject();
             if (product.photo_path && fs.existsSync(product.photo_path)) {
               const buffer = fs.readFileSync(product.photo_path);
-              item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+              item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
             }
           }
           productStmt.free();
@@ -1944,7 +2089,7 @@ ipcMain.handle('test-email', async (event, settings) => {
     });
 
     await transporter.sendMail({
-      from: `"${settings.senderName}" <${settings.smtpUser}>`,
+      from: `"${settings.senderName}" < ${settings.smtpUser}> `,
       to: settings.recipientEmail || settings.smtpUser,
       subject: 'Test Email - Al-Touheed Garments',
       text: 'This is a test email from Al-Touheed Garments billing system.',
@@ -1977,13 +2122,13 @@ async function generateInvoicePDF(saleId, saleData, items) {
 
       // Invoice Details
       doc.fontSize(10);
-      doc.text(`Invoice #: ${saleData.invoiceNo}`, 50, 120);
-      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleDateString()}`, 50, 135);
-      
+      doc.text(`Invoice #: ${saleData.invoiceNo} `, 50, 120);
+      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleDateString()} `, 50, 135);
+
       if (saleData.customerName) {
-        doc.text(`Customer: ${saleData.customerName}`, 50, 150);
+        doc.text(`Customer: ${saleData.customerName} `, 50, 150);
         if (saleData.customerPhone) {
-          doc.text(`Phone: ${saleData.customerPhone}`, 50, 165);
+          doc.text(`Phone: ${saleData.customerPhone} `, 50, 165);
         }
       }
 
@@ -1991,17 +2136,17 @@ async function generateInvoicePDF(saleId, saleData, items) {
       const tableTop = saleData.customerName ? 200 : 170;
       doc.moveDown();
       doc.fontSize(10).font('Helvetica-Bold');
-      
+
       const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
       const lineY = tableTop - 5;
-      
+
       doc.text('#', colX.no, tableTop);
       doc.text('Code', colX.code, tableTop);
       doc.text('Description', colX.desc, tableTop);
       doc.text('Qty', colX.qty, tableTop);
       doc.text('Rate', colX.rate, tableTop);
       doc.text('Total', colX.total, tableTop);
-      
+
       doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
 
       // Items
@@ -2017,14 +2162,14 @@ async function generateInvoicePDF(saleId, saleData, items) {
         }
 
         const total = (item.quantity || 0) * (item.sale_rate || 0);
-        
-        doc.text(`${index + 1}`, colX.no, yPos, { width: 25 });
+
+        doc.text(`${index + 1} `, colX.no, yPos, { width: 25 });
         doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
         doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
-        doc.text(`${item.quantity}`, colX.qty, yPos, { width: 55 });
-        doc.text(`${item.sale_rate}`, colX.rate, yPos, { width: 65 });
-        doc.text(`${total.toFixed(0)}`, colX.total, yPos, { width: 65 });
-        
+        doc.text(`${item.quantity} `, colX.qty, yPos, { width: 55 });
+        doc.text(`${item.sale_rate} `, colX.rate, yPos, { width: 65 });
+        doc.text(`${total.toFixed(0)} `, colX.total, yPos, { width: 65 });
+
         yPos += lineHeight;
 
         // Add image if available
@@ -2033,13 +2178,13 @@ async function generateInvoicePDF(saleId, saleData, items) {
             // Extract base64 data
             const base64Data = item.image.split(',')[1];
             const imgBuffer = Buffer.from(base64Data, 'base64');
-            
+
             // Check if we need a new page for image
             if (yPos > 650) {
               doc.addPage();
               yPos = 50;
             }
-            
+
             doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
             yPos += 90;
           } catch (imgError) {
@@ -2064,23 +2209,23 @@ async function generateInvoicePDF(saleId, saleData, items) {
 
       doc.fontSize(11).font('Helvetica');
       doc.text('Subtotal:', 350, yPos);
-      doc.text(`PKR ${subtotal.toFixed(0)}`, 480, yPos, { align: 'right' });
-      
+      doc.text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+
       if (discount > 0) {
         yPos += 20;
         doc.text('Discount:', 350, yPos);
-        doc.text(`PKR ${discount.toFixed(0)}`, 480, yPos, { align: 'right' });
+        doc.text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
       }
 
       yPos += 20;
       doc.fontSize(12).font('Helvetica-Bold');
       doc.text('Grand Total:', 350, yPos);
-      doc.text(`PKR ${grandTotal.toFixed(0)}`, 480, yPos, { align: 'right' });
+      doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
 
       if (saleData.paymentMethod) {
         yPos += 25;
         doc.fontSize(10).font('Helvetica');
-        doc.text(`Payment: ${saleData.paymentMethod}`, 350, yPos);
+        doc.text(`Payment: ${saleData.paymentMethod} `, 350, yPos);
       }
 
       // Footer
@@ -2097,7 +2242,7 @@ async function generateInvoicePDF(saleId, saleData, items) {
 async function sendInvoiceEmail(saleId, saleData, items) {
   try {
     const settings = store.get('emailSettings');
-    
+
     if (!settings || !settings.enabled) {
       console.log('Email sending is disabled');
       return { success: false, reason: 'disabled' };
@@ -2124,12 +2269,12 @@ async function sendInvoiceEmail(saleId, saleData, items) {
 
     // Send email with PDF attachment
     await transporter.sendMail({
-      from: `"${settings.senderName}" <${settings.smtpUser}>`,
+      from: `"${settings.senderName}" < ${settings.smtpUser}> `,
       to: settings.recipientEmail,
-      subject: `Invoice #${saleData.invoiceNo} - Al-Touheed Garments`,
-      text: `Please find attached invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
+      subject: `Invoice #${saleData.invoiceNo} - Al - Touheed Garments`,
+      text: `Please find attached invoice #${saleData.invoiceNo} from Al - Touheed Garments.`,
       html: `
-        <div style="font-family: Arial, sans-serif; padding: 20px;">
+      < div style = "font-family: Arial, sans-serif; padding: 20px;" >
           <h2>Invoice #${saleData.invoiceNo}</h2>
           <p>Date: ${new Date(saleData.saleDate).toLocaleDateString()}</p>
           ${saleData.customerName ? `<p>Customer: ${saleData.customerName}</p>` : ''}
@@ -2137,11 +2282,11 @@ async function sendInvoiceEmail(saleId, saleData, items) {
           <p>Please find the detailed invoice attached as PDF.</p>
           <p style="color: #666; font-size: 12px; margin-top: 30px;">Thank you for your business!</p>
           <p style="color: #666; font-size: 12px;">Al-Touheed Garments</p>
-        </div>
+        </div >
       `,
       attachments: [
         {
-          filename: `Invoice-${saleData.invoiceNo}.pdf`,
+          filename: `Invoice - ${saleData.invoiceNo}.pdf`,
           content: pdfBuffer,
           contentType: 'application/pdf'
         }

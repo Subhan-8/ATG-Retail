@@ -151,7 +151,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                                         </td>
                                         <td className="action-cell">
                                             <button onClick={() => viewDetails(ret)} className="btn-view" title="View Details">Details</button>
-                                            {!ret.is_posted && (
+                                            {!ret.is_posted && onEditReturn && (
                                                 <button onClick={() => handleEdit(ret)} className="btn-edit">✏️ Edit</button>
                                             )}
                                         </td>

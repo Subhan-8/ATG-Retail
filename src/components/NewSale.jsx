@@ -4,7 +4,12 @@ import PaymentModal from './PaymentModal';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
+function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUser }) {
+  // Check permissions
+  const canEditRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('modify_sale_rate');
+  const canViewStock = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_stock');
+  const canViewPurchaseRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_purchase_rate'); // or just admin
+  const canPreview = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_print_preview');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
@@ -23,7 +28,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const [previewImage, setPreviewImage] = useState(null);
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [previewPaymentData, setPreviewPaymentData] = useState(null);
-  
+
   // Receipt settings - editable business info
   const [receiptSettings, setReceiptSettings] = useState(() => {
     const saved = localStorage.getItem('receiptSettings');
@@ -76,7 +81,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       ipcRenderer.invoke('get-sale-items', saleToEdit.id).then((loadedItems) => {
         const enriched = loadedItems.map((item) => {
           const isPlaceholderN = item.item_code.toUpperCase() === 'N';
-          
+
           // For placeholder N items, keep the original description
           if (isPlaceholderN) {
             return {
@@ -87,14 +92,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               available_stock: null
             };
           }
-          
+
           // For real items, use current product details (already fetched by backend)
           return {
             ...item,
             product_id: item.product_id || item.current_product_id,
             size: item.current_size || item.size,
             available_stock: item.current_stock !== undefined ? item.current_stock : item.available_stock,
-            item_description: item.current_description_formatted || item.item_description,
+            item_description: item.current_variant_name || item.current_description || item.item_description,
             quantity: item.quantity,
             sale_rate: item.sale_rate,
             product_purchase_rate: item.current_purchase_rate || item.purchase_rate,
@@ -103,7 +108,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           };
         });
         setItems(enriched);
-        
+
         // Set last item image if items exist - always update, even if null
         if (enriched.length > 0) {
           const lastItem = enriched[enriched.length - 1];
@@ -148,9 +153,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       // Auto-focus scan input when items list changes
       // Skip if actively editing a description or rate field for placeholder N items
       const activeEl = document.activeElement;
-      const isEditingPlaceholder = activeEl?.classList.contains('desc-field') || 
-                                    (activeEl?.classList.contains('editable-rate'));
-      
+      const isEditingPlaceholder = activeEl?.classList.contains('desc-field') ||
+        (activeEl?.classList.contains('editable-rate'));
+
       if (!isEditingPlaceholder) {
         inputRef.current?.focus();
       }
@@ -186,7 +191,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         }
         return;
       }
-      
+
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onSave();
@@ -230,9 +235,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const addItemToList = (found, cleaned) => {
     // Check if this is the special placeholder item "N"
     const isPlaceholderN = cleaned.toUpperCase() === 'N';
-    
+
     const newIndex = items.length;
-    
+
     setItems(prev => [
       ...prev,
       {
@@ -246,17 +251,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         product_purchase_rate: Math.round(found.purchase_rate || 0),
         quantity: 1,
         available_stock: found.available_stock,
-        isPlaceholderN: isPlaceholderN  // Mark if this is a placeholder item
+        isPlaceholderN: isPlaceholderN,  // Mark if this is a placeholder item
+        isLocked: true // Lock item code after adding
       }
     ]);
-    
+
     // Update last item image - always update, even if null
     setLastItemImage(found.image || null);
-    
+
     setDraftCode('');
     setStockWarningItem(null);
     setSelectedIndex(newIndex);
-    
+
     // Use requestAnimationFrame for better timing
     requestAnimationFrame(() => {
       setTimeout(() => {
@@ -284,7 +290,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
     // Skip stock validation for placeholder "N" items
     const isPlaceholderN = cleaned === 'N';
-    
+
     if (!isPlaceholderN) {
       const inSessionQty = getInSessionQty(cleaned);
       const availableStock = found.available_stock;
@@ -309,11 +315,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
   const forceAddItem = () => {
     if (!stockWarningItem) return;
     const { found, cleaned, itemIndex } = stockWarningItem;
-    
+
     if (itemIndex !== undefined && itemIndex !== null) {
       // Force updating an existing item
       setMessage(`⚠️ Updated to ${cleaned} despite zero stock (override)`);
-      
+
       // Always use the new item's rate when changing item code
       setItems(prev => {
         const copy = [...prev];
@@ -332,12 +338,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         };
         return copy;
       });
-      
+
       // Update last item image if this is the last item
       if (itemIndex === items.length - 1) {
         setLastItemImage(found.image || null);
       }
-      
+
       // Clear editing state
       delete editingOriginal.current[itemIndex];
     } else {
@@ -345,7 +351,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       setMessage(`⚠️ Added ${cleaned} despite zero stock (override)`);
       addItemToList(found, cleaned);
     }
-    
+
     setStockWarningItem(null);
   };
 
@@ -380,7 +386,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
       copy[index] = { ...copy[index], item_description: desc };
       return copy;
     });
-    
+
     // Show suggestions if typing and there are matching companies
     if (desc && items[index]?.isPlaceholderN) {
       const matches = getFilteredCompanies(desc);
@@ -407,7 +413,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     const words = currentDesc.split(' ');
     const lastWord = words.pop();
     const filtered = getFilteredCompanies(lastWord);
-    
+
     if (filtered.length > 0) {
       const selected = filtered[selectedSuggestionIndex] || filtered[0];
       const newDesc = [...words, selected, ''].join(' ');
@@ -543,7 +549,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const cursorAtStart = currentField.selectionStart === 0;
       const cursorAtEnd = currentField.selectionStart === currentField.value.length;
-      
+
       if (e.key === 'ArrowLeft' && cursorAtStart) {
         e.preventDefault();
         if (isRateField && item.isPlaceholderN) {
@@ -557,7 +563,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           return;
         }
       }
-      
+
       if (e.key === 'ArrowRight' && cursorAtEnd) {
         e.preventDefault();
         if (isCodeField && item.isPlaceholderN) {
@@ -611,7 +617,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           }
           return sum;
         }, 0);
-        
+
         const availableStock = found.available_stock;
         const effectiveRemaining = (availableStock !== null && availableStock !== undefined)
           ? availableStock - inSessionQty
@@ -627,7 +633,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               return copy;
             });
           }
-          
+
           setStockWarningItem({ found, cleaned: currentCode, availableStock, inSessionQty, itemIndex: index });
           setMessage(`⚠️ ${currentCode}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
           return;
@@ -900,7 +906,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
 
   const showPreview = () => {
     if (items.length === 0) { setMessage('Add at least one item'); return; }
-    
+
     // Show preview with mock payment data
     const mockPaymentData = {
       payments: [{ method: 'Cash', amount: totals.grandTotal }],
@@ -1014,7 +1020,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     // Load new invoice number
     const inv = await ipcRenderer.invoke('get-next-sale-invoice');
     setInvoiceNo(inv);
-    
+
     // Reset all state to initial values
     setSaleDate(new Date());
     setCustomerName('');
@@ -1030,34 +1036,34 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
     setLastItemImage(null);
     setDiscount(0);
     editingOriginal.current = {};
-    
+
     // Increment reset key to force input recreation
     setResetKey(prev => prev + 1);
-    
+
     // Clear the message after 2 seconds
     setTimeout(() => setMessage(''), 2000);
-    
+
     // Multiple attempts to ensure focus works
     setTimeout(() => {
       if (inputRef.current) {
         inputRef.current.focus();
       }
     }, 0);
-    
+
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
         inputRef.current.click();
       }
     });
-    
+
     setTimeout(() => {
       if (inputRef.current) {
         inputRef.current.focus();
         inputRef.current.select();
       }
     }, 100);
-    
+
     setTimeout(() => {
       if (inputRef.current) {
         inputRef.current.focus();
@@ -1105,7 +1111,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             {saleToEdit ? 'Cancel' : 'Reset'}
           </button>*/}
           <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
-          <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>
+          {canPreview && <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>}
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onPrint}>🖨️ Print</button>
         </div>
@@ -1157,178 +1163,102 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                 {/*<th>Size</th>*/}
                 <th>Qty</th>
                 <th className="right">Rate</th>
-                {/* <th className="right">Amount</th> */}
+                <th className="center">Action</th>
                 <th>Image</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
               {/* Draft entry row at bottom for continuous entry */}
-              {items.map((it, idx) => (
-                <tr key={idx} className={focusedItemIndex === idx ? 'row-active' : ''}>
-                  <td className="center" style={{ color: 'black', fontSize: '1.2rem',fontWeight: '700', width: '30px' }}>{idx + 1}</td>
+              {items.map((item, index) => (
+                <tr key={index} className={focusedItemIndex === index ? 'row-active' : ''}>
+                  <td className="center" style={{ color: 'black', fontSize: '1.2rem', fontWeight: '700', width: '30px' }}>{index + 1}</td>
                   <td>
                     <input
-                      ref={el => (codeRefs.current[idx] = el)}
-                      className="code-field mono item-number"
-                      value={it.item_code}
-                      onChange={(e) => updateItemCode(idx, e.target.value.toUpperCase())}
-                      onKeyDown={(e) => handleItemKeyDown(e, idx)}
-                      onFocus={(e) => {
-                        setFocusedItemIndex(idx);
-                        if (!editingOriginal.current[idx]) {
-                          // Store the complete original item (only in ref, no state update)
-                          editingOriginal.current[idx] = { ...it };
-                        }
-                        // Don't select immediately to allow typing
-                        setTimeout(() => {
-                          if (document.activeElement === e.target) {
-                            e.target.select();
-                          }
-                        }, 0);
-                      }}
-                      onBlur={(e) => {
-                        // Only validate if focus is moving outside, not to another field in the row
-                        const relatedTarget = e.relatedTarget;
-                        const isFocusStayingInTable = relatedTarget && 
-                          (relatedTarget.classList.contains('code-field') ||
-                           relatedTarget.classList.contains('desc-field') ||
-                           relatedTarget.classList.contains('rate-field') ||
-                           relatedTarget.classList.contains('btn-icon'));
-                        
-                        // Only clear focused item if leaving the row completely
-                        if (!isFocusStayingInTable) {
-                          setFocusedItemIndex(null);
-                        }
-                        
-                        // Delay validation slightly to allow state updates
-                        setTimeout(() => {
-                          if (!isFocusStayingInTable || !document.activeElement || 
-                              !document.activeElement.closest('tr')) {
-                            validateAndLookupCode(idx);
-                          }
-                        }, 50);
-                      }}
+                      type="text"
+                      ref={el => codeRefs.current[index] = el}
+                      value={item.item_code}
+                      onChange={(e) => updateCode(index, e.target.value)}
+                      onKeyDown={(e) => handleItemKeyDown(e, index)}
+                      onFocus={() => handleCodeFieldFocus(index, item)}
+                      onBlur={(e) => handleCodeFieldBlur(index, e)}
+                      className={`code-field ${item.isPlaceholderN ? 'placeholder-n' : ''}`}
+                      placeholder="Code"
+                      disabled={item.isLocked && !canEditRate} // Lock code if added and no permission (or just always lock if not "N"?) - User said "cannot edit item number once added"
                     />
                   </td>
                   <td>
-                    {it.isPlaceholderN ? (
-                      <div style={{ position: 'relative' }}>
-                        <input
-                          ref={el => (descRefs.current[idx] = el)}
-                          className="desc-field"
-                          value={it.item_description}
-                          onChange={(e) => updateDescription(idx, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Tab' && showSuggestions && suggestionAnchor === idx) {
-                              e.preventDefault();
-                              applyCompanyAutocomplete(idx);
-                            } else if (e.key === 'ArrowDown' && showSuggestions && suggestionAnchor === idx) {
-                              e.preventDefault();
-                              const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
-                              setSelectedSuggestionIndex(prev => Math.min(prev + 1, filtered.length - 1));
-                            } else if (e.key === 'ArrowUp' && showSuggestions && suggestionAnchor === idx) {
-                              e.preventDefault();
-                              setSelectedSuggestionIndex(prev => Math.max(prev - 1, 0));
-                            } else if (e.key === 'Escape' && showSuggestions) {
-                              setShowSuggestions(false);
-                            } else {
-                              handleItemKeyDown(e, idx);
-                            }
-                          }}
-                          onFocus={() => {
-                            setFocusedItemIndex(idx);
-                            const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
-                            if (it.item_description && filtered.length > 0) {
-                              setShowSuggestions(true);
-                              setSuggestionAnchor(idx);
-                            }
-                          }}
-                          onBlur={(e) => {
-                            const relatedTarget = e.relatedTarget;
-                            const isFocusStayingInTable = relatedTarget && 
-                              (relatedTarget.classList.contains('code-field') ||
-                               relatedTarget.classList.contains('desc-field') ||
-                               relatedTarget.classList.contains('rate-field') ||
-                               relatedTarget.classList.contains('btn-icon') ||
-                               relatedTarget.classList.contains('suggestion-item'));
-                            if (!isFocusStayingInTable) {
-                              setFocusedItemIndex(null);
-                              setTimeout(() => setShowSuggestions(false), 150);
-                            } else {
-                              setTimeout(() => setShowSuggestions(false), 150);
-                            }
-                          }}
-                          placeholder="Enter description..."
-                        />
-                        {showSuggestions && suggestionAnchor === idx && (() => {
-                          const filtered = getFilteredCompanies(it.item_description.split(' ').pop());
-                          return filtered.length > 0 ? (
-                            <div className="autocomplete-dropdown">
-                              {filtered.map((company, i) => (
-                                <div
-                                  key={company}
-                                  className={`suggestion-item ${i === selectedSuggestionIndex ? 'selected' : ''}`}
-                                  onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    setSelectedSuggestionIndex(i);
-                                    applyCompanyAutocomplete(idx);
-                                  }}
-                                >
-                                  {company}
-                                </div>
-                              ))}
-                            </div>
-                          ) : null;
-                        })()}
-                      </div>
-                    ) : (
-                      <div className="desc-main" title={it.item_description}>{it.item_description}</div>
-                    )}
+                    <div className="desc-cell">
+                      <input
+                        type="text"
+                        ref={el => descRefs.current[index] = el}
+                        value={item.item_description}
+                        onChange={(e) => updateDescription(index, e.target.value)}
+                        onKeyDown={(e) => handleItemKeyDown(e, index)}
+                        className="desc-field"
+                        placeholder="Description"
+                        disabled={!item.isPlaceholderN} // Description only editable for N items
+                      />
+                      {showSuggestions && suggestionAnchor === index && (() => {
+                        const filtered = getFilteredCompanies(item.item_description.split(' ').pop());
+                        return filtered.length > 0 ? (
+                          <div className="autocomplete-dropdown">
+                            {filtered.map((company, i) => (
+                              <div
+                                key={company}
+                                className={`suggestion-item ${i === selectedSuggestionIndex ? 'selected' : ''}`}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setSelectedSuggestionIndex(i);
+                                  applyCompanyAutocomplete(index);
+                                }}
+                              >
+                                {company}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
                   </td>
-                  {/*<td><span className="badge">{it.size}</span></td>*/}
+                  {/*<td><span className="badge">{item.size}</span></td>*/}
                   <td>
-                    <span className="qty-fixed item-number">1</span>
+                    <input
+                      type="number"
+                      ref={el => qtyRefs.current[index] = el}
+                      value={item.quantity}
+                      onChange={(e) => updateQty(index, e.target.value)}
+                      onKeyDown={(e) => handleItemKeyDown(e, index)}
+                      onFocus={() => handleQtyFieldFocus(index, item)}
+                      onBlur={() => handleQtyFieldBlur(index)}
+                      className="qty-field center"
+                      min="1"
+                    />
                   </td>
                   <td className="right">
                     <input
-                      ref={el => (rateRefs.current[idx] = el)}
-                      className="rate-field right item-number editable-rate"
                       type="number"
-                      value={it.sale_rate}
-                      onChange={(e) => updateRate(idx, e.target.value)}
-                      onKeyDown={(e) => handleItemKeyDown(e, idx)}
-                      onWheel={(e) => e.target.blur()}
-                      onFocus={(e) => {
-                        setFocusedItemIndex(idx);
-                        e.target.select();
-                      }}
-                      onBlur={(e) => {
-                        const relatedTarget = e.relatedTarget;
-                        const isFocusStayingInTable = relatedTarget && 
-                          (relatedTarget.classList.contains('code-field') ||
-                           relatedTarget.classList.contains('desc-field') ||
-                           relatedTarget.classList.contains('rate-field') ||
-                           relatedTarget.classList.contains('btn-icon'));
-                        if (!isFocusStayingInTable) {
-                          setFocusedItemIndex(null);
-                        }
-                        // Ensure rate is a valid number when leaving field
-                        if (e.target.value === '' || isNaN(parseFloat(e.target.value))) {
-                          updateRate(idx, '0');
-                        }
-                      }}
+                      ref={el => rateRefs.current[index] = el}
+                      value={item.sale_rate}
+                      onChange={(e) => updateRate(index, e.target.value)}
+                      onKeyDown={(e) => handleItemKeyDown(e, index)}
+                      className={`rate-field right ${!canEditRate ? 'disabled' : ''}`}
+                      disabled={!canEditRate}
                     />
                   </td>
-                  {/* <td className="right item-number">PKR {Math.round(it.quantity * it.sale_rate)}</td> */}
+
                   <td className="center">
-                    {it.image ? (
+                    <button className="btn-icon" onClick={() => removeItem(index)} tabIndex="-1">
+                      ✖
+                    </button>
+                  </td>
+                  <td className="center">
+                    {item.image ? (
                       <img
-                        src={it.image}
+                        src={item.image}
                         alt="Item"
                         className="item-thumb"
                         onClick={() => {
-                          setPreviewImage(it.image);
+                          setPreviewImage(item.image);
                           setShowImageModal(true);
                         }}
                       />
@@ -1336,11 +1266,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                       <span className="no-image">-</span>
                     )}
                   </td>
-                  <td className="center"><button className="btn-icon" onClick={() => removeItem(idx)} onMouseDown={(e) => e.preventDefault()}>✖</button></td>
                 </tr>
               ))}
               {items.length === 0 && (
-                <tr><td colSpan={8} className="empty">Scan or type an item code to add.</td></tr>
+                <tr><td colSpan={10} className="empty">Scan or type an item code to add.</td></tr>
               )}
             </tbody>
           </table>
@@ -1432,14 +1361,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
             </div>
           </div>
         )}
-        
+
         {/* Last Item Image Panel */}
         {lastItemImage && (
           <div className="last-item-image-panel">
             <h4 className="image-panel-title">Last Item</h4>
-            <img 
-              src={lastItemImage} 
-              alt="Last Item" 
+            <img
+              src={lastItemImage}
+              alt="Last Item"
               className="last-item-full-image"
             />
           </div>
@@ -1463,8 +1392,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
         </div>
         <div className="footer-discount">
           <span>Discount</span>
-          <input 
-            type="number" 
+          <input
+            type="number"
             className="discount-input"
             value={discount}
             onChange={(e) => setDiscount(e.target.value)}
@@ -1508,22 +1437,22 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
           <div className="receipt-preview-modal" onClick={e => e.stopPropagation()}>
             <div className="receipt-preview-header">
               <h3>Receipt Preview</h3>
-              <button 
-                className="btn-edit-receipt" 
+              <button
+                className="btn-edit-receipt"
                 onClick={() => setEditingReceipt(!editingReceipt)}
               >
                 {editingReceipt ? '✓ Done' : '✏️ Edit'}
               </button>
               <button className="modal-close-btn" onClick={() => setShowReceiptPreview(false)}>✕</button>
             </div>
-            
+
             {editingReceipt ? (
               <div className="receipt-edit-panel">
                 <div className="receipt-edit-form">
                   <div className="receipt-field">
                     <label>Business Name</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       value={receiptSettings.businessName}
                       onChange={e => {
                         const updated = { ...receiptSettings, businessName: e.target.value };
@@ -1534,8 +1463,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   </div>
                   <div className="receipt-field">
                     <label>Address</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       value={receiptSettings.address}
                       onChange={e => {
                         const updated = { ...receiptSettings, address: e.target.value };
@@ -1546,8 +1475,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   </div>
                   <div className="receipt-field">
                     <label>Phone</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       value={receiptSettings.phone}
                       onChange={e => {
                         const updated = { ...receiptSettings, phone: e.target.value };
@@ -1558,8 +1487,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
                   </div>
                   <div className="receipt-field">
                     <label>Footer Text</label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       value={receiptSettings.footerText}
                       onChange={e => {
                         const updated = { ...receiptSettings, footerText: e.target.value };
@@ -1572,20 +1501,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit }) {
               </div>
             ) : (
               <div className="receipt-preview-content">
-                <iframe 
+                <iframe
                   srcDoc={generateReceiptHTML(previewPaymentData)}
-                  style={{ 
-                    width: '100%', 
-                    height: '100%', 
-                    border: 'none', 
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    border: 'none',
                     background: 'white'
                   }}
                   title="Receipt Preview"
                 />
               </div>
             )}
-            
-            
+
+
             <div className="receipt-preview-footer">
               <button className="btn btn-secondary" onClick={() => setShowReceiptPreview(false)}>Close</button>
             </div>

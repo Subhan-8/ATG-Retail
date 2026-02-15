@@ -10,6 +10,14 @@ function LoginPage({ onLoginSuccess }) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [message, setMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [usersExist, setUsersExist] = useState(true);
+
+  React.useEffect(() => {
+    ipcRenderer.invoke('check-any-users').then(exists => {
+      setUsersExist(exists);
+      if (!exists) setIsRegistering(true);
+    });
+  }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -24,7 +32,7 @@ function LoginPage({ onLoginSuccess }) {
     if (result.success) {
       setMessage('✅ Login successful!');
       setTimeout(() => {
-        onLoginSuccess(result.userId, result.username, result.password);
+        onLoginSuccess(result.userId, result.username, result.password, result.role, result.permissions);
       }, 500);
     } else {
       setMessage(`❌ ${result.error}`);
@@ -59,7 +67,9 @@ function LoginPage({ onLoginSuccess }) {
         setPassword('');
         setConfirmPassword('');
         setIsRegistering(false);
+        setIsRegistering(false);
         setMessage('');
+        ipcRenderer.invoke('check-any-users').then(setUsersExist);
       }, 1000);
     } else {
       setMessage(`❌ ${result.error}`);
@@ -135,20 +145,22 @@ function LoginPage({ onLoginSuccess }) {
 
         <div className="form-footer">
           <p>
-            {isRegistering ? 'Already have an account?' : "Don't have an account?"}
-            <button
-              type="button"
-              className="toggle-btn"
-              onClick={() => {
-                setIsRegistering(!isRegistering);
-                setMessage('');
-                setUsername('');
-                setPassword('');
-                setConfirmPassword('');
-              }}
-            >
-              {isRegistering ? 'Login' : 'Sign Up'}
-            </button>
+            {isRegistering ? 'Already have an account?' : (usersExist ? '' : "Don't have an account?")}
+            {!usersExist && (
+              <button
+                type="button"
+                className="toggle-btn"
+                onClick={() => {
+                  setIsRegistering(!isRegistering);
+                  setMessage('');
+                  setUsername('');
+                  setPassword('');
+                  setConfirmPassword('');
+                }}
+              >
+                {isRegistering ? 'Login' : 'Sign Up'}
+              </button>
+            )}
           </p>
         </div>
       </div>

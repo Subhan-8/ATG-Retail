@@ -191,9 +191,9 @@ function PurchaseList({ onEditPurchase }) {
                       >
                         Details
                       </button>
-                      {!purchase.is_posted && (
+                      {!purchase.is_posted && onEditPurchase && (
                         <button
-                          onClick={() => onEditPurchase && onEditPurchase(purchase)}
+                          onClick={() => onEditPurchase(purchase)}
                           className="btn-edit"
                           style={{ marginLeft: '8px', cursor: 'pointer', padding: '4px 8px' }}
                         >

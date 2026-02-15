@@ -1,0 +1,348 @@
+import React, { useState, useEffect } from 'react';
+import './UserManagement.css';
+
+const { ipcRenderer } = window.require('electron');
+
+const AVAILABLE_PERMISSIONS = [
+    { id: 'view_stock', label: 'View Stock Inventory' },
+    { id: 'view_products', label: 'View Product List' },
+    { id: 'view_print_preview', label: 'View Print Preview' },
+    { id: 'manage_products', label: 'Manage Products (Add/Edit)' },
+    { id: 'view_purchases', label: 'View Purchases' },
+    { id: 'manage_purchases', label: 'Manage Purchases (Add/Edit)' },
+    { id: 'view_sales', label: 'View Sales History' },
+    { id: 'create_sale', label: 'Create New Sale' },
+    { id: 'modify_sale_rate', label: 'Modify Sale Rate' },
+    { id: 'view_purchase_rate', label: 'View Purchase Rate' },
+    { id: 'manage_returns', label: 'Manage Returns' },
+    { id: 'manage_users', label: 'Manage Users (Admin)' },
+    { id: 'print_barcodes', label: 'Print Barcodes' },
+    { id: 'email_settings', label: 'Email Settings' },
+    { id: 'delete_records', label: 'Delete Records' }
+];
+
+function UserManagement({ currentUser }) {
+    const [users, setUsers] = useState([]);
+    const [isLoading, setIsLoading] = useState(false);
+    const [showForm, setShowForm] = useState(false);
+    const [editingUser, setEditingUser] = useState(null);
+    const [message, setMessage] = useState('');
+
+    // Form State
+    const [formData, setFormData] = useState({
+        username: '',
+        password: '',
+        role: 'user',
+        permissions: []
+    });
+
+    useEffect(() => {
+        loadUsers();
+    }, []);
+
+    const loadUsers = async () => {
+        setIsLoading(true);
+        try {
+            const result = await ipcRenderer.invoke('get-users');
+            setUsers(result || []);
+        } catch (error) {
+            console.error('Error loading users:', error);
+            setMessage({ type: 'error', text: 'Failed to load users' });
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setFormData(prev => ({ ...prev, [name]: value }));
+    };
+
+    const handlePermissionToggle = (permId) => {
+        setFormData(prev => {
+            const currentPerms = prev.permissions || [];
+            if (currentPerms.includes(permId)) {
+                return { ...prev, permissions: currentPerms.filter(p => p !== permId) };
+            } else {
+                return { ...prev, permissions: [...currentPerms, permId] };
+            }
+        });
+    };
+
+    const handleSelectAllPermissions = () => {
+        setFormData(prev => ({
+            ...prev,
+            permissions: AVAILABLE_PERMISSIONS.map(p => p.id)
+        }));
+    };
+
+    const handleDeselectAllPermissions = () => {
+        setFormData(prev => ({
+            ...prev,
+            permissions: []
+        }));
+    };
+
+    const resetForm = () => {
+        setFormData({
+            username: '',
+            password: '',
+            role: 'user',
+            permissions: []
+        });
+        setEditingUser(null);
+        setShowForm(false);
+        setMessage('');
+    };
+
+    const handleEditClick = (user) => {
+        setEditingUser(user);
+        setFormData({
+            username: user.username,
+            password: '', // Don't show password
+            role: user.role,
+            permissions: user.permissions || []
+        });
+        setShowForm(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleDeleteClick = async (userId) => {
+        if (userId === currentUser.id) {
+            alert("You cannot delete yourself!");
+            return;
+        }
+
+        if (window.confirm('Are you sure you want to delete this user?')) {
+            try {
+                const result = await ipcRenderer.invoke('delete-user', userId);
+                if (result.success) {
+                    setMessage({ type: 'success', text: 'User deleted successfully' });
+                    loadUsers();
+                } else {
+                    setMessage({ type: 'error', text: result.error || 'Failed to delete user' });
+                }
+            } catch (error) {
+                console.error('Error deleting user:', error);
+                setMessage({ type: 'error', text: 'Error deleting user' });
+            }
+        }
+    };
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+
+        if (!formData.username) {
+            setMessage({ type: 'error', text: 'Username is required' });
+            return;
+        }
+
+        if (!editingUser && !formData.password) {
+            setMessage({ type: 'error', text: 'Password is required for new users' });
+            return;
+        }
+
+        // Auto-assign all permissions if admin
+        let submitData = { ...formData };
+        if (submitData.role === 'admin') {
+            submitData.permissions = ['all'];
+        }
+
+        try {
+            let result;
+            if (editingUser) {
+                result = await ipcRenderer.invoke('update-user', {
+                    id: editingUser.id,
+                    ...submitData
+                });
+            } else {
+                result = await ipcRenderer.invoke('register', submitData);
+            }
+
+            if (result.success) {
+                setMessage({ type: 'success', text: editingUser ? 'User updated successfully' : 'User created successfully' });
+                loadUsers();
+                resetForm();
+            } else {
+                setMessage({ type: 'error', text: result.error || 'Operation failed' });
+            }
+        } catch (error) {
+            console.error('Error saving user:', error);
+            setMessage({ type: 'error', text: 'An unexpected error occurred' });
+        }
+    };
+
+    return (
+        <div className="user-management-container">
+            <div className="user-management-header">
+                <h2>👥 User Management</h2>
+                {!showForm && (
+                    <button className="btn-add-user" onClick={() => setShowForm(true)}>
+                        <span>➕</span> Add New User
+                    </button>
+                )}
+            </div>
+
+            {message && (
+                <div className={`message ${message.type}`}>
+                    {message.text}
+                </div>
+            )}
+
+            {showForm && (
+                <div className="user-form-card">
+                    <h3>{editingUser ? 'Edit User' : 'Create New User'}</h3>
+                    <form onSubmit={handleSubmit}>
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label>Username</label>
+                                <input
+                                    type="text"
+                                    name="username"
+                                    value={formData.username}
+                                    onChange={handleInputChange}
+                                    placeholder="Enter username"
+                                    className="form-input"
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label>Password {editingUser && '(Leave blank to keep current)'}</label>
+                                <input
+                                    type="password"
+                                    name="password"
+                                    value={formData.password}
+                                    onChange={handleInputChange}
+                                    placeholder={editingUser ? "Enter new password" : "Enter password"}
+                                    className="form-input"
+                                />
+                            </div>
+                            <div className="form-group">
+                                <label>Role</label>
+                                <select
+                                    name="role"
+                                    value={formData.role}
+                                    onChange={handleInputChange}
+                                    className="form-input"
+                                >
+                                    <option value="user">User</option>
+                                    <option value="admin">Admin</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        {formData.role !== 'admin' && (
+                            <div className="shop-permissions-section">
+                                <h4>Permissions</h4>
+                                <div className="permissions-actions" style={{ marginBottom: '10px' }}>
+                                    <button type="button" onClick={handleSelectAllPermissions} style={{ marginRight: '10px', fontSize: '12px', cursor: 'pointer' }}>Select All</button>
+                                    <button type="button" onClick={handleDeselectAllPermissions} style={{ fontSize: '12px', cursor: 'pointer' }}>Deselect All</button>
+                                </div>
+                                <div className="permissions-grid">
+                                    {AVAILABLE_PERMISSIONS.map(perm => (
+                                        <label key={perm.id} className="permission-checkbox">
+                                            <input
+                                                type="checkbox"
+                                                checked={formData.permissions.includes(perm.id)}
+                                                onChange={() => handlePermissionToggle(perm.id)}
+                                            />
+                                            <span>{perm.label}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="form-actions">
+                            <button type="button" className="btn-cancel" onClick={resetForm}>
+                                Cancel
+                            </button>
+                            <button type="submit" className="btn-save">
+                                {editingUser ? 'Update User' : 'Create User'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            <div className="users-table-container">
+                <table className="users-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Username</th>
+                            <th>Role</th>
+                            <th>Permissions</th>
+                            <th>Created At</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {users.map(user => (
+                            <tr key={user.id}>
+                                <td>{user.id}</td>
+                                <td>{user.username}</td>
+                                <td>
+                                    <span className={`role-badge ${user.role}`}>
+                                        {user.role}
+                                    </span>
+                                </td>
+                                <td>
+                                    <div className="permissions-tags">
+                                        {user.role === 'admin' ? (
+                                            <span className="perm-tag">ALL ACCESS</span>
+                                        ) : user.permissions && user.permissions.length > 0 ? (
+                                            user.permissions.length > 3 ? (
+                                                <>
+                                                    {user.permissions.slice(0, 3).map(p => (
+                                                        <span key={p} className="perm-tag">{p}</span>
+                                                    ))}
+                                                    <span className="perm-tag">+{user.permissions.length - 3} more</span>
+                                                </>
+                                            ) : (
+                                                user.permissions.map(p => (
+                                                    <span key={p} className="perm-tag">{p}</span>
+                                                ))
+                                            )
+                                        ) : (
+                                            <span className="perm-tag" style={{ opacity: 0.5 }}>None</span>
+                                        )}
+                                    </div>
+                                </td>
+                                <td>{new Date(user.created_at).toLocaleDateString()}</td>
+                                <td>
+                                    <div className="action-buttons">
+                                        <button
+                                            className="btn-edit"
+                                            onClick={() => handleEditClick(user)}
+                                            title="Edit"
+                                        >
+                                            ✏️
+                                        </button>
+                                        {user.id !== currentUser.id && (
+                                            <button
+                                                className="btn-delete"
+                                                onClick={() => handleDeleteClick(user.id)}
+                                                title="Delete"
+                                            >
+                                                🗑️
+                                            </button>
+                                        )}
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                        {users.length === 0 && !isLoading && (
+                            <tr>
+                                <td colSpan="6" className="empty-state">
+                                    No users found
+                                </td>
+                            </tr>
+                        )}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+export default UserManagement;

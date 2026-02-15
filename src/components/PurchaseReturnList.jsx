@@ -215,7 +215,7 @@ function PurchaseReturnList({ currentUser, onEditReturn }) {
                                             >
                                                 Details
                                             </button>
-                                            {!ret.is_posted && (
+                                            {!ret.is_posted && onEditReturn && (
                                                 <button
                                                     onClick={() => handleEdit(ret.id)}
                                                     className="btn-edit"

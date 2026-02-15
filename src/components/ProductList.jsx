@@ -68,15 +68,15 @@ function ProductList({ onViewDetails, onEditProduct }) {
                 <th style={{ width: '60px' }}>Qty</th>
                 <th style={{ width: '100px' }} className="center-text">Purchase</th>
                 <th style={{ width: '100px' }}>Date</th>
-                <th style={{ width: '60px' }}></th>
+                {onEditProduct && <th style={{ width: '60px' }}></th>}
               </tr>
             </thead>
             <tbody>
               {filteredProducts.map(product => (
                 <tr
                   key={product.id}
-                  className="product-row"
-                  onClick={() => onEditProduct(product)}
+                  className={`product-row ${onEditProduct ? 'clickable' : ''}`}
+                  onClick={() => onEditProduct && onEditProduct(product)}
                 >
                   <td className="font-bold">{product.item_no}</td>
                   <td>
@@ -96,9 +96,11 @@ function ProductList({ onViewDetails, onEditProduct }) {
                   <td className="text-muted">
                     {new Date(product.updated_at || product.created_at).toLocaleDateString()}
                   </td>
-                  <td className="center-text">
-                    <button className="btn-icon">✏️</button>
-                  </td>
+                  {onEditProduct && (
+                    <td className="center-text">
+                      <button className="btn-icon">✏️</button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

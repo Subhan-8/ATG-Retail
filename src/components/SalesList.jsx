@@ -101,11 +101,11 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
                 const displayDateTime = s.updated_at || s.created_at || s.sale_date;
                 const saleDateTime = new Date(displayDateTime);
                 return (
-                  <tr 
-                    key={s.id} 
+                  <tr
+                    key={s.id}
                     ref={idx === selectedIndex ? selectedRowRef : null}
-                    onClick={() => onEditSale && onEditSale(s)} 
-                    className={`clickable-row ${idx === selectedIndex ? 'selected-row' : ''}`}
+                    onClick={() => onEditSale && onEditSale(s)}
+                    className={`sales-row ${onEditSale ? 'clickable-row' : ''} ${idx === selectedIndex ? 'selected-row' : ''}`}
                   >
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
                     <td>
