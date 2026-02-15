@@ -1,330 +1,104 @@
-.barcode-sheet-container {
-  width: 100%;
-  height: 100vh;
-  background: white;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.print-controls {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 15px;
-  padding: 15px;
-  background: #f9fafb;
-  border-bottom: 1px solid #e4e6ef;
-  flex-shrink: 0;
-}
-
-.print-info {
-  flex: 1;
-  text-align: center;
-}
-
-.print-info p {
-  margin: 0;
-  padding: 8px 15px;
-  background: #fff4e5;
-  border-left: 3px solid #ffa800;
-  font-size: 0.85rem;
-  color: #663c00;
-  border-radius: 4px;
-}
-
-.btn-back,
-.btn-print-now {
-  padding: 10px 20px;
-  border: none;
-  border-radius: 6px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-back {
-  background: #f3f6f9;
-  color: #7e8299;
-}
-
-.btn-back:hover {
-  background: #e4e6ef;
-}
-
-.btn-print-now {
-  background: #1bc5bd;
-  color: white;
-}
-
-.btn-print-now:hover {
-  background: #0fa89e;
-}
-
-/* Barcode Sheet Layout - Scrollable */
-.barcode-sheet {
-  display: grid;
-  grid-template-columns: repeat(1, 1fr);
-  gap: 10px;
-  padding: 20px;
-  max-width: 1200px;
-  margin: 0 auto;
-  overflow-y: auto;
-  flex: 1;
-}
-
 .barcode-label {
   border: 1px solid #e4e6ef;
   border-radius: 4px;
-  padding: 4px;
+  padding: 2mm 3mm;
   background: white;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   width: 50mm;
-  height: 35mm;
+  height: 25mm;
   box-sizing: border-box;
   position: relative;
+  font-family: 'Arial', sans-serif;
+  /* Match Font 0 */
 }
 
 .label-header {
   width: 100%;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
+  margin-bottom: 0;
+  line-height: 1;
 }
 
 .label-item-code {
-  font-size: 1rem;
+  font-size: 11pt;
   font-weight: 900;
-  font-family: monospace;
-  color: #1e1e2d;
-  -webkit-text-stroke: 0.3px #1e1e2d;
-  text-stroke: 0.3px #1e1e2d;
+  font-family: 'Arial', sans-serif;
+  color: #000;
+  line-height: 1;
+}
+
+.label-item-code span {
+  border-bottom: 2px solid black;
+}
+
+.label-brand-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .label-brand {
-  font-size: 0.65rem;
-  font-weight: 700;
-  color: #666;
-  letter-spacing: 1px;
+  font-size: 8pt;
+  font-weight: 600;
+  color: #000;
+}
+
+.label-sub-brand {
+  font-size: 5pt;
+  font-weight: 600;
+  color: #000;
 }
 
 .barcode-canvas {
-  width: 100%;
-  max-width: 45mm;
-  height: auto;
-  margin: 1mm 0;
+  width: 98%;
+  height: 40px;
+  margin: 1px 0;
+  align-self: flex-start;
+  object-fit: fill;
 }
 
 .label-item-name {
-  font-size: 0.85rem;
-  color: #1e1e2d;
-  text-align: center;
-  line-height: 1.1;
-  font-weight: 900;
+  font-size: 7pt;
+  color: #000;
+  text-align: left;
+  line-height: 1;
+  font-weight: 600;
   width: 100%;
-  margin: 0.3mm 0;
-  padding: 0;
-  min-height: 1.2em;
-  max-height: 2em;
+  margin: 1px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.label-description {
+  display: none;
 }
 
 .label-footer {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   width: 100%;
-  gap: 2mm;
-  padding: 0 1mm;
+  margin-top: auto;
+  line-height: 1;
 }
 
 .label-size {
-  font-size: 1.5rem;
-  font-weight: 900;
+  font-size: 16pt;
+  font-weight: 800;
   color: #000;
-  letter-spacing: 0.5px;
-  line-height: 1;
+  line-height: 0.9;
 }
 
 .label-price {
-  font-size: 1.5rem;
-  font-weight: 900;
+  font-size: 18pt;
+  font-weight: 800;
   color: #000;
-  letter-spacing: 0.5px;
-  line-height: 1;
-}
-
-/* Print Styles */
-@media print {
-  /* Hide non-print elements */
-  .no-print,
-  .print-controls,
-  .app-sidebar {
-    display: none !important;
-  }
-
-  /* Reset everything */
-  * {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-    box-sizing: border-box;
-  }
-
-  html, body {
-    margin: 0 !important;
-    padding: 0 !important;
-    width: 100%;
-    height: auto;
-    overflow: visible !important;
-    background: white;
-  }
-
-  body * {
-    overflow: visible !important;
-  }
-
-  .app-container,
-  .app-main-content,
-  .barcode-sheet-container {
-    display: block !important;
-    width: 100% !important;
-    height: auto !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    overflow: visible !important;
-    background: transparent !important;
-  }
-
-  .barcode-sheet {
-    display: grid !important;
-    grid-template-columns: repeat(1, 1fr) !important;
-    gap: 2mm !important;
-    padding-left: 23mm !important;
-    padding-top: 0 !important;
-    margin: 0 !important;
-    width: 100% !important;
-    max-width: none !important;
-    height: auto !important;
-    overflow: visible !important;
-  }
-
-  .barcode-label {
-    border: 1px solid #000 !important;
-    padding: 1mm !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-    width: 50mm !important;
-    height: 25mm !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    background: white !important;
-    margin: 0 !important;
-    box-sizing: border-box !important;
-    position: relative !important;
-  }
-
-  .label-header {
-    width: 100% !important;
-    display: flex !important;
-    justify-content: space-between !important;
-    align-items: flex-start !important;
-  }
-
-  .label-item-code {
-    font-size: 9pt !important;
-    font-weight: 900 !important;
-    font-family: monospace !important;
-    color: #000 !important;
-    -webkit-text-stroke: 0.3px #000 !important;
-    text-stroke: 0.3px #000 !important;
-  }
-
-  .label-brand {
-    font-size: 7pt !important;
-    font-weight: 700 !important;
-    color: #000 !important;
-    letter-spacing: 1px !important;
-  }
-
-  .barcode-canvas {
-    width: 100% !important;
-    max-width: 45mm !important;
-    height: auto !important;
-    margin: 0.5mm 0 !important;
-  }
-
-  .label-item-name {
-    font-size: 9pt !important;
-    text-align: center !important;
-    color: #000 !important;
-    line-height: 1.1 !important;
-    font-weight: 900 !important;
-    width: 100% !important;
-    margin: 0.2mm 0 !important;
-    padding: 0 !important;
-    min-height: 1.2em !important;
-    max-height: 2em !important;
-  }
-
-  .label-footer {
-    display: flex !important;
-    justify-content: space-between !important;
-    align-items: center !important;
-    width: 100% !important;
-    gap: 2mm !important;
-    padding: 0 1mm !important;
-  }
-
-  .label-size {
-    font-size: 12pt !important;
-    font-weight: 900 !important;
-    color: #000 !important;
-    letter-spacing: 0.5px !important;
-    line-height: 1 !important;
-  }
-
-  .label-price {
-    font-size: 17pt !important;
-    font-weight: 900 !important;
-    color: #000 !important;
-    letter-spacing: 0.5px !important;
-    line-height: 1 !important;
-  }
-
-  @page {
-    size: A4 portrait;
-    margin: 0;
-  }
-
-  /* Hide all scrollbars */
-  ::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-  }
-  
-  * {
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
-  }
-}
-
-/* Alternative: Dedicated label printer format */
-@media print and (max-width: 3in) {
-  .barcode-sheet {
-    grid-template-columns: 1fr;
-    gap: 0;
-    padding: 0;
-  }
-
-  .barcode-label {
-    width: 2.5in;
-    height: 1.5in;
-    border: none;
-    page-break-after: always;
-  }
+  line-height: 0.9;
 }

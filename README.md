@@ -49,6 +49,18 @@ Desktop application for billing, inventory, and stock management for garments sh
    npm run build
    npm run package
    ```
+   > The installer will be created in the `release/` directory (e.g., `Al-Touheed Garments Setup 1.0.0.exe`).
+
+### 4. Distribution and Updates
+- **New Installation**: Share the `.exe` file. The app will install with a fresh database.
+- **Updating Existing**: Run the new `.exe` on the target machine. It will update the application code but **keep the existing database** and settings intact.
+
+   > The installer will be created in the `release/` directory (e.g., `Al-Touheed Garments Setup 1.0.0.exe`).
+
+### 4. Distribution and Updates
+- **New Installation**: Share the `.exe` file. The app will install with a fresh database.
+- **Updating Existing**: Run the new `.exe` on the target machine. It will update the application code but **keep the existing database** and settings intact.
+
 
 ## Project Structure
 

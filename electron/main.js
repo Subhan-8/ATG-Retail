@@ -1342,14 +1342,32 @@ ipcMain.handle('login', async (event, { username, password }) => {
 
     let userPermissions = [];
     try {
+      // First try standard parse
       userPermissions = permissions ? JSON.parse(permissions) : [];
-      // Handle double-encoded JSON if necessary
+
+      // Handle double-encoded JSON if necessary (string inside string)
       if (typeof userPermissions === 'string') {
-        userPermissions = JSON.parse(userPermissions);
+        try {
+          userPermissions = JSON.parse(userPermissions);
+        } catch (e) {
+          // If second parse fails, it might be just a string
+        }
       }
     } catch (e) {
-      console.error('Error parsing permissions for user:', dbUsername, e);
-      userPermissions = [];
+      console.warn('Initial JSON parse failed, attempting cleanup:', e.message);
+      try {
+        // Try to clean common malformed patterns like "[\"all\"]" -> ["all"]
+        // Remove backslashes before quotes
+        const cleaned = permissions.replace(/\\"/g, '"');
+        // Remove quotes around array brackets if present like "[...]"
+        const unquoted = cleaned.replace(/^"|"$|\\/g, '');
+        userPermissions = JSON.parse(unquoted);
+      } catch (err2) {
+        console.error('Error parsing permissions for user:', dbUsername, err2);
+        // Fallback for admin
+        if (userRole === 'admin') userPermissions = ['all'];
+        else userPermissions = [];
+      }
     }
 
     return {
@@ -1447,7 +1465,107 @@ ipcMain.handle('check-any-users', async () => {
   }
 });
 
-// Stock tracking handler - get current stock levels
+// ... existing code ...
+
+// Printer Handlers
+
+ipcMain.handle('get-printers', async (event) => {
+  // Use Electron's native API to list printers
+  const printers = await event.sender.getPrintersAsync();
+  return printers;
+});
+
+ipcMain.handle('print-raw', async (event, { printerName, data }) => {
+  try {
+    const tempDir = app.getPath('temp');
+    const tempPath = path.join(tempDir, `label_${Date.now()}.prn`);
+
+    // Write raw data to temp file
+    // Ensure we write binary or correct encoding - TSPL is usually just ASCII/Buffer
+    fs.writeFileSync(tempPath, data);
+
+    // Command to send to printer
+    // On Windows, "print /d:PrinterName file" is standard.
+    // However, PrinterName often needs to be a Share Name or mapped port for 'print' command.
+    // Alternative: Powershell "Out-Printer -Name 'PrinterName' -InputObject '...'" (text only)
+    // Better Alternative: Powershell "Start-Process -FilePath 'print' -ArgumentList '/d:\"PrinterName\" \"File\"'"
+    // OR: "Copy /b File \\Computer\Share"
+
+    // We will try the "print" command first as it can sometimes accept local spooler names if they are short/simple,
+    // but typically it wants a port or share.
+
+    // Strategy: Use Powershell to copy bytes to the printer object if possible, or fallback to 'print' command.
+    // Simplest reliable way for installed USB drivers is actually piping to the printer via RawPrint, but we don't have it.
+
+    // Let's try invoking a Powershell script that does:
+    // (Get-Content "path" -Encoding Byte) | Out-Printer -Name "PrinterName"
+    // Note: Out-Printer might interpret text.
+
+    // "print /d:PrinterName file" is the most standard for raw.
+    // We will assume the user has SHARED the printer if it's USB.
+
+    // Try to construct a network share path, which is required for USB printers via 'print' command
+    // Format: \\COMPUTERNAME\PrinterName
+    const computerName = process.env.COMPUTERNAME || 'localhost';
+
+    // We try two commands:
+    // 1. Direct name (works for LPT/COM)
+    // 2. Share path (works for Shared USB)
+
+    // Check if name already has \\
+    let dest = printerName;
+    if (!printerName.startsWith('\\\\') && !printerName.includes(':')) {
+      // If it looks like a simple name, assume it might be a share
+      dest = `\\\\${computerName}\\${printerName}`;
+    }
+
+    const command = `print /d:"${dest}" "${tempPath}"`;
+
+    console.log(`[PRINT-RAW] Executing: ${command}`);
+
+    // Execute
+    const { exec } = require('child_process');
+    return new Promise((resolve) => {
+      exec(command, (error, stdout, stderr) => {
+        console.log('[PRINT-RAW] Result:', stdout, 'Error:', error, 'Stderr:', stderr);
+
+        // Check for common "success" messages that are actually failures
+        const isFailure = error || (stdout && stdout.includes('Unable to initialize'));
+
+        if (isFailure) {
+          // Fallback: Try the exact name locally (just in case)
+          if (dest !== printerName) {
+            const fallbackCmd = `print /d:"${printerName}" "${tempPath}"`;
+            // console.log(`[PRINT-RAW] Retry local: ${fallbackCmd}`);
+            exec(fallbackCmd, (err2, out2, stderr2) => {
+              if (err2 || (out2 && out2.includes('Unable to initialize'))) {
+                resolve({
+                  success: false,
+                  error: `Failed to print. \n\nTips:\n1. Rename printer to a simple name (e.g. TSC).\n2. Share it with name 'TSC'.\n3. Try again.\n\nDetails: ${stdout || err2?.message}`
+                });
+              } else {
+                resolve({ success: true, message: out2 });
+              }
+              setTimeout(() => { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); }, 5000);
+            });
+            return;
+          }
+
+          resolve({ success: false, error: 'Failed path: ' + dest + '\nOutput: ' + stdout });
+        } else {
+          resolve({ success: true, message: stdout });
+        }
+        // Cleanup temp file
+        setTimeout(() => { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); }, 5000);
+      });
+    });
+
+  } catch (err) {
+    console.error('Print Raw Error:', err);
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('get-stock-levels', async () => {
   try {
     // Get all product variants with their purchase and sale quantities
