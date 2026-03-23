@@ -1,0 +1,466 @@
+import React, { useState, useEffect, useRef } from 'react';
+import './UserManagement.css';
+import './Reports.css';
+
+const { ipcRenderer } = window.require('electron');
+
+function Reports({ currentUser }) {
+    const getLocalDate = () => {
+        const now = new Date();
+        const offset = now.getTimezoneOffset();
+        const local = new Date(now.getTime() - offset * 60 * 1000);
+        return local.toISOString().slice(0, 10);
+    };
+
+    const [activeTab, setActiveTab] = useState('daily');
+    const [startDate, setStartDate] = useState(getLocalDate);
+    const [endDate, setEndDate] = useState(getLocalDate);
+
+    const [dailyReport, setDailyReport] = useState(null);
+    const [salesReport, setSalesReport] = useState(null);
+    const [stockReport, setStockReport] = useState(null);
+    const [userReport, setUserReport] = useState(null);
+
+    const [expandedUser, setExpandedUser] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [showProfit, setShowProfit] = useState(false);
+    const printRef = useRef(null);
+
+    const fetchReport = async () => {
+        setLoading(true);
+        try {
+            if (activeTab === 'daily') {
+                const data = await ipcRenderer.invoke('get-daily-report', { startDate, endDate });
+                setDailyReport(data);
+            } else if (activeTab === 'sales') {
+                const data = await ipcRenderer.invoke('get-sales-report', { startDate, endDate });
+                setSalesReport(data);
+            } else if (activeTab === 'stock') {
+                const data = await ipcRenderer.invoke('get-stock-report');
+                setStockReport(data);
+            } else if (activeTab === 'users') {
+                const data = await ipcRenderer.invoke('get-user-report', { startDate, endDate });
+                setUserReport(data);
+            }
+        } catch (error) {
+            console.error('Error fetching report:', error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // Fetch when tab or date changes
+    useEffect(() => {
+        fetchReport();
+    }, [activeTab, startDate, endDate]);
+
+    // Also refresh when the window regains focus (user returns from New Sale screen)
+    useEffect(() => {
+        const onFocus = () => fetchReport();
+        window.addEventListener('focus', onFocus);
+        return () => window.removeEventListener('focus', onFocus);
+    }, [activeTab, startDate, endDate]);
+
+    const fmt = (amount) => 'PKR ' + Math.round(amount || 0).toLocaleString();
+
+    const fmtTime = (dt) => {
+        if (!dt) return '-';
+        try {
+            return new Date(dt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit', hour12: true });
+        } catch { return dt; }
+    };
+
+    const handlePrint = () => {
+        const content = printRef.current?.innerHTML;
+        if (!content) return;
+        const win = window.open('', '_blank');
+        win.document.write(`
+            <html>
+            <head>
+                <title>Daily Report - ${startDate} to ${endDate}</title>
+                <style>
+                    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; font-size: 11px; }
+                    body { padding: 20px; color: #000; }
+                    h1 { font-size: 16px; margin-bottom: 4px; }
+                    h2 { font-size: 14px; margin: 12px 0 6px; border-bottom: 2px solid #333; padding-bottom: 4px; }
+                    h3 { font-size: 12px; margin: 8px 0 4px; color: #1a1a1a; }
+                    .header { text-align: center; margin-bottom: 16px; border-bottom: 2px solid #000; padding-bottom: 10px; }
+                    .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+                    .summary-card { border: 1px solid #ccc; padding: 8px; border-radius: 4px; }
+                    .summary-card .label { color: #555; font-size: 10px; }
+                    .summary-card .value { font-size: 13px; font-weight: bold; margin-top: 2px; }
+                    table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+                    th { background: #222; color: #fff; padding: 5px 4px; text-align: left; }
+                    td { padding: 4px; border-bottom: 1px solid #eee; }
+                    tr:nth-child(even) td { background: #f9f9f9; }
+                    .invoice-block { margin-bottom: 12px; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; }
+                    .invoice-header { background: #f0f4ff; padding: 6px 8px; display: flex; justify-content: space-between; align-items: center; }
+                    .invoice-meta { font-size: 10px; color: #555; }
+                    .return-block { margin-bottom: 12px; border: 1px solid #ffe0e0; border-radius: 4px; overflow: hidden; }
+                    .return-header { background: #fff0f0; padding: 6px 8px; display: flex; justify-content: space-between; }
+                    .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: bold; }
+                    .badge-cash { background:#d1fae5; color:#065f46; }
+                    .badge-digital { background:#dbeafe; color:#1e40af; }
+                    .badge-return { background:#fee2e2; color:#991b1b; }
+                    .total-row td { font-weight: bold; background: #f0f4ff !important; }
+                    @media print {
+                        body { padding: 10px; }
+                        .no-print { display: none; }
+                    }
+                </style>
+            </head>
+            <body>${content}</body>
+            </html>
+        `);
+        win.document.close();
+        setTimeout(() => { win.print(); }, 500);
+    };
+
+    return (
+        <div className="user-management-container">
+            <div className="header-row">
+                <h2>📊 Reports</h2>
+            </div>
+
+            <div className="tabs-container" style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap' }}>
+                {[
+                    { id: 'daily', label: '📋 Daily Report' },
+                    { id: 'sales', label: '📈 Sales Summary' },
+                    { id: 'stock', label: '📦 Stock Value' },
+                    { id: 'users', label: '👤 User Performance' },
+                ].map(t => (
+                    <button
+                        key={t.id}
+                        className={`btn ${activeTab === t.id ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setActiveTab(t.id)}
+                    >
+                        {t.label}
+                    </button>
+                ))}
+            </div>
+
+            {activeTab !== 'stock' && (
+                <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', padding: '10px', background: '#f3f4f6', borderRadius: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label>From:
+                        <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+                            style={{ marginLeft: '5px', padding: '5px', borderRadius: '4px', border: '1px solid #ccc' }} />
+                    </label>
+                    <label>To:
+                        <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+                            style={{ marginLeft: '5px', padding: '5px', borderRadius: '4px', border: '1px solid #ccc' }} />
+                    </label>
+                    <button className="btn btn-primary" onClick={fetchReport} disabled={loading}>
+                        {loading ? 'Loading...' : '🔄 Refresh'}
+                    </button>
+                    {activeTab === 'daily' && (
+                        <>
+                            <button
+                                className="btn btn-secondary"
+                                onClick={() => setShowProfit(p => !p)}
+                                style={{ background: showProfit ? '#f0fdf4' : undefined, border: showProfit ? '1px solid #10b981' : undefined, color: showProfit ? '#059669' : undefined }}
+                            >
+                                {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
+                            </button>
+                            <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
+                                🖨️ Print Report
+                            </button>
+                        </>
+                    )}
+                </div>
+            )}
+
+            <div className="report-content">
+                {loading && <div style={{ padding: '40px', textAlign: 'center', color: '#6b7280' }}>⏳ Loading Data...</div>}
+
+                {/* ==================== DAILY REPORT ==================== */}
+                {!loading && activeTab === 'daily' && dailyReport && !dailyReport.error && (
+                    <div ref={printRef}>
+                        {/* Print Header */}
+                        <div className="header" style={{ textAlign: 'center', marginBottom: '16px', borderBottom: '2px solid #1e40af', paddingBottom: '10px' }}>
+                            <h1 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e40af' }}>Al-Touheed Garments</h1>
+                            <div style={{ color: '#374151', marginTop: '4px' }}>
+                                Daily Report: <strong>{startDate === endDate ? startDate : `${startDate} to ${endDate}`}</strong>
+                            </div>
+                        </div>
+
+                        {/* Summary Cards */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
+                            {/* Row 1: Total Sales (full width) */}
+                            <div className="summary-card" style={{ gridColumn: '1 / -1', padding: '16px 20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: '4px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Total Sales</div>
+                                    <div style={{ fontSize: '1.6rem', fontWeight: 'bold', color: '#10b981', marginTop: '2px' }}>{fmt(dailyReport.summary.totalSales)}</div>
+                                </div>
+                                <div style={{ fontSize: '12px', color: '#6b7280' }}>{dailyReport.sales.length} invoice{dailyReport.sales.length !== 1 ? 's' : ''}</div>
+                            </div>
+                            {/* Row 2: Net Cash | Total Returns | Digital */}
+                            {[
+                                { label: 'Net Cash in Hand', value: fmt(dailyReport.summary.netCash), color: '#f59e0b' },
+                                { label: 'Total Returns', value: fmt(dailyReport.summary.totalReturns), color: '#ef4444' },
+                                { label: 'Digital (JazzCash/EasyPaisa)', value: fmt(dailyReport.summary.totalDigital), color: '#8b5cf6' },
+                            ].map((card, i) => (
+                                <div key={i} className="summary-card" style={{ padding: '14px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: `4px solid ${card.color}` }}>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{card.label}</div>
+                                    <div style={{ fontSize: '1.3rem', fontWeight: 'bold', color: card.color, marginTop: '4px' }}>{card.value}</div>
+                                </div>
+                            ))}
+                            {/* Net Profit — toggled */}
+                            {showProfit && (
+                                <div className="summary-card" style={{ gridColumn: '1 / -1', padding: '14px 20px', background: '#f0fdf4', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: '4px solid #059669', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div>
+                                        <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Net Profit</div>
+                                        <div style={{ fontSize: '1.6rem', fontWeight: 'bold', color: '#059669', marginTop: '2px' }}>{fmt(dailyReport.summary.netProfit)}</div>
+                                    </div>
+                                    <div style={{ fontSize: '12px', color: '#6b7280' }}>Profit lost on returns: {fmt(dailyReport.summary.profitLostOnReturns)}</div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Sales Invoices */}
+                        <h2 style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '12px', paddingBottom: '6px', borderBottom: '2px solid #1e40af', color: '#1e3a8a' }}>
+                            🧾 Sales Invoices ({dailyReport.sales.length})
+                        </h2>
+
+                        {dailyReport.sales.length === 0 && (
+                            <div style={{ padding: '20px', textAlign: 'center', color: '#9ca3af', background: '#f9fafb', borderRadius: '8px', marginBottom: '16px' }}>
+                                No sales for this period.
+                            </div>
+                        )}
+
+                        {dailyReport.sales.map((sale, idx) => (
+                            <div key={idx} className="invoice-block" style={{ marginBottom: '14px', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'hidden' }}>
+                                <div style={{ background: '#eff6ff', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #bfdbfe' }}>
+                                    <div>
+                                        <strong style={{ fontSize: '14px', color: '#1e40af' }}>Invoice #{sale.invoice_no || sale.id}</strong>
+                                        {sale.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{sale.customer_name}</span>}
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                        <span style={{ fontSize: '12px', color: '#6b7280' }}>{sale.sale_date} {fmtTime(sale.created_at)}</span>
+                                        <span style={{
+                                            padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
+                                            background: (sale.payment_method && (sale.payment_method.includes('JazzCash') || sale.payment_method.includes('EasyPaisa'))) ? '#dbeafe' : '#d1fae5',
+                                            color: (sale.payment_method && (sale.payment_method.includes('JazzCash') || sale.payment_method.includes('EasyPaisa'))) ? '#1e40af' : '#065f46'
+                                        }}>
+                                            {sale.payment_method || 'Cash'}
+                                        </span>
+                                    </div>
+                                </div>
+                                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                    <thead>
+                                        <tr style={{ background: '#f3f4f6' }}>
+                                            <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Item Code</th>
+                                            <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Description</th>
+                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Qty</th>
+                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Rate</th>
+                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Amount</th>
+                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Profit</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {sale.items.map((item, i) => (
+                                            <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                <td style={{ padding: '5px 10px', fontFamily: 'monospace', fontSize: '12px', fontWeight: 'bold' }}>{item.item_code}</td>
+                                                <td style={{ padding: '5px 10px', color: '#374151' }}>{item.item_description}</td>
+                                                <td style={{ padding: '5px 10px', textAlign: 'right' }}>{item.quantity}</td>
+                                                <td style={{ padding: '5px 10px', textAlign: 'right' }}>{fmt(item.sale_rate)}</td>
+                                                <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 'bold' }}>{fmt(item.amount)}</td>
+                                                <td style={{ padding: '5px 10px', textAlign: 'right', color: '#10b981' }}>{fmt(item.profit)}</td>
+                                            </tr>
+                                        ))}
+                                        <tr style={{ background: '#eff6ff', borderTop: '2px solid #bfdbfe' }}>
+                                            <td colSpan="2" style={{ padding: '6px 10px', fontWeight: 'bold' }}>
+                                                Totals — {sale.total_quantity} items
+                                                {sale.discount > 0 && <span style={{ color: '#ef4444', marginLeft: '8px' }}> — Discount: {fmt(sale.discount)}</span>}
+                                            </td>
+                                            <td></td>
+                                            <td></td>
+                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#1e40af' }}>{fmt(sale.total_amount - (sale.discount || 0))}</td>
+                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#10b981' }}>{fmt(sale.profit)}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        ))}
+
+                        {/* Returns Section */}
+                        {dailyReport.returns.length > 0 && (
+                            <>
+                                <h2 style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '12px', paddingBottom: '6px', borderBottom: '2px solid #ef4444', color: '#991b1b', marginTop: '20px' }}>
+                                    ↩️ Sales Returns ({dailyReport.returns.length})
+                                </h2>
+                                {dailyReport.returns.map((ret, idx) => (
+                                    <div key={idx} style={{ marginBottom: '14px', border: '1px solid #fecaca', borderRadius: '8px', overflow: 'hidden' }}>
+                                        <div style={{ background: '#fff0f0', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #fecaca' }}>
+                                            <div>
+                                                <strong style={{ fontSize: '14px', color: '#991b1b' }}>Return — Inv #{ret.invoice_no || ret.id}</strong>
+                                                {ret.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{ret.customer_name}</span>}
+                                            </div>
+                                            <span style={{ fontSize: '12px', color: '#6b7280' }}>{ret.return_date} {fmtTime(ret.created_at)}</span>
+                                        </div>
+                                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                            <thead>
+                                                <tr style={{ background: '#fef2f2' }}>
+                                                    <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Item Code</th>
+                                                    <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Description</th>
+                                                    <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Qty</th>
+                                                    <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Rate</th>
+                                                    <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Amount</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {ret.items.map((item, i) => (
+                                                    <tr key={i} style={{ borderBottom: '1px solid #fee2e2' }}>
+                                                        <td style={{ padding: '5px 10px', fontFamily: 'monospace', fontSize: '12px', fontWeight: 'bold' }}>{item.item_code}</td>
+                                                        <td style={{ padding: '5px 10px', color: '#374151' }}>{item.item_description}</td>
+                                                        <td style={{ padding: '5px 10px', textAlign: 'right' }}>{item.quantity}</td>
+                                                        <td style={{ padding: '5px 10px', textAlign: 'right' }}>{fmt(item.sale_rate)}</td>
+                                                        <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 'bold', color: '#ef4444' }}>{fmt(item.amount)}</td>
+                                                    </tr>
+                                                ))}
+                                                <tr style={{ background: '#fff0f0', borderTop: '2px solid #fecaca' }}>
+                                                    <td colSpan="4" style={{ padding: '6px 10px', fontWeight: 'bold' }}>Total Returned</td>
+                                                    <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#ef4444' }}>{fmt(ret.total_amount)}</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ))}
+                            </>
+                        )}
+
+                        {/* Print Footer */}
+                        <div style={{ marginTop: '20px', padding: '12px', background: '#f9fafb', borderRadius: '8px', borderTop: '2px solid #e5e7eb' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                <tbody>
+                                    <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Sales</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#10b981', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalSales)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Returns</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalReturns)}</td></tr>
+                                    <tr style={{ borderTop: '2px solid #d1d5db' }}><td style={{ padding: '6px 8px', fontWeight: 'bold', fontSize: '14px' }}>Net Sales</td><td style={{ padding: '6px 8px', textAlign: 'right', color: '#1e40af', fontWeight: 'bold', fontSize: '14px' }}>{fmt(dailyReport.summary.netSales)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px' }}>Cash Collected (from sales)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#d97706', fontWeight: '600' }}>{fmt(dailyReport.summary.totalCash)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px' }}>Cash Refunded (returns)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: '600' }}>− {fmt(dailyReport.summary.totalReturns)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Net Cash in Hand</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#f59e0b', fontWeight: 'bold' }}>{fmt(dailyReport.summary.netCash)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px' }}>Digital (JazzCash/EasyPaisa)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#7c3aed', fontWeight: '600' }}>{fmt(dailyReport.summary.totalDigital)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px' }}>Gross Profit</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#6b7280', fontWeight: '600' }}>{fmt(dailyReport.summary.grossProfit)}</td></tr>
+                                    <tr><td style={{ padding: '4px 8px' }}>Profit Lost on Returns</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: '600' }}>− {fmt(dailyReport.summary.profitLostOnReturns)}</td></tr>
+                                    <tr style={{ borderTop: '2px solid #d1d5db' }}><td style={{ padding: '6px 8px', fontWeight: 'bold', fontSize: '14px' }}>Net Profit</td><td style={{ padding: '6px 8px', textAlign: 'right', color: '#059669', fontWeight: 'bold', fontSize: '14px' }}>{fmt(dailyReport.summary.netProfit)}</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                )}
+
+                {!loading && activeTab === 'daily' && dailyReport?.error && (
+                    <div style={{ padding: '20px', color: '#ef4444', background: '#fef2f2', borderRadius: '8px' }}>Error: {dailyReport.error}</div>
+                )}
+
+                {/* ==================== SALES SUMMARY ==================== */}
+                {!loading && activeTab === 'sales' && salesReport && (
+                    <div className="sales-report">
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '15px', marginBottom: '20px' }}>
+                            {[
+                                { label: 'Total Sales', value: fmt(salesReport.total_sales), color: '#10b981' },
+                                { label: 'Total Profit', value: fmt(salesReport.total_profit), color: '#3b82f6' },
+                                { label: 'Invoices', value: salesReport.total_invoices || 0, color: '#6b7280' },
+                                { label: 'Items Sold', value: salesReport.total_items || 0, color: '#6b7280' },
+                            ].map((card, i) => (
+                                <div key={i} style={{ padding: '15px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase' }}>{card.label}</div>
+                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: card.color }}>{card.value}</div>
+                                </div>
+                            ))}
+                        </div>
+                        <table className="users-table">
+                            <thead><tr><th>Date</th><th>Invoices</th><th>Total Sales</th><th>Avg Sale</th></tr></thead>
+                            <tbody>
+                                {(salesReport.daily || []).map((day, idx) => (
+                                    <tr key={idx}>
+                                        <td>{day.sale_date}</td>
+                                        <td>{day.invoices}</td>
+                                        <td>{fmt(day.sales)}</td>
+                                        <td>{fmt(day.sales / day.invoices)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {/* ==================== STOCK VALUE ==================== */}
+                {!loading && activeTab === 'stock' && stockReport && (
+                    <div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '15px', marginBottom: '20px' }}>
+                            {[
+                                { label: 'Stock Value (Cost)', value: fmt(stockReport.total_purchase_value), color: '#ef4444' },
+                                { label: 'Stock Value (Sale)', value: fmt(stockReport.total_sale_value), color: '#10b981' },
+                                { label: 'Items in Stock', value: stockReport.total_items_in_stock || 0, color: '#3b82f6' },
+                            ].map((card, i) => (
+                                <div key={i} style={{ padding: '15px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase' }}>{card.label}</div>
+                                    <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: card.color }}>{card.value}</div>
+                                </div>
+                            ))}
+                        </div>
+                        <p style={{ color: '#6b7280', fontSize: '12px' }}>* Values based on current stock levels and configured rates.</p>
+                    </div>
+                )}
+
+                {/* ==================== USER PERFORMANCE ==================== */}
+                {!loading && activeTab === 'users' && userReport && (
+                    <table className="users-table">
+                        <thead>
+                            <tr>
+                                <th>User</th><th>Invoices</th><th>Items Sold</th><th>Total Sales</th>
+                                <th>Returns</th><th>Net Sales</th><th>Cash</th><th>Digital</th><th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {userReport.map((user, idx) => (
+                                <React.Fragment key={idx}>
+                                    <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedUser(expandedUser === user.user ? null : user.user)}>
+                                        <td style={{ fontWeight: 'bold' }}>{user.user}</td>
+                                        <td>{user.invoices_count}</td>
+                                        <td>{user.items_sold}</td>
+                                        <td style={{ color: '#10b981', fontWeight: 'bold' }}>{fmt(user.total_sales)}</td>
+                                        <td style={{ color: '#ef4444' }}>{fmt(user.total_returns)}</td>
+                                        <td style={{ fontWeight: 'bold' }}>{fmt(user.net_sales)}</td>
+                                        <td>{fmt(user.cash_sales)}</td>
+                                        <td>{fmt(user.digital_sales)}</td>
+                                        <td><button className="btn-icon">{expandedUser === user.user ? '▲' : '▼'}</button></td>
+                                    </tr>
+                                    {expandedUser === user.user && (
+                                        <tr>
+                                            <td colSpan="9" style={{ padding: '10px', background: '#f9fafb' }}>
+                                                <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                                                    <table style={{ width: '100%', fontSize: '0.9rem' }}>
+                                                        <thead>
+                                                            <tr style={{ background: '#e5e7eb' }}>
+                                                                <th>Time</th><th>Invoice #</th><th>Items</th><th>Amount</th><th>Method</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {user.invoices_list.map((inv, i) => (
+                                                                <tr key={i}>
+                                                                    <td>{fmtTime(inv.created_at)}</td>
+                                                                    <td>{inv.invoice_no}</td>
+                                                                    <td>{inv.total_quantity}</td>
+                                                                    <td>{fmt(inv.total_amount)}</td>
+                                                                    <td>{inv.payment_method}</td>
+                                                                </tr>
+                                                            ))}
+                                                            {user.invoices_list.length === 0 && <tr><td colSpan="5" style={{ textAlign: 'center', color: '#9ca3af' }}>No invoices found.</td></tr>}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )}
+                                </React.Fragment>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+            </div>
+        </div>
+    );
+}
+
+export default Reports;

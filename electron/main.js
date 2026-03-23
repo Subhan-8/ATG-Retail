@@ -348,6 +348,15 @@ async function initDatabase() {
     }
   }
 
+  // Add user_id column to sales if missing (for user tracking reports)
+  const salesHasUserId = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'user_id');
+  if (!salesHasUserId) {
+    db.run('ALTER TABLE sales ADD COLUMN user_id INTEGER;');
+  }
+
+  // Add user_id column to sales_returns if missing
+  try { db.exec('ALTER TABLE sales_returns ADD COLUMN user_id INTEGER'); } catch (e) { /* Column likely exists */ }
+
   // Create sale_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS sale_items (
@@ -1036,17 +1045,22 @@ ipcMain.handle('check-item-was-sold', async (event, itemCode) => {
 
 ipcMain.handle('save-sales-return', async (event, returnData) => {
   try {
-    const { id, date, invoiceNo, customerName, items, notes } = returnData;
+    // Migration: Add user_id to sales_returns if not exists
+    try {
+      db.exec("ALTER TABLE sales_returns ADD COLUMN user_id INTEGER");
+    } catch (e) { /* Column likely exists */ }
+
+    const { id, date, invoiceNo, customerName, items, notes, userId } = returnData;
     let returnId = id;
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
 
     if (returnId) {
-      db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ? WHERE id = ?',
-        [date, invoiceNo, customerName, totalAmount, notes, returnId]);
+      db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ? WHERE id = ?',
+        [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnId]);
       db.run('DELETE FROM sales_return_items WHERE return_id = ?', [returnId]);
     } else {
-      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes) VALUES (?, ?, ?, ?, ?)',
-        [date, invoiceNo, customerName, totalAmount, notes]);
+      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id) VALUES (?, ?, ?, ?, ?, ?)',
+        [date, invoiceNo, customerName, totalAmount, notes, userId || null]);
       const idRes = db.exec('SELECT last_insert_rowid() as id');
       returnId = idRes[0].values[0][0];
     }
@@ -1332,42 +1346,39 @@ ipcMain.handle('login', async (event, { username, password }) => {
 
     const userRole = role || 'user';
     console.log(`[LOGIN] User: ${dbUsername}, Role: ${userRole}, Raw Permissions:`, permissions);
-    // Auto-fix malformed JSON (e.g. [\"all\"])
-    if (permissions && permissions.includes('\\')) {
-      try {
-        const clean = permissions.replace(/\\"/g, '"').replace(/"\[/g, '[').replace(/\]"/g, ']'); // Naive approach, better to just reset
-        console.log('Attempting to clean permissions:', clean);
-      } catch (e) { }
-    }
 
     let userPermissions = [];
-    try {
-      // First try standard parse
-      userPermissions = permissions ? JSON.parse(permissions) : [];
+    if (permissions) {
+      try { // Try standard parse
+        // Try standard parse
+        userPermissions = JSON.parse(permissions);
 
-      // Handle double-encoded JSON if necessary (string inside string)
-      if (typeof userPermissions === 'string') {
-        try {
+        // Handle double-encoded JSON (if it's a string containing a JSON array)
+        if (typeof userPermissions === 'string') {
           userPermissions = JSON.parse(userPermissions);
-        } catch (e) {
-          // If second parse fails, it might be just a string
+        }
+      } catch (e) {
+        console.warn('Permission parse failed, attempting cleanup:', e.message);
+        try {
+          // Cleanup escaped quotes and surrounding quotes
+          let cleaned = permissions.replace(/\\"/g, '"');
+          if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
+            cleaned = cleaned.substring(1, cleaned.length - 1);
+          }
+          userPermissions = JSON.parse(cleaned);
+        } catch (err2) {
+          console.error('Final permission parse failure:', err2.message);
+          // Fallback based on role
+          userPermissions = (userRole === 'admin') ? ['all'] : [];
         }
       }
-    } catch (e) {
-      console.warn('Initial JSON parse failed, attempting cleanup:', e.message);
-      try {
-        // Try to clean common malformed patterns like "[\"all\"]" -> ["all"]
-        // Remove backslashes before quotes
-        const cleaned = permissions.replace(/\\"/g, '"');
-        // Remove quotes around array brackets if present like "[...]"
-        const unquoted = cleaned.replace(/^"|"$|\\/g, '');
-        userPermissions = JSON.parse(unquoted);
-      } catch (err2) {
-        console.error('Error parsing permissions for user:', dbUsername, err2);
-        // Fallback for admin
-        if (userRole === 'admin') userPermissions = ['all'];
-        else userPermissions = [];
-      }
+    } else {
+      userPermissions = (userRole === 'admin') ? ['all'] : [];
+    }
+
+    // Ensure it's an array
+    if (!Array.isArray(userPermissions)) {
+      userPermissions = (userRole === 'admin') ? ['all'] : [];
     }
 
     return {
@@ -1891,7 +1902,12 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
 // Save sale with items
 ipcMain.handle('save-sale', async (event, saleData) => {
   try {
-    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount } = saleData;
+    // Migration: Add user_id to sales if not exists (Idempotent)
+    try {
+      db.exec("ALTER TABLE sales ADD COLUMN user_id INTEGER");
+    } catch (e) { /* Column likely exists */ }
+
+    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, userId } = saleData;
     if (!Array.isArray(items) || items.length === 0) {
       return { success: false, error: 'No items to save' };
     }
@@ -1901,9 +1917,9 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     const discountAmount = parseFloat(discount) || 0;
 
     db.run(`
-      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount]);
+      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, user_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, userId || null]);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -2418,3 +2434,350 @@ async function sendInvoiceEmail(saleId, saleData, items) {
     return { success: false, error: error.message };
   }
 }
+
+// --- Reports Handlers ---
+
+ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
+  try {
+    const start = startDate;
+    const end = endDate;
+
+    // Fetch all sales in range
+    const salesStmt = db.prepare(`
+      SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount
+      FROM sales
+      WHERE date(sale_date) BETWEEN ? AND ?
+      ORDER BY sale_date ASC, created_at ASC
+    `);
+    salesStmt.bind([start, end]);
+    const sales = [];
+    while (salesStmt.step()) sales.push(salesStmt.getAsObject());
+    salesStmt.free();
+
+    // For each sale, fetch its items
+    const enrichedSales = sales.map(sale => {
+      const itemsStmt = db.prepare(`
+        SELECT item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit
+        FROM sale_items
+        WHERE sale_id = ?
+        ORDER BY id
+      `);
+      itemsStmt.bind([sale.id]);
+      const items = [];
+      while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
+      itemsStmt.free();
+
+      // Parse payment_method string to extract DIGITAL amounts only.
+      // Cash retained = bill_amount - digital_paid  (avoids counting change given back)
+      let digital = 0;
+      if (sale.payment_method) {
+        const parts = sale.payment_method.split(',');
+        for (const part of parts) {
+          const colonIdx = part.lastIndexOf(':');
+          if (colonIdx === -1) continue;
+          const methodName = part.slice(0, colonIdx).trim().toLowerCase();
+          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+          if (methodName.includes('jazzcash') || methodName.includes('easypais')) {
+            digital += amt;
+          }
+        }
+      }
+      // Fallback: old plain-text format with no amounts
+      if (digital === 0 && sale.payment_method) {
+        const pm = sale.payment_method.toLowerCase();
+        const netAmt = (sale.total_amount || 0) - (sale.discount || 0);
+        if (pm.includes('jazzcash') || pm.includes('easypais')) digital = netAmt;
+      }
+
+      // Cash retained = what the customer owed minus what was paid digitally
+      // This correctly handles overpayment (change given back) and split payments
+      const billAmt = (sale.total_amount || 0) - (sale.discount || 0);
+      const cash = Math.max(0, billAmt - digital);
+
+      const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0);
+      return { ...sale, items, cash, digital, profit: totalProfit };
+    });
+
+
+    // Fetch all sales returns in range
+    const returnsStmt = db.prepare(`
+      SELECT id, invoice_no, return_date, created_at, customer_name, total_amount
+      FROM sales_returns
+      WHERE date(return_date) BETWEEN ? AND ?
+      ORDER BY return_date ASC, created_at ASC
+    `);
+    returnsStmt.bind([start, end]);
+    const returns = [];
+    while (returnsStmt.step()) returns.push(returnsStmt.getAsObject());
+    returnsStmt.free();
+
+    // For each return, fetch its items WITH original purchase_rate for profit calc
+    const enrichedReturns = returns.map(ret => {
+      const itemsStmt = db.prepare(`
+        SELECT 
+          sri.item_code, sri.item_description, sri.quantity, sri.price as sale_rate, sri.amount,
+          COALESCE(
+            (SELECT purchase_rate FROM sale_items WHERE item_code = sri.item_code LIMIT 1),
+            0
+          ) as purchase_rate
+        FROM sales_return_items sri
+        WHERE sri.return_id = ?
+        ORDER BY sri.id
+      `);
+      itemsStmt.bind([ret.id]);
+      const items = [];
+      while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
+      itemsStmt.free();
+
+      // Profit that was LOST because items came back (margin per item × qty)
+      const profitLost = items.reduce((s, i) => s + Math.max(0, (i.sale_rate - i.purchase_rate) * i.quantity), 0);
+      return { ...ret, items, profitLost };
+    });
+
+    // Summary totals
+    const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) - (i.discount || 0)), 0);
+    const totalReturns = enrichedReturns.reduce((s, i) => s + (i.total_amount || 0), 0);
+    const totalCash = enrichedSales.reduce((s, i) => s + (i.cash || 0), 0);
+    const totalDigital = enrichedSales.reduce((s, i) => s + (i.digital || 0), 0);
+    const grossProfit = enrichedSales.reduce((s, i) => s + (i.profit || 0), 0);
+    const profitLostOnReturns = enrichedReturns.reduce((s, i) => s + (i.profitLost || 0), 0);
+    const netProfit = grossProfit - profitLostOnReturns;
+
+    // Net cash = cash collected from sales minus cash refunded for returns
+    const netCash = Math.max(0, totalCash - totalReturns);
+
+    return {
+      sales: enrichedSales,
+      returns: enrichedReturns,
+      summary: {
+        totalSales, totalReturns,
+        netSales: totalSales - totalReturns,
+        totalCash,         // gross cash collected before returns
+        netCash,           // cash actually remaining after refunding returns
+        totalDigital,
+        grossProfit,
+        profitLostOnReturns,
+        netProfit          // real profit after accounting for returns
+      }
+    };
+  } catch (err) {
+    console.error('Error getting daily report:', err);
+    return { error: err.message };
+  }
+});
+
+ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
+  try {
+    const start = startDate; // plain date e.g. '2026-02-22'
+    const end = endDate;
+
+    // Aggregated Totals
+    const tStmt = db.prepare(`
+        SELECT 
+            COUNT(id) as total_invoices,
+            SUM(total_amount) as total_sales,
+            SUM(total_quantity) as total_items,
+            SUM(discount) as total_discount
+        FROM sales 
+        WHERE date(sale_date) BETWEEN ? AND ?
+    `);
+    tStmt.bind([start, end]);
+    let totals = {};
+    if (tStmt.step()) totals = tStmt.getAsObject();
+    tStmt.free();
+
+    // Calculate Profit
+    const pStmt = db.prepare(`
+        SELECT SUM(profit) as total_profit
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        WHERE date(s.sale_date) BETWEEN ? AND ?
+    `);
+    pStmt.bind([start, end]);
+    let profitRes = {};
+    if (pStmt.step()) profitRes = pStmt.getAsObject();
+    pStmt.free();
+
+    // Daily Breakdown
+    const dStmt = db.prepare(`
+        SELECT 
+            sale_date,
+            COUNT(id) as invoices,
+            SUM(total_amount) as sales,
+            SUM(discount) as discount
+        FROM sales
+        WHERE date(sale_date) BETWEEN ? AND ?
+        GROUP BY sale_date
+        ORDER BY sale_date DESC
+    `);
+    dStmt.bind([start, end]);
+    const daily = [];
+    while (dStmt.step()) {
+      daily.push(dStmt.getAsObject());
+    }
+    dStmt.free();
+
+    return {
+      ...totals,
+      total_profit: profitRes?.total_profit || 0,
+      daily
+    };
+  } catch (err) {
+    console.error('Error getting sales report:', err);
+    return { error: err.message };
+  }
+});
+
+ipcMain.handle('get-stock-report', async () => {
+  try {
+    const stmt = db.prepare(`
+        SELECT 
+            COUNT(*) as total_variants,
+            SUM(
+                (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0))
+            ) as total_items_in_stock,
+            SUM(
+                 (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0)) * p.purchase_rate
+            ) as total_purchase_value,
+            SUM(
+                 (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0)) * COALESCE(pv.sale_rate, p.sale_rate)
+            ) as total_sale_value
+        FROM product_variants pv
+        JOIN products p ON pv.product_id = p.id
+        LEFT JOIN (
+            SELECT item_code, SUM(quantity) as total_purchased 
+            FROM purchase_items pi JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code
+        ) pur ON pur.item_code = (p.item_no || pv.label)
+        LEFT JOIN (
+            SELECT item_code, SUM(quantity) as total_sold FROM sale_items GROUP BY item_code
+        ) sal ON sal.item_code = (p.item_no || pv.label)
+        LEFT JOIN (
+            SELECT item_code, SUM(quantity) as total_returned FROM purchase_return_items GROUP BY item_code
+        ) ret ON ret.item_code = (p.item_no || pv.label)
+        LEFT JOIN (
+            SELECT item_code, SUM(quantity) as total_returned FROM sales_return_items GROUP BY item_code
+        ) s_ret ON s_ret.item_code = (p.item_no || pv.label)
+    `);
+
+    let stockStats = {};
+    if (stmt.step()) stockStats = stmt.getAsObject();
+    stmt.free();
+
+    return stockStats;
+  } catch (err) {
+    console.error('Error getting stock report:', err);
+    return { error: err.message };
+  }
+});
+
+ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
+  try {
+    const start = startDate; // plain date e.g. '2026-02-22'
+    const end = endDate;
+
+    // Get Users
+    const uStmt = db.prepare('SELECT id, username FROM users');
+    const users = [];
+    while (uStmt.step()) {
+      users.push(uStmt.getAsObject());
+    }
+    uStmt.free();
+
+    const report = users.map(user => {
+      // Sales Stats (basic counts and total - no payment method parsing in SQL)
+      const sStmt = db.prepare(`
+            SELECT 
+                COUNT(id) as invoice_count,
+                SUM(total_quantity) as item_count,
+                SUM(total_amount) as total_sales
+            FROM sales
+            WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
+        `);
+      sStmt.bind([user.id, start, end]);
+      let salesStats = {};
+      if (sStmt.step()) salesStats = sStmt.getAsObject();
+      sStmt.free();
+
+      // Sales Returns
+      const rStmt = db.prepare(`
+            SELECT 
+                COUNT(id) as return_count,
+                SUM(total_amount) as total_returned
+            FROM sales_returns
+            WHERE user_id = ? AND date(return_date) BETWEEN ? AND ?
+        `);
+      rStmt.bind([user.id, start, end]);
+      let returnStats = {};
+      if (rStmt.step()) returnStats = rStmt.getAsObject();
+      rStmt.free();
+
+      // Detailed Invoices — fetch payment_method to parse split amounts in JS
+      const iStmt = db.prepare(`
+            SELECT 
+                sale_date, 
+                created_at, 
+                invoice_no, 
+                total_quantity, 
+                total_amount,
+                discount,
+                payment_method
+            FROM sales 
+            WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
+            ORDER BY created_at DESC
+        `);
+      iStmt.bind([user.id, start, end]);
+      const invoices = [];
+      while (iStmt.step()) {
+        invoices.push(iStmt.getAsObject());
+      }
+      iStmt.free();
+
+      // Helper: parse "Cash Received: 90, JazzCash: 500" → {cash, digital}
+      const parsePayment = (pm) => {
+        let c = 0, d = 0;
+        if (!pm) return { c, d };
+        const parts = pm.split(',');
+        for (const part of parts) {
+          const colonIdx = part.lastIndexOf(':');
+          if (colonIdx === -1) continue;
+          const mName = part.slice(0, colonIdx).trim().toLowerCase();
+          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+          if (mName.includes('jazzcash') || mName.includes('easypais')) d += amt;
+          else if (mName.includes('cash')) c += amt;
+        }
+        // Fallback for old plain-text format
+        if (c === 0 && d === 0 && pm) {
+          const p = pm.toLowerCase();
+          if (p.includes('jazzcash') || p.includes('easypais')) d = 1;
+          else if (p.includes('cash')) c = 1;
+        }
+        return { c, d };
+      };
+
+      let cash_sales = 0, digital_sales = 0;
+      for (const inv of invoices) {
+        const { c, d } = parsePayment(inv.payment_method);
+        cash_sales += c;
+        digital_sales += d;
+      }
+
+      return {
+        user: user.username,
+        invoices_count: salesStats.invoice_count || 0,
+        items_sold: salesStats.item_count || 0,
+        total_sales: salesStats.total_sales || 0,
+        total_returns: returnStats.total_returned || 0,
+        net_sales: (salesStats.total_sales || 0) - (returnStats.total_returned || 0),
+        cash_sales,
+        digital_sales,
+        invoices_list: invoices
+      };
+    });
+
+    return report;
+
+  } catch (err) {
+    console.error('Error getting user report:', err);
+    return { error: err.message };
+  }
+});

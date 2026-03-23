@@ -18,6 +18,7 @@ const AVAILABLE_PERMISSIONS = [
     { id: 'manage_users', label: 'Manage Users (Admin)' },
     { id: 'print_barcodes', label: 'Print Barcodes' },
     { id: 'email_settings', label: 'Email Settings' },
+    { id: 'view_reports', label: 'View Reports' },
     { id: 'delete_records', label: 'Delete Records' }
 ];
 

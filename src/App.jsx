@@ -15,6 +15,7 @@ import SalesReturn from './components/SalesReturn';
 import SalesReturnList from './components/SalesReturnList';
 import EmailSettings from './components/EmailSettings';
 import UserManagement from './components/UserManagement';
+import Reports from './components/Reports';
 import './App.css';
 
 function App() {
@@ -312,6 +313,15 @@ function App() {
             </button>
           )}
 
+          {hasPermission('view_reports') && (
+            <button
+              className={`nav-item ${activeTab === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveTab('reports')}
+            >
+              <span className="icon">📊</span> Reports
+            </button>
+          )}
+
           <div className="nav-divider"></div>
 
           {hasPermission('email_settings') && (
@@ -414,6 +424,9 @@ function App() {
         )}
         {activeTab === 'users' && hasPermission('manage_users') && (
           <UserManagement currentUser={currentUser} />
+        )}
+        {activeTab === 'reports' && hasPermission('view_reports') && (
+          <Reports currentUser={currentUser} />
         )}
       </main>
     </div>

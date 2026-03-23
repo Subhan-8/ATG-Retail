@@ -3,7 +3,7 @@ import './NewSale.css'; // Reusing NewSale styling for consistency
 
 const { ipcRenderer } = window.require('electron');
 
-function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
+function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentUser }) {
     const [returnId, setReturnId] = useState(''); // Generated ID
     const [returnDate, setReturnDate] = useState(new Date());
     const [originalInvoiceNo, setOriginalInvoiceNo] = useState(''); // Original Invoice Ref
@@ -96,7 +96,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
                 }
                 return;
             }
-            
+
             if (e.ctrlKey && e.key.toLowerCase() === 's') {
                 e.preventDefault();
                 onSave();
@@ -174,13 +174,13 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
     const updateQty = (index, val) => {
         const qty = parseFloat(val);
         const item = items[index];
-        
+
         // Calculate in-session quantity for this item code (excluding current row)
         const inSessionQty = items.filter((it, idx) => it.item_code === item.item_code && idx !== index)
             .reduce((sum, it) => sum + Number(it.quantity || 0), 0);
-        
+
         const maxAllowed = item.returnable - inSessionQty;
-        
+
         if (!isNaN(qty) && qty > maxAllowed) {
             setMessage(`⚠️ Cannot return ${qty} of ${item.item_code}. Max returnable: ${maxAllowed} (Sold: ${item.totalSold}, Returned: ${item.totalReturned}, In session: ${inSessionQty})`);
             // Cap at maximum
@@ -191,7 +191,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
             });
             return;
         }
-        
+
         setItems(prev => {
             const copy = [...prev];
             copy[index] = { ...copy[index], quantity: isNaN(qty) ? '' : qty };
@@ -205,7 +205,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
 
         const payload = {
             id: returnToEdit ? returnToEdit.id : null,
-            date: returnDate.toISOString().slice(0, 10),
+            date: new Date(returnDate.getTime() - returnDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
             invoiceNo: originalInvoiceNo, // Ref Original Invoice
             customerName,
             items: items.map(i => ({
@@ -215,7 +215,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit }) {
                 quantity: Number(i.quantity) || 0,
                 price: Number(i.price) || 0
             })),
-            notes: ''
+            notes: '',
+            userId: currentUser?.id // Track who processed the return
         };
 
         const res = await ipcRenderer.invoke('save-sales-return', payload);

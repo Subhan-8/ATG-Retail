@@ -841,14 +841,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
     // Construct payment string
     const paymentMethodStr = paymentData.payments.map(p => `${p.method}: ${p.amount}`).join(', ');
 
+    // Use LOCAL date to avoid UTC off-by-one at midnight (e.g. 00:20 PKT = 19:20 UTC prev day)
+    const localSaleDate = new Date(saleDate.getTime() - saleDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
     const payload = {
-      saleDate: saleDate.toISOString().slice(0, 10),
+      saleDate: localSaleDate,
       invoiceNo,
       customerName,
       customerPhone,
       items,
       paymentMethod: paymentMethodStr,
-      discount: parseFloat(discount) || 0
+      discount: parseFloat(discount) || 0,
+      userId: currentUser?.id // Track who made the sale
     };
 
     // Check if editing or creating new
