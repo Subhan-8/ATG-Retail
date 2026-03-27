@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import './UserManagement.css';
 import './Reports.css';
 
+
 const { ipcRenderer } = window.require('electron');
 
 function Reports({ currentUser }) {
@@ -24,12 +25,13 @@ function Reports({ currentUser }) {
     const [expandedUser, setExpandedUser] = useState(null);
     const [loading, setLoading] = useState(false);
     const [showProfit, setShowProfit] = useState(false);
+    const [filterMethod, setFilterMethod] = useState(null);
     const printRef = useRef(null);
 
     const fetchReport = async () => {
         setLoading(true);
         try {
-            if (activeTab === 'daily') {
+            if (activeTab === 'daily' || activeTab === 'invoices') {
                 const data = await ipcRenderer.invoke('get-daily-report', { startDate, endDate });
                 setDailyReport(data);
             } else if (activeTab === 'sales') {
@@ -77,7 +79,7 @@ function Reports({ currentUser }) {
         win.document.write(`
             <html>
             <head>
-                <title>Daily Report - ${startDate} to ${endDate}</title>
+                <title>Report - ${startDate} to ${endDate}</title>
                 <style>
                     * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; font-size: 11px; }
                     body { padding: 20px; color: #000; }
@@ -128,6 +130,7 @@ function Reports({ currentUser }) {
                     { id: 'sales', label: '📈 Sales Summary' },
                     { id: 'stock', label: '📦 Stock Value' },
                     { id: 'users', label: '👤 User Performance' },
+                    { id: 'invoices', label: '🧾 Invoice Summary' },
                 ].map(t => (
                     <button
                         key={t.id}
@@ -153,18 +156,18 @@ function Reports({ currentUser }) {
                         {loading ? 'Loading...' : '🔄 Refresh'}
                     </button>
                     {activeTab === 'daily' && (
-                        <>
-                            <button
-                                className="btn btn-secondary"
-                                onClick={() => setShowProfit(p => !p)}
-                                style={{ background: showProfit ? '#f0fdf4' : undefined, border: showProfit ? '1px solid #10b981' : undefined, color: showProfit ? '#059669' : undefined }}
-                            >
-                                {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
-                            </button>
-                            <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
-                                🖨️ Print Report
-                            </button>
-                        </>
+                        <button
+                            className="btn btn-secondary"
+                            onClick={() => setShowProfit(p => !p)}
+                            style={{ background: showProfit ? '#f0fdf4' : undefined, border: showProfit ? '1px solid #10b981' : undefined, color: showProfit ? '#059669' : undefined }}
+                        >
+                            {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
+                        </button>
+                    )}
+                    {(activeTab === 'daily' || activeTab === 'invoices') && (
+                        <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
+                            🖨️ Print Report
+                        </button>
                     )}
                 </div>
             )}
@@ -191,19 +194,64 @@ function Reports({ currentUser }) {
                                     <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Total Sales</div>
                                     <div style={{ fontSize: '1.6rem', fontWeight: 'bold', color: '#10b981', marginTop: '2px' }}>{fmt(dailyReport.summary.totalSales)}</div>
                                 </div>
-                                <div style={{ fontSize: '12px', color: '#6b7280' }}>{dailyReport.sales.length} invoice{dailyReport.sales.length !== 1 ? 's' : ''}</div>
+                                <div style={{ textAlign: 'right' }}>
+                                    <div style={{ fontSize: '15px', color: '#6b7280' }}>{dailyReport.sales.length} invoice{dailyReport.sales.length !== 1 ? 's' : ''}</div>
+                                    <div style={{ fontSize: '15px', color: '#6b7280' }}>{dailyReport.summary.totalSoldItems || 0} items</div>
+                                </div>
                             </div>
                             {/* Row 2: Net Cash | Total Returns | Digital */}
                             {[
-                                { label: 'Net Cash in Hand', value: fmt(dailyReport.summary.netCash), color: '#f59e0b' },
-                                { label: 'Total Returns', value: fmt(dailyReport.summary.totalReturns), color: '#ef4444' },
-                                { label: 'Digital (JazzCash/EasyPaisa)', value: fmt(dailyReport.summary.totalDigital), color: '#8b5cf6' },
+                                { label: <strong style={{ color: 'black !important' }}>Net Cash in Hand</strong>, value: <strong style={{ color: 'black !important' }}>{fmt(dailyReport.summary.netCash)}</strong> },
+                                { label: 'Total Returns', value: fmt(dailyReport.summary.totalReturns), extra: `${dailyReport.summary.totalReturnedItems || 0} items`, color: '#ef4444' },
                             ].map((card, i) => (
                                 <div key={i} className="summary-card" style={{ padding: '14px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: `4px solid ${card.color}` }}>
-                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{card.label}</div>
-                                    <div style={{ fontSize: '1.3rem', fontWeight: 'bold', color: card.color, marginTop: '4px' }}>{card.value}</div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                        <div>
+                                            <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{card.label}</div>
+                                            <div style={{ fontSize: '1.3rem', fontWeight: 'bold', color: card.color, marginTop: '4px' }}>{card.value}</div>
+                                        </div>
+                                        {card.extra && <div style={{ fontSize: '15px', color: '#6b7280', marginTop: 'auto' }}>{card.extra}</div>}
+                                    </div>
                                 </div>
                             ))}
+
+                            {/* Digital Breakdown Cards */}
+                            {Object.entries(dailyReport.summary.digitalBreakdown || {}).map(([method, data], i) => (
+                                <div 
+                                    key={`dig-${i}`} 
+                                    className="summary-card" 
+                                    onClick={() => setFilterMethod(filterMethod === method ? null : method)}
+                                    style={{ 
+                                        padding: '14px', 
+                                        background: filterMethod === method ? '#ddd6fe' : 'white', 
+                                        borderRadius: '8px', 
+                                        boxShadow: '0 1px 4px rgba(0,0,0,0.08)', 
+                                        borderLeft: '4px solid #8b5cf6',
+                                        cursor: 'pointer',
+                                        transition: 'all 0.2s'
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                        <div>
+                                            <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{method}</div>
+                                            <div style={{ fontSize: '1.3rem', fontWeight: 'bold', color: '#8b5cf6', marginTop: '4px' }}>{fmt(data.amount)}</div>
+                                        </div>
+                                        <div style={{ fontSize: '13px', color: '#6b7280', marginTop: 'auto' }}>
+                                            {data.count} payment{data.count !== 1 ? 's' : ''}
+                                        </div>
+                                    </div>
+                                    {filterMethod === method && (
+                                        <div style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 'bold', marginTop: '4px' }}>✓ FILTERING ACTIVE</div>
+                                    )}
+                                </div>
+                            ))}
+
+                            {(!dailyReport.summary.digitalBreakdown || Object.keys(dailyReport.summary.digitalBreakdown).length === 0) && (
+                                <div className="summary-card" style={{ padding: '14px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: '4px solid #8b5cf6' }}>
+                                    <div style={{ fontSize: '11px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Digital Payments</div>
+                                    <div style={{ fontSize: '1.3rem', fontWeight: 'bold', color: '#8b5cf6', marginTop: '4px' }}>{fmt(0)}</div>
+                                </div>
+                            )}
                             {/* Net Profit — toggled */}
                             {showProfit && (
                                 <div className="summary-card" style={{ gridColumn: '1 / -1', padding: '14px 20px', background: '#f0fdf4', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: '4px solid #059669', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -216,10 +264,56 @@ function Reports({ currentUser }) {
                             )}
                         </div>
 
-                        {/* Sales Invoices */}
-                        <h2 style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '12px', paddingBottom: '6px', borderBottom: '2px solid #1e40af', color: '#1e3a8a' }}>
-                            🧾 Sales Invoices ({dailyReport.sales.length})
-                        </h2>
+                        {/* Individual Payment List (Visible when Filtering) */}
+                        {filterMethod && (
+                            <div style={{ marginBottom: '20px', padding: '15px', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '8px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                    <h3 style={{ fontSize: '14px', margin: 0, color: '#7c3aed', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <span>📊 Transaction breakdown: {filterMethod}</span>
+                                    </h3>
+                                    <button 
+                                        onClick={() => setFilterMethod(null)}
+                                        style={{ fontSize: '11px', color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
+                                    >
+                                        Dismiss Detail ✕
+                                    </button>
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                    {dailyReport.sales
+                                        .filter(sale => sale.breakdown && sale.breakdown[filterMethod])
+                                        .map((sale, i) => (
+                                            <div key={i} style={{ background: 'white', padding: '6px 12px', borderRadius: '6px', border: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', gap: '10px', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
+                                                <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
+                                                    <span style={{ fontSize: '12px', color: '#6b7280' }}>{i + 1})</span>
+                                                    <span style={{ fontWeight: 'bold', color: '#111827', fontSize: '14px' }}>{Math.round(typeof sale.breakdown[filterMethod] === 'object' ? sale.breakdown[filterMethod].amount : sale.breakdown[filterMethod])}</span>
+                                                </div>
+                                                <span style={{ fontSize: '11px', color: '#6b7280', borderLeft: '1px solid #e5e7eb', paddingLeft: '8px' }}>Inv #{sale.invoice_no || sale.id}</span>
+                                            </div>
+                                        ))
+                                    }
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Sales Invoices Header with Filtering info */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', paddingBottom: '6px', borderBottom: '2px solid #1e40af' }}>
+                            <h2 style={{ fontSize: '15px', fontWeight: 'bold', color: '#1e3a8a', margin: 0 }}>
+                                {filterMethod ? `🔍 Filtering: ${filterMethod}` : `🧾 Sales Invoices`} ({
+                                    (dailyReport.sales || [])
+                                        .filter(sale => !filterMethod || (sale.payment_method && sale.payment_method.toLowerCase().includes(filterMethod.toLowerCase())))
+                                        .length
+                                })
+                            </h2>
+                            {filterMethod && (
+                                <button 
+                                    onClick={() => setFilterMethod(null)}
+                                    style={{ padding: '4px 10px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                                >
+                                    Clear Filter ✕
+                                </button>
+                            )}
+                        </div>
+
 
                         {dailyReport.sales.length === 0 && (
                             <div style={{ padding: '20px', textAlign: 'center', color: '#9ca3af', background: '#f9fafb', borderRadius: '8px', marginBottom: '16px' }}>
@@ -227,7 +321,9 @@ function Reports({ currentUser }) {
                             </div>
                         )}
 
-                        {dailyReport.sales.map((sale, idx) => (
+                        {dailyReport.sales
+                            .filter(sale => !filterMethod || (sale.payment_method && sale.payment_method.toLowerCase().includes(filterMethod.toLowerCase())))
+                            .map((sale, idx) => (
                             <div key={idx} className="invoice-block" style={{ marginBottom: '14px', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'hidden' }}>
                                 <div style={{ background: '#eff6ff', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #bfdbfe' }}>
                                     <div>
@@ -238,8 +334,20 @@ function Reports({ currentUser }) {
                                         <span style={{ fontSize: '12px', color: '#6b7280' }}>{sale.sale_date} {fmtTime(sale.created_at)}</span>
                                         <span style={{
                                             padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
-                                            background: (sale.payment_method && (sale.payment_method.includes('JazzCash') || sale.payment_method.includes('EasyPaisa'))) ? '#dbeafe' : '#d1fae5',
-                                            color: (sale.payment_method && (sale.payment_method.includes('JazzCash') || sale.payment_method.includes('EasyPaisa'))) ? '#1e40af' : '#065f46'
+                                            background: (sale.payment_method && (
+                                                sale.payment_method.toLowerCase().includes('jazzcash') ||
+                                                sale.payment_method.toLowerCase().includes('easypais') ||
+                                                sale.payment_method.toLowerCase().includes('raast') ||
+                                                sale.payment_method.toLowerCase().includes('bank') ||
+                                                sale.payment_method.toLowerCase().includes('transfer')
+                                            )) ? '#dbeafe' : '#d1fae5',
+                                            color: (sale.payment_method && (
+                                                sale.payment_method.toLowerCase().includes('jazzcash') ||
+                                                sale.payment_method.toLowerCase().includes('easypais') ||
+                                                sale.payment_method.toLowerCase().includes('raast') ||
+                                                sale.payment_method.toLowerCase().includes('bank') ||
+                                                sale.payment_method.toLowerCase().includes('transfer')
+                                            )) ? '#1e40af' : '#065f46'
                                         }}>
                                             {sale.payment_method || 'Cash'}
                                         </span>
@@ -338,12 +446,61 @@ function Reports({ currentUser }) {
                                     <tr><td style={{ padding: '4px 8px' }}>Cash Collected (from sales)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#d97706', fontWeight: '600' }}>{fmt(dailyReport.summary.totalCash)}</td></tr>
                                     <tr><td style={{ padding: '4px 8px' }}>Cash Refunded (returns)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: '600' }}>− {fmt(dailyReport.summary.totalReturns)}</td></tr>
                                     <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Net Cash in Hand</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#f59e0b', fontWeight: 'bold' }}>{fmt(dailyReport.summary.netCash)}</td></tr>
-                                    <tr><td style={{ padding: '4px 8px' }}>Digital (JazzCash/EasyPaisa)</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#7c3aed', fontWeight: '600' }}>{fmt(dailyReport.summary.totalDigital)}</td></tr>
+
+                                    {Object.entries(dailyReport.summary.digitalBreakdown || {}).map(([method, data], i) => (
+                                        <tr key={i}>
+                                            <td style={{ padding: '4px 8px', paddingLeft: '20px', color: '#6b7280' }}>↳ {method} ({data.count})</td>
+                                            <td style={{ padding: '4px 8px', textAlign: 'right', color: '#7c3aed' }}>{fmt(data.amount)}</td>
+                                        </tr>
+                                    ))}
+                                    <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Digital Payments</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#7c3aed', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalDigital)}</td></tr>
                                     <tr><td style={{ padding: '4px 8px' }}>Gross Profit</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#6b7280', fontWeight: '600' }}>{fmt(dailyReport.summary.grossProfit)}</td></tr>
                                     <tr><td style={{ padding: '4px 8px' }}>Profit Lost on Returns</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: '600' }}>− {fmt(dailyReport.summary.profitLostOnReturns)}</td></tr>
                                     <tr style={{ borderTop: '2px solid #d1d5db' }}><td style={{ padding: '6px 8px', fontWeight: 'bold', fontSize: '14px' }}>Net Profit</td><td style={{ padding: '6px 8px', textAlign: 'right', color: '#059669', fontWeight: 'bold', fontSize: '14px' }}>{fmt(dailyReport.summary.netProfit)}</td></tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+                )}
+
+                {/* ==================== INVOICE SUMMARY ==================== */}
+                {!loading && activeTab === 'invoices' && dailyReport && !dailyReport.error && (
+                    <div ref={printRef} style={{ padding: '20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+                        <div className="header" style={{ textAlign: 'center', marginBottom: '20px', borderBottom: '2px solid #ccc', paddingBottom: '10px' }}>
+                            <h2 style={{ fontSize: '18px', margin: '0 0 5px 0' }}>Invoice Summary</h2>
+                            <div style={{ color: '#555' }}>Date: {startDate === endDate ? startDate : `${startDate} to ${endDate}`}</div>
+                        </div>
+
+                        <div style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '15px', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            Total Return: {dailyReport.summary.totalReturnedItems || 0}
+                        </div>
+
+                        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px' }}>
+                            <thead>
+                                <tr>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>#No</th>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Time</th>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Bill (Items)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {dailyReport.sales.map((sale, i) => (
+                                    <tr key={sale.id} style={{ borderBottom: '1px solid #e5e7eb', background: i % 2 === 0 ? 'white' : '#f9fafb' }}>
+                                        <td style={{ padding: '10px', fontWeight: 'bold' }}>{sale.invoice_no || sale.id}</td>
+                                        <td style={{ padding: '10px' }}>{fmtTime(sale.created_at)}</td>
+                                        <td style={{ padding: '10px' }}>{sale.total_quantity || 0} item{(sale.total_quantity || 0) !== 1 ? 's' : ''}</td>
+                                    </tr>
+                                ))}
+                                {dailyReport.sales.length === 0 && (
+                                    <tr>
+                                        <td colSpan="3" style={{ padding: '20px', textAlign: 'center', color: '#9ca3af' }}>No invoices found.</td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+
+                        <div style={{ fontSize: '16px', fontWeight: 'bold', marginTop: '15px', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px', borderTop: '2px solid #ccc', paddingTop: '10px' }}>
+                            Total Bill: {dailyReport.sales.length}
                         </div>
                     </div>
                 )}
@@ -428,8 +585,28 @@ function Reports({ currentUser }) {
                                     </tr>
                                     {expandedUser === user.user && (
                                         <tr>
-                                            <td colSpan="9" style={{ padding: '10px', background: '#f9fafb' }}>
-                                                <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                                            <td colSpan="9" style={{ padding: '15px', background: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
+                                                {/* User Digital Breakdown */}
+                                                <div style={{ marginBottom: '15px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                                    {Object.entries(user.digital_breakdown || {}).map(([method, data], i) => (
+                                                        <div key={i} style={{ background: 'white', padding: '8px 12px', borderRadius: '6px', border: '1px solid #e5e7eb', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                                                                <div>
+                                                                    <span style={{ fontSize: '10px', color: '#6b7280', display: 'block' }}>{method}</span>
+                                                                    <span style={{ fontWeight: 'bold', color: '#7c3aed' }}>{fmt(data.amount)}</span>
+                                                                </div>
+                                                                <span style={{ fontSize: '12px', color: '#6b7280', background: '#f3f4f6', padding: '2px 6px', borderRadius: '4px' }}>
+                                                                    {data.count} payments
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                    {(!user.digital_breakdown || Object.keys(user.digital_breakdown).length === 0) && (
+                                                        <div style={{ color: '#9ca3af', fontSize: '12px', fontStyle: 'italic' }}>No digital payments recorded.</div>
+                                                    )}
+                                                </div>
+
+                                                <div style={{ maxHeight: '300px', overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: '8px', background: 'white' }}>
                                                     <table style={{ width: '100%', fontSize: '0.9rem' }}>
                                                         <thead>
                                                             <tr style={{ background: '#e5e7eb' }}>

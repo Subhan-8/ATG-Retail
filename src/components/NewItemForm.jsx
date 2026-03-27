@@ -54,10 +54,12 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const [companies, setCompanies] = useState([]);
   const [selectedCompany, setSelectedCompany] = useState('');
   const [newCompanyName, setNewCompanyName] = useState('');
+  const [isManualMode, setIsManualMode] = useState(false); // New state for Manual Mode
   const fileInputRef = React.useRef(null);
   const inputRefs = React.useRef({}); // Combined refs for navigation
   const companyDropdownRef = React.useRef(null);
   const newCompanyInputRef = React.useRef(null);
+  const [isEditing, setIsEditing] = useState(false);
 
   // Update sizes when category or range changes
   useEffect(() => {
@@ -77,8 +79,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
     if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
       const newSizes = SIZE_CONFIG[category][sizeRange];
       setSizes(newSizes);
-      // Reset rate fields when sizes change
-      setSaleRates({});
+      // Reset rate fields when sizes change, unless we are editing an item
+      if (!isEditing) {
+        setSaleRates({});
+      }
 
       // Set margin percentages from profit sheet (or fallback to default)
       const defaultMargins = {};
@@ -112,9 +116,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
       setSizeRange(firstRange);
       setSizes(SIZE_CONFIG[category][firstRange]);
     }
-  }, [category, sizeRange, packingQuantity, profitSheet]); // Added profitSheet dep
-
-  const [isEditing, setIsEditing] = useState(false);
+  }, [category, sizeRange, packingQuantity, profitSheet, isEditing]); // Added profitSheet, isEditing dep
 
   // Load next item number on mount
   useEffect(() => {
@@ -418,6 +420,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
 
   // Auto-calculate sale rates dynamically when purchase rate or margins change
   useEffect(() => {
+    if (isManualMode || isEditing) return; // Skip auto-calculation in manual mode or when editing
     // Do not auto-calculate sale rates for SALE category (they are fixed)
     if (category === 'SALE') return;
     if (!purchaseRate || sizes.length === 0) return;
@@ -443,7 +446,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
     });
 
     setSaleRates(newSaleRates);
-  }, [purchaseRate, marginPercentages, sizes, category, profitSheet]);
+  }, [purchaseRate, marginPercentages, sizes, category, profitSheet, isManualMode, isEditing]);
 
   // Handle photo upload
   const handlePhotoUpload = (e) => {
@@ -615,10 +618,16 @@ function NewItemForm({ editItemData, onClearEdit }) {
     setPhotoFile(null);
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
-    loadNextItemNo();
-    // Focus Company dropdown after reset
+    if (isManualMode) {
+      setItemNo(''); // stay empty in manual mode
+    } else {
+      loadNextItemNo();
+    }
+    // Focus Company dropdown after reset (or Item No in manual mode)
     setTimeout(() => {
-      if (companyDropdownRef.current) {
+      if (isManualMode && inputRefs.current.itemNo) {
+        inputRefs.current.itemNo.focus();
+      } else if (companyDropdownRef.current) {
         companyDropdownRef.current.focus();
       }
     }, 100);
@@ -670,6 +679,24 @@ function NewItemForm({ editItemData, onClearEdit }) {
           {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
         </div>
         <div className="header-actions">
+          {!isEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                const newMode = !isManualMode;
+                setIsManualMode(newMode);
+                if (newMode) {
+                  setItemNo('');
+                } else {
+                  loadNextItemNo();
+                }
+              }}
+              className={`btn sm ${isManualMode ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ marginRight: '8px', backgroundColor: isManualMode ? '#f64e60' : undefined, color: isManualMode ? '#fff' : undefined }}
+            >
+              {isManualMode ? '⚙️ Manual Mode: ON' : '⚙️ Manual Mode: OFF'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowProfitSheet(true)}
@@ -840,7 +867,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     inputMode="numeric"
                     value={purchaseRate}
                     onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
-                    onKeyDown={(e) => handleEnterKey(e, 'saveButton')}
+                    onKeyDown={(e) => handleEnterKey(e, isManualMode ? 'saleRate0' : 'saveButton')}
                     placeholder="0"
                     className="form-input purchase-rate-input"
                     required

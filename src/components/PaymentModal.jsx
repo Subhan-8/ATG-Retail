@@ -1,35 +1,47 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './PaymentModal.css';
 
-const PAYMENT_METHODS_NEW = ['Cash Received'];
-const PAYMENT_METHODS_EDIT = ['Cash Received', 'JazzCash', 'EasyPaisa'];
-
-const initialAmounts = () => ({ 'Cash Received': '', JazzCash: '', EasyPaisa: '' });
+const PRESET_METHODS = ['Cash Received', 'JazzCash', 'EasyPaisa', 'Raast', 'Bank Transfer'];
 
 function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel }) {
-  const [amounts, setAmounts] = useState(initialAmounts);
+  const [lines, setLines] = useState([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
+  const [savedAccounts, setSavedAccounts] = useState(() => {
+    const saved = localStorage.getItem('savedAccountNumbers');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [addingNewAcc, setAddingNewAcc] = useState({});
   const inputRef = useRef({});
 
   const total = Math.round(grandTotal) || 0;
-  const cash = parseFloat(amounts['Cash Received']) || 0;
-  const jazzCash = parseFloat(amounts.JazzCash) || 0;
-  const easyPaisa = parseFloat(amounts.EasyPaisa) || 0;
-  const totalReceived = cash + jazzCash + easyPaisa;
-  const hasInput = amounts['Cash Received'] || amounts.JazzCash || amounts.EasyPaisa;
+  const totalReceived = lines.reduce((sum, line) => sum + (parseFloat(line.amount) || 0), 0);
+  const hasInput = lines.some(line => line.amount !== '');
   const change = hasInput ? totalReceived - total : 0;
   const canConfirm = totalReceived >= total && totalReceived > 0;
 
-  const updateAmount = (method, value) => {
-    setAmounts(prev => ({ ...prev, [method]: value }));
+  const saveAccountToHistory = (acc) => {
+    if (acc && !savedAccounts.includes(acc)) {
+      const newAccs = [...savedAccounts, acc];
+      setSavedAccounts(newAccs);
+      localStorage.setItem('savedAccountNumbers', JSON.stringify(newAccs));
+    }
   };
 
   useEffect(() => {
     if (open) {
-      // If existingPayments provided, pre-fill; otherwise reset
-      if (existingPayments) {
-        setAmounts(existingPayments);
+      if (existingPayments && Object.keys(existingPayments).length > 0) {
+        const paymentsArray = Object.entries(existingPayments).map(([key, val], i) => {
+          let method = key;
+          let accNo = '';
+          const match = key.match(/(.*)\s\((.*)\)/);
+          if (match) {
+            method = match[1];
+            accNo = match[2];
+          }
+          return { id: Date.now() + i, method, accNo, amount: val };
+        });
+        setLines(paymentsArray);
       } else {
-        setAmounts(initialAmounts());
+        setLines([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
       }
       setTimeout(() => inputRef.current[0]?.focus(), 50);
     }
@@ -49,11 +61,35 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
 
   const handleConfirm = () => {
     if (!canConfirm) return;
-    const paymentMethods = isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW;
-    const payments = paymentMethods
-      .filter(m => (parseFloat(amounts[m]) || 0) > 0)
-      .map(method => ({ method, amount: parseFloat(amounts[method]) || 0 }));
-    onConfirm({ payments, totalReceived, change });
+    const validPayments = lines
+      .filter(line => (parseFloat(line.amount) || 0) > 0)
+      .map(line => {
+        const isCash = line.method === 'Cash Received';
+        if (line.accNo && !isCash) saveAccountToHistory(line.accNo);
+        return {
+          method: line.method || 'Cash Received',
+          accNo: isCash ? '' : line.accNo,
+          amount: parseFloat(line.amount) || 0
+        };
+      });
+    onConfirm({ payments: validPayments, totalReceived, change });
+  };
+
+  const updateLine = (index, field, value) => {
+    setLines(prev => {
+      const copy = [...prev];
+      let updatedLine = { ...copy[index], [field]: value };
+      // If switching to Cash, clear the account number immediately
+      if (field === 'method' && value === 'Cash Received') {
+        updatedLine.accNo = '';
+      }
+      copy[index] = updatedLine;
+      return copy;
+    });
+  };
+
+  const addLine = () => {
+    setLines(prev => [...prev, { id: Date.now(), method: 'JazzCash', accNo: '', amount: '' }]);
   };
 
   if (!open) return null;
@@ -66,25 +102,88 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
           <button type="button" className="payment-modal-close" onClick={onCancel} aria-label="Close">&times;</button>
         </div>
         <div className="payment-modal-body">
-          {/*<div className="payment-row">
-            <span>Invoice</span>
-            <strong>{invoiceNo}</strong>
-          </div>*/}
           <div className="payment-row payment-grand">
             <span>Bill</span>
             <strong>{total.toLocaleString()}</strong>
           </div>
-          {/*<div className="payment-split-label">Amount per method (PKR)</div>}*/}
-          {(isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW).map((method, index) => (
-            <div key={method} className="payment-field-row">
-              <label>{method}</label>
+
+          {lines.map((line, index) => (
+            <div key={line.id} className="payment-field-row" style={{ alignItems: 'flex-start', margin: '14px 0', width: '100%', boxSizing: 'border-box' }}>
+              <div style={{ flex: '0 0 150px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <select
+                  value={line.method}
+                  onChange={(e) => updateLine(index, 'method', e.target.value)}
+                  title="Select Payment Method"
+                  style={{
+                    width: '100%', maxWidth: 'none',
+                    border: '1px solid #9ca3af', borderRadius: '4px',
+                    background: '#ffffff', padding: '6px 4px',
+                    fontWeight: '700', color: '#111827', fontSize: '1rem',
+                    outline: 'none', flex: 'none', textAlign: 'left', boxSizing: 'border-box',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {PRESET_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+
+                {line.method !== 'Cash Received' && (
+                  <>
+                    {(addingNewAcc[index] || savedAccounts.length === 0) ? (
+                      <input
+                        type="text"
+                        placeholder="Type Account No"
+                        title="Type a new Account Number"
+                        value={line.accNo}
+                        onChange={(e) => updateLine(index, 'accNo', e.target.value)}
+                        onBlur={() => {
+                          if (!line.accNo && savedAccounts.length > 0) {
+                            setAddingNewAcc(prev => ({ ...prev, [index]: false }));
+                          }
+                        }}
+                        style={{
+                          width: '100%', maxWidth: 'none', padding: '4px 6px', fontSize: '0.85rem',
+                          border: '1px solid #9ca3af', borderRadius: '4px', boxSizing: 'border-box',
+                          background: '#ffffff', flex: 'none', textAlign: 'left', fontWeight: 'normal',
+                          color: '#111827'
+                        }}
+                        autoFocus
+                      />
+                    ) : (
+                      <select
+                        value={line.accNo || ''}
+                        title="Select Account Number"
+                        onChange={(e) => {
+                          if (e.target.value === 'ADD_NEW') {
+                            setAddingNewAcc(prev => ({ ...prev, [index]: true }));
+                            updateLine(index, 'accNo', '');
+                          } else {
+                            updateLine(index, 'accNo', e.target.value);
+                          }
+                        }}
+                        style={{
+                          width: '100%', maxWidth: 'none', padding: '4px 4px', fontSize: '0.8rem',
+                          border: '1px solid #9ca3af', borderRadius: '4px', boxSizing: 'border-box',
+                          background: '#ffffff', flex: 'none', textAlign: 'left', fontWeight: 'normal',
+                          color: '#111827', cursor: 'pointer'
+                        }}
+                      >
+                        <option value="" disabled>Select Account</option>
+                        {savedAccounts.map(acc => <option key={acc} value={acc}>{acc}</option>)}
+                        <option value="ADD_NEW">+ Add New Account</option>
+                      </select>
+                    )}
+                  </>
+                )}
+              </div>
+
               <input
                 ref={el => (inputRef.current[index] = el)}
+                style={{ flex: '1', minWidth: '0' }}
                 type="number"
                 min="0"
                 step="1"
-                value={amounts[method]}
-                onChange={(e) => updateAmount(method, e.target.value)}
+                value={line.amount}
+                onChange={(e) => updateLine(index, 'amount', e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleConfirm();
                   if (e.key === 'ArrowUp') {
@@ -95,8 +194,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                   }
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
-                    const paymentMethods = isEditMode ? PAYMENT_METHODS_EDIT : PAYMENT_METHODS_NEW;
-                    const nextIndex = Math.min(paymentMethods.length - 1, index + 1);
+                    const nextIndex = Math.min(lines.length - 1, index + 1);
                     inputRef.current[nextIndex]?.focus();
                     inputRef.current[nextIndex]?.select();
                   }
@@ -105,10 +203,19 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
               />
             </div>
           ))}
-          {/*<div className="payment-row payment-total-received">
-            <span>Total Received</span>
-            <strong>{totalReceived.toLocaleString()}</strong>
-          </div>}*/}
+
+          {lines.length === 1 && lines[0].amount !== '' && parseFloat(lines[0].amount) < total && (
+            <div style={{ textAlign: 'right', marginBottom: '10px' }}>
+              <button
+                type="button"
+                onClick={addLine}
+                style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 'bold' }}
+              >
+                + Add split payment
+              </button>
+            </div>
+          )}
+
           <div className="payment-row payment-change">
             <span>Change</span>
             <strong>{change.toLocaleString()}</strong>

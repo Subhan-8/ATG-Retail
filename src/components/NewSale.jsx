@@ -118,12 +118,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
 
       // Parse payments
       if (saleToEdit.payment_method) {
-        // format: "Cash: 500, JazzCash: 200"
+        // format: "Cash Received: 500, JazzCash (1234): 200"
         const methods = saleToEdit.payment_method.split(', ');
         const payments = {};
         methods.forEach(m => {
-          const [type, amount] = m.split(': ');
-          if (type && amount) payments[type] = parseFloat(amount);
+          const splitIdx = m.lastIndexOf(': ');
+          if (splitIdx !== -1) {
+            const type = m.substring(0, splitIdx);
+            const amount = m.substring(splitIdx + 2);
+            if (type && amount) payments[type] = parseFloat(amount);
+          }
         });
         setReceivedPayments(payments);
       }
@@ -839,7 +843,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
 
   const handlePaymentConfirm = async (paymentData) => {
     // Construct payment string
-    const paymentMethodStr = paymentData.payments.map(p => `${p.method}: ${p.amount}`).join(', ');
+    const paymentMethodStr = paymentData.payments.map(p => {
+      const accStr = p.accNo ? ` (${p.accNo})` : '';
+      return `${p.method}${accStr}: ${p.amount}`;
+    }).join(', ');
 
     // Use LOCAL date to avoid UTC off-by-one at midnight (e.g. 00:20 PKT = 19:20 UTC prev day)
     const localSaleDate = new Date(saleDate.getTime() - saleDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -913,7 +920,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
 
     // Show preview with mock payment data
     const mockPaymentData = {
-      payments: [{ method: 'Cash', amount: totals.grandTotal }],
+      payments: [{ method: 'Cash Received', amount: totals.grandTotal }],
       totalReceived: totals.grandTotal,
       change: 0
     };

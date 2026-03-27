@@ -250,7 +250,15 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                         />
                     </div>
                     <span className="topbar-dt">
-                        {returnDate.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        {returnDate.toLocaleString('en-GB', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                            hour12: true
+                        }).toUpperCase()}
                     </span>
                 </div>
                 <div className="topbar-right">
@@ -282,43 +290,68 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                                 <th>#</th>
                                 <th>Code</th>
                                 <th>Description</th>
-                                <th>Size</th>
                                 <th>Qty</th>
-                                <th className="right">Refund Rate</th>
-                                <th className="right">Amount</th>
+                                <th className="right">Rate</th>
+                                <th className="center">Action</th>
                                 <th>Image</th>
-                                <th></th>
                             </tr>
                         </thead>
                         <tbody>
                             {items.map((it, idx) => (
-                                <tr key={`${it.item_code}-${idx}`}>
-                                    <td className="center" style={{ color: '#9ca3af', fontSize: '0.8rem', width: '30px' }}>{idx + 1}</td>
-                                    <td><span className="code-field mono item-number">{it.item_code}</span></td>
-                                    <td><div className="desc-main">{it.item_description}</div></td>
-                                    <td><span className="badge">{it.size}</span></td>
+                                <tr key={`${it.item_code}-${idx}`} className={focusedItem === it ? 'row-active' : ''}>
+                                    <td className="center" style={{ color: 'black', fontSize: '1.2rem', fontWeight: '700', width: '30px' }}>{idx + 1}</td>
                                     <td>
                                         <input
-                                            className="qty-field item-number"
+                                            type="text"
+                                            value={it.item_code}
+                                            readOnly
+                                            className="code-field"
+                                            disabled
+                                        />
+                                    </td>
+                                    <td>
+                                        <div className="desc-cell">
+                                            <input
+                                                type="text"
+                                                value={it.item_description}
+                                                readOnly
+                                                className="desc-field"
+                                                disabled
+                                            />
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <input
+                                            type="number"
+                                            className="qty-field center"
                                             value={it.quantity}
                                             onChange={e => updateQty(idx, e.target.value)}
                                             onFocus={() => setFocusedItem(it)}
                                             onBlur={() => setFocusedItem(null)}
-                                            style={{ width: '60px', textAlign: 'center' }}
+                                            min="1"
                                         />
                                     </td>
-                                    <td className="right">PKR {it.price}</td>
-                                    <td className="right item-number">PKR {(it.quantity * it.price).toLocaleString()}</td>
+                                    <td className="right">
+                                        <input
+                                            type="number"
+                                            value={it.price}
+                                            readOnly
+                                            className="rate-field right disabled"
+                                            disabled
+                                        />
+                                    </td>
+                                    <td className="center">
+                                        <button className="btn-icon" onClick={() => removeItem(idx)} tabIndex="-1">✖</button>
+                                    </td>
                                     <td className="center">
                                         {it.image ? (
-                                            <img src={it.image} className="item-thumb" onClick={() => { setPreviewImage(it.image); setShowImageModal(true); }} />
-                                        ) : '-'}
+                                            <img src={it.image} className="item-thumb" onClick={() => { setPreviewImage(it.image); setShowImageModal(true); }} alt="Item" />
+                                        ) : <span className="no-image">-</span>}
                                     </td>
-                                    <td className="center"><button className="btn-icon" onClick={() => removeItem(idx)}>✖</button></td>
                                 </tr>
                             ))}
                             {items.length === 0 && (
-                                <tr><td colSpan={9} className="empty">Scan item to return.</td></tr>
+                                <tr><td colSpan={7} className="empty">Scan item to return.</td></tr>
                             )}
                         </tbody>
                     </table>
@@ -330,10 +363,10 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                                 value={draftCode}
                                 onChange={e => setDraftCode(e.target.value)}
                                 onKeyDown={e => { if (e.key === 'Enter') { addFromDraft(); } }}
-                                placeholder="Scan item code to return"
+                                placeholder=""
                                 className="scan-input-inline"
+                                autoFocus
                             />
-                            <button className="btn add" onClick={addFromDraft}>Add</button>
                         </div>
                     </div>
                 </div>

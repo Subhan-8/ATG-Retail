@@ -1059,7 +1059,7 @@ ipcMain.handle('save-sales-return', async (event, returnData) => {
         [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnId]);
       db.run('DELETE FROM sales_return_items WHERE return_id = ?', [returnId]);
     } else {
-      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id) VALUES (?, ?, ?, ?, ?, ?)',
+      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, datetime("now", "localtime"))',
         [date, invoiceNo, customerName, totalAmount, notes, userId || null]);
       const idRes = db.exec('SELECT last_insert_rowid() as id');
       returnId = idRes[0].values[0][0];
@@ -2467,18 +2467,21 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
       while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
       itemsStmt.free();
 
-      // Parse payment_method string to extract DIGITAL amounts only.
-      // Cash retained = bill_amount - digital_paid  (avoids counting change given back)
+      // Parse payment_method string to extract DIGITAL amounts and collect breakdown.
       let digital = 0;
+      const breakdown = {};
       if (sale.payment_method) {
         const parts = sale.payment_method.split(',');
         for (const part of parts) {
           const colonIdx = part.lastIndexOf(':');
           if (colonIdx === -1) continue;
-          const methodName = part.slice(0, colonIdx).trim().toLowerCase();
+          const fullMethod = part.slice(0, colonIdx).trim(); // e.g. "JazzCash (1234)"
+          const methodName = fullMethod.toLowerCase();
           const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          if (methodName.includes('jazzcash') || methodName.includes('easypais')) {
+          
+          if (methodName.includes('jazzcash') || methodName.includes('easypais') || methodName.includes('raast') || methodName.includes('transfer') || methodName.includes('bank')) {
             digital += amt;
+            breakdown[fullMethod] = (breakdown[fullMethod] || 0) + amt;
           }
         }
       }
@@ -2486,18 +2489,19 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
       if (digital === 0 && sale.payment_method) {
         const pm = sale.payment_method.toLowerCase();
         const netAmt = (sale.total_amount || 0) - (sale.discount || 0);
-        if (pm.includes('jazzcash') || pm.includes('easypais')) digital = netAmt;
+        if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
+            digital = netAmt;
+            breakdown[sale.payment_method] = netAmt;
+        }
       }
 
       // Cash retained = what the customer owed minus what was paid digitally
-      // This correctly handles overpayment (change given back) and split payments
       const billAmt = (sale.total_amount || 0) - (sale.discount || 0);
       const cash = Math.max(0, billAmt - digital);
 
       const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0);
-      return { ...sale, items, cash, digital, profit: totalProfit };
+      return { ...sale, items, cash, digital, profit: totalProfit, breakdown };
     });
-
 
     // Fetch all sales returns in range
     const returnsStmt = db.prepare(`
@@ -2536,12 +2540,28 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
 
     // Summary totals
     const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) - (i.discount || 0)), 0);
+    const totalSoldItems = enrichedSales.reduce((s, i) => s + (i.total_quantity || 0), 0);
     const totalReturns = enrichedReturns.reduce((s, i) => s + (i.total_amount || 0), 0);
+    const totalReturnedItems = enrichedReturns.reduce((s, i) => s + (i.items.reduce((sum, item) => sum + (item.quantity || 0), 0)), 0);
     const totalCash = enrichedSales.reduce((s, i) => s + (i.cash || 0), 0);
     const totalDigital = enrichedSales.reduce((s, i) => s + (i.digital || 0), 0);
     const grossProfit = enrichedSales.reduce((s, i) => s + (i.profit || 0), 0);
     const profitLostOnReturns = enrichedReturns.reduce((s, i) => s + (i.profitLost || 0), 0);
     const netProfit = grossProfit - profitLostOnReturns;
+
+    // Aggregate digital breakdown across all sales
+    const digitalBreakdown = {};
+    enrichedSales.forEach(sale => {
+      if (sale.breakdown) {
+        Object.entries(sale.breakdown).forEach(([method, amt]) => {
+          if (!digitalBreakdown[method]) {
+            digitalBreakdown[method] = { amount: 0, count: 0 };
+          }
+          digitalBreakdown[method].amount += amt;
+          digitalBreakdown[method].count += 1;
+        });
+      }
+    });
 
     // Net cash = cash collected from sales minus cash refunded for returns
     const netCash = Math.max(0, totalCash - totalReturns);
@@ -2550,14 +2570,15 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
       sales: enrichedSales,
       returns: enrichedReturns,
       summary: {
-        totalSales, totalReturns,
+        totalSales, totalSoldItems, totalReturns, totalReturnedItems,
         netSales: totalSales - totalReturns,
-        totalCash,         // gross cash collected before returns
-        netCash,           // cash actually remaining after refunding returns
+        totalCash,
+        netCash,
         totalDigital,
+        digitalBreakdown,
         grossProfit,
         profitLostOnReturns,
-        netProfit          // real profit after accounting for returns
+        netProfit
       }
     };
   } catch (err) {
@@ -2732,33 +2753,50 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
       }
       iStmt.free();
 
-      // Helper: parse "Cash Received: 90, JazzCash: 500" → {cash, digital}
+      // Helper: parse "Cash Received: 90, JazzCash: 500" → {cash, digital, breakdown}
       const parsePayment = (pm) => {
         let c = 0, d = 0;
-        if (!pm) return { c, d };
+        const b = {};
+        if (!pm) return { c, d, b };
         const parts = pm.split(',');
         for (const part of parts) {
           const colonIdx = part.lastIndexOf(':');
           if (colonIdx === -1) continue;
-          const mName = part.slice(0, colonIdx).trim().toLowerCase();
+          const fullMethod = part.slice(0, colonIdx).trim();
+          const mName = fullMethod.toLowerCase();
           const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          if (mName.includes('jazzcash') || mName.includes('easypais')) d += amt;
+          if (mName.includes('jazzcash') || mName.includes('easypais') || mName.includes('raast') || mName.includes('bank') || mName.includes('transfer')) {
+            d += amt;
+            b[fullMethod] = (b[fullMethod] || 0) + amt;
+          }
           else if (mName.includes('cash')) c += amt;
         }
         // Fallback for old plain-text format
         if (c === 0 && d === 0 && pm) {
           const p = pm.toLowerCase();
-          if (p.includes('jazzcash') || p.includes('easypais')) d = 1;
+          if (p.includes('jazzcash') || p.includes('easypais') || p.includes('raast') || p.includes('bank') || p.includes('transfer')) {
+            d = 1;
+            b[pm] = 1;
+          }
           else if (p.includes('cash')) c = 1;
         }
-        return { c, d };
+        return { c, d, b };
       };
 
       let cash_sales = 0, digital_sales = 0;
+      const combinedBreakdown = {};
       for (const inv of invoices) {
-        const { c, d } = parsePayment(inv.payment_method);
+        const { c, d, b } = parsePayment(inv.payment_method);
         cash_sales += c;
         digital_sales += d;
+        Object.entries(b).forEach(([meth, amt]) => {
+          if (!combinedBreakdown[meth]) {
+            combinedBreakdown[meth] = { amount: 0, count: 0 };
+          }
+          const numericAmt = typeof amt === 'number' ? amt : 1;
+          combinedBreakdown[meth].amount += numericAmt;
+          combinedBreakdown[meth].count += 1;
+        });
       }
 
       return {
@@ -2770,6 +2808,7 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
         net_sales: (salesStats.total_sales || 0) - (returnStats.total_returned || 0),
         cash_sales,
         digital_sales,
+        digital_breakdown: combinedBreakdown,
         invoices_list: invoices
       };
     });
