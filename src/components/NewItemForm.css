@@ -165,12 +165,13 @@ select.form-input {
   appearance: auto;
   /* Let browser handle rendering completely */
   -webkit-appearance: menulist;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: 6px;
+  padding-bottom: 8px;
   line-height: normal;
   /* Fix vertical alignment */
   padding-right: 8px;
   /* Space for dropdown arrow */
+  height: 42px;
 }
 
 .form-input::placeholder {
