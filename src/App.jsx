@@ -16,6 +16,7 @@ import SalesReturnList from './components/SalesReturnList';
 import EmailSettings from './components/EmailSettings';
 import UserManagement from './components/UserManagement';
 import Reports from './components/Reports';
+import BackupSettings from './components/BackupSettings';
 import './App.css';
 
 function App() {
@@ -333,6 +334,15 @@ function App() {
             </button>
           )}
 
+          {currentUser?.role === 'admin' && (
+            <button
+              className={`nav-item ${activeTab === 'backup' ? 'active' : ''}`}
+              onClick={() => setActiveTab('backup')}
+            >
+              <span className="icon">💾</span> Backup
+            </button>
+          )}
+
           {hasPermission('manage_users') && (
             <button
               className={`nav-item ${activeTab === 'users' ? 'active' : ''}`}
@@ -427,6 +437,9 @@ function App() {
         )}
         {activeTab === 'reports' && hasPermission('view_reports') && (
           <Reports currentUser={currentUser} />
+        )}
+        {activeTab === 'backup' && currentUser?.role === 'admin' && (
+          <BackupSettings />
         )}
       </main>
     </div>

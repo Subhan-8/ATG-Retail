@@ -16,20 +16,42 @@ app.commandLine.appendSwitch('enable-print-preview');
 
 let mainWindow;
 let db;
+let dbWasJustCreated = false; // Flag to prevent overwriting USB backup with a blank DB
+let isRestoring = false;      // Flag to completely pause auto-backup during restoration flow
+
+/**
+ * Unique ID for this computer to prevent cross-system backup overwrites.
+ * Stored in electron-store.
+ */
+function getSystemId() {
+  let id = store.get('system_id');
+  if (!id) {
+    id = `atg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    store.set('system_id', id);
+  }
+  return id;
+}
+
+/**
+ * Checks if the backup drive belongs to another system.
+ * Returns true if there is a mismatch (safety hazard).
+ */
+function checkSystemMismatch(backupPath) {
+  if (!backupPath) return false;
+  const idFile = path.join(backupPath, 'ATG_Backup', '.atg_system_id');
+  if (fs.existsSync(idFile)) {
+    const usbId = fs.readFileSync(idFile, 'utf8').trim();
+    if (usbId !== getSystemId()) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // Initialize Database
 async function initDatabase() {
-  const SQL = await initSqlJs();
-  const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
-
-  let buffer;
-  if (fs.existsSync(dbPath)) {
-    buffer = fs.readFileSync(dbPath);
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
-
+  await loadDatabaseFromFile();
+  
   // Create tables
   db.run(`
     CREATE TABLE IF NOT EXISTS products (
@@ -374,9 +396,75 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id)
     );
   `);
+}
 
-  // Save database
-  saveDatabase();
+async function loadDatabaseFromFile() {
+  const SQL = await initSqlJs();
+  const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
+
+  if (fs.existsSync(dbPath)) {
+    const buffer = fs.readFileSync(dbPath);
+    db = new SQL.Database(buffer);
+    dbWasJustCreated = false;
+    console.log(`Database successfully loaded into memory: ${dbPath} (${(buffer.length / 1024).toFixed(1)} KB)`);
+  } else {
+    db = new SQL.Database();
+    dbWasJustCreated = true;
+    console.log('No database file found on disk; initialized new blank in-memory database.');
+  }
+}
+
+function isDatabaseBlank() {
+  try {
+    // Check if there are any sales
+    const sales = db.exec("SELECT COUNT(*) FROM sales");
+    if (sales && sales[0].values[0][0] > 0) return false;
+
+    // Check if there are any purchases
+    const purchases = db.exec("SELECT COUNT(*) FROM purchases");
+    if (purchases && purchases[0].values[0][0] > 0) return false;
+
+    // Check if there are any products other than 'N'
+    const products = db.exec("SELECT COUNT(*) FROM products WHERE item_no != 'N'");
+    if (products && products[0].values[0][0] > 0) return false;
+
+    return true;
+  } catch (e) {
+    return true; // Assume blank/corrupt if check fails
+  }
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+function getLocalDateStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function saveDailySnapshot(dbPath, backupRoot) {
+  const today = getLocalDateStr();
+  const dailyDir = path.join(backupRoot, 'daily');
+  fs.mkdirSync(dailyDir, { recursive: true });
+
+  const dailyFile = path.join(dailyDir, `altouheed_${today}.db`);
+  
+  // LOGIC: Always overwrite today's snapshot so it stays synced with your latest work.
+  // Tomorrow, this file will stop being touched, preserving today's final state forever.
+  fs.copyFileSync(dbPath, dailyFile);
+  console.log(`Daily snapshot updated for ${today}`);
+
+  // Prune old snapshots — keep last 30
+  const files = fs.readdirSync(dailyDir)
+      .filter(f => f.startsWith('altouheed_') && f.endsWith('.db'))
+      .sort(); // oldest first (lexicographic = date order)
+    if (files.length > 30) {
+      const toDelete = files.slice(0, files.length - 30);
+      toDelete.forEach(f => {
+        try { fs.unlinkSync(path.join(dailyDir, f)); } catch (e) { /* ignore */ }
+      });
+    }
 }
 
 function saveDatabase() {
@@ -384,7 +472,167 @@ function saveDatabase() {
   const data = db.export();
   const buffer = Buffer.from(data);
   fs.writeFileSync(dbPath, buffer);
+
+  // SAFETY: Skip USB backup if Restore is in progress OR database is blank/fresh
+  if (isRestoring || dbWasJustCreated || isDatabaseBlank()) {
+    console.log(`Skipping USB backup: ${isRestoring ? 'Restore In Progress' : 'DB Blank/Fresh'}`);
+    return;
+  }
+
+  const backupRoot = store.get('backupDrivePath');
+  if (!backupRoot) return;
+
+  try {
+    if (!fs.existsSync(backupRoot)) {
+      store.set('lastBackupStatus', 'Drive not found');
+      return;
+    }
+    const atgDir = path.join(backupRoot, 'ATG_Backup');
+    fs.mkdirSync(atgDir, { recursive: true });
+
+    // Level 1: always-current live file
+    const liveFile = path.join(atgDir, 'altouheed.db');
+    fs.copyFileSync(dbPath, liveFile);
+
+    // Level 2: one snapshot per calendar day
+    saveDailySnapshot(dbPath, atgDir);
+
+    store.set('lastBackupTime', new Date().toISOString());
+    store.set('lastBackupStatus', 'OK');
+  } catch (err) {
+    console.error('Auto-backup failed:', err.message);
+    store.set('lastBackupStatus', 'Error: ' + err.message);
+  }
 }
+
+// ── Backup IPC Handlers ──────────────────────────────────────────────────────
+
+ipcMain.handle('get-backup-settings', async () => {
+  const backupRoot = store.get('backupDrivePath') || '';
+  let dailySnapshots = [];
+  if (backupRoot) {
+    const dailyDir = path.join(backupRoot, 'ATG_Backup', 'daily');
+    try {
+      if (fs.existsSync(dailyDir)) {
+        dailySnapshots = fs.readdirSync(dailyDir)
+          .filter(f => f.startsWith('altouheed_') && f.endsWith('.db'))
+          .sort().reverse() // newest first
+          .map(f => ({
+            filename: f,
+            date: f.replace('altouheed_', '').replace('.db', ''),
+            path: path.join(dailyDir, f),
+            size: fs.statSync(path.join(dailyDir, f)).size,
+          }));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return {
+    backupPath: backupRoot,
+    lastBackupTime: store.get('lastBackupTime') || null,
+    lastBackupStatus: store.get('lastBackupStatus') || null,
+    dailySnapshots,
+  };
+});
+
+ipcMain.handle('set-backup-path', async (event, drivePath) => {
+  if (!drivePath) {
+    store.delete('backupDrivePath');
+    return { success: true, message: 'Backup disabled' };
+  }
+  if (!fs.existsSync(drivePath)) {
+    return { success: false, error: 'Path does not exist or drive is not connected' };
+  }
+
+  // Update path in store
+  store.set('backupDrivePath', drivePath);
+
+  // Architecture change: selecting a path NO LONGER auto-overwrites anything.
+  // The UI will now offer "Restore" or "Start Initial Backup"
+  const atgDir = path.join(drivePath, 'ATG_Backup');
+  const liveBackupFile = path.join(atgDir, 'altouheed.db');
+  const hasExistingBackup = fs.existsSync(liveBackupFile);
+
+  return { 
+    success: true, 
+    hasExistingBackup,
+    message: 'Backup drive connected.' 
+  };
+});
+
+ipcMain.handle('test-backup', async () => {
+  const backupRoot = store.get('backupDrivePath');
+  if (!backupRoot) return { success: false, error: 'No backup path configured' };
+  if (!fs.existsSync(backupRoot)) return { success: false, error: 'Drive not connected or path unreachable' };
+  try {
+    const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
+    const atgDir = path.join(backupRoot, 'ATG_Backup');
+    fs.mkdirSync(atgDir, { recursive: true });
+    fs.copyFileSync(dbPath, path.join(atgDir, 'altouheed.db'));
+    saveDailySnapshot(dbPath, atgDir);
+    store.set('lastBackupTime', new Date().toISOString());
+    store.set('lastBackupStatus', 'OK');
+    return { success: true };
+  } catch (err) {
+    store.set('lastBackupStatus', 'Error: ' + err.message);
+    return { success: false, error: err.message };
+  }
+});
+
+// restore-from-backup: isolated and safe
+ipcMain.handle('restore-from-backup', async (event, specificFile) => {
+  if (isRestoring) return { success: false, error: 'A restore operation is already in progress.' };
+
+  const backupRoot = store.get('backupDrivePath');
+  if (!backupRoot) return { success: false, error: 'No backup path configured' };
+
+  const fileToRestore = specificFile || path.join(backupRoot, 'ATG_Backup', 'altouheed.db');
+  if (!fs.existsSync(fileToRestore)) {
+    return { success: false, error: 'Backup file not found: ' + fileToRestore };
+  }
+
+  try {
+    isRestoring = true; // PAUSE ALL AUTO-BACKUPS
+    console.log('--- ENTERING RESTORE MODE ---');
+
+    const userDataPath = app.getPath('userData');
+    const dbPath = path.join(userDataPath, 'altouheed.db');
+
+    // 1. Create a safety copy of current DB locally
+    const safetyPath = dbPath + '.before-restore';
+    if (fs.existsSync(dbPath)) fs.copyFileSync(dbPath, safetyPath);
+
+    // 2. Perform restoration
+    fs.copyFileSync(fileToRestore, dbPath);
+
+    // CRITICAL: Reload the in-memory DB immediately!
+    // Without this, the next saveDatabase() will overwrite the file with the old memory.
+    await loadDatabaseFromFile();
+
+    console.log('--- RESTORE MODE COMPLETED ---');
+    isRestoring = false;
+
+    return { 
+      success: true, 
+      message: 'Database restored successfully! The app is now fully updated.' 
+    };
+  } catch (err) {
+    isRestoring = false;
+    console.error('RESTORE MODE FAILED:', err.message);
+    return { success: false, error: 'Restore failed: ' + err.message };
+  }
+});
+
+ipcMain.handle('select-backup-dir', async () => {
+  const { dialog } = require('electron');
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select USB / External Drive Folder for Backup',
+    properties: ['openDirectory'],
+    buttonLabel: 'Use this folder',
+  });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  return { path: result.filePaths[0] };
+});
+
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -429,6 +677,8 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   await initDatabase();
+  // Reset the fresh-DB flag so real user saves DO get backed up
+  dbWasJustCreated = false;
   createWindow();
 
   app.on('activate', () => {
