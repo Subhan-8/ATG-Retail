@@ -2820,3 +2820,117 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
     return { error: err.message };
   }
 });
+
+// --- Date Summary Report ---
+ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
+  try {
+    // Fetch all sales in range grouped by date
+    const salesStmt = db.prepare(`
+      SELECT date(sale_date) as day,
+             SUM(total_amount - COALESCE(discount,0)) as total_sales,
+             SUM(total_quantity) as total_items,
+             payment_method,
+             total_amount,
+             discount
+      FROM sales
+      WHERE date(sale_date) BETWEEN ? AND ?
+      GROUP BY date(sale_date), id
+      ORDER BY day ASC
+    `);
+    salesStmt.bind([startDate, endDate]);
+    const rawSales = [];
+    while (salesStmt.step()) rawSales.push(salesStmt.getAsObject());
+    salesStmt.free();
+
+    // Fetch all returns in range grouped by date
+    const returnsStmt = db.prepare(`
+      SELECT date(return_date) as day,
+             SUM(total_amount) as total_returns,
+             id as return_id
+      FROM sales_returns
+      WHERE date(return_date) BETWEEN ? AND ?
+      GROUP BY date(return_date), id
+      ORDER BY day ASC
+    `);
+    returnsStmt.bind([startDate, endDate]);
+    const rawReturns = [];
+    while (returnsStmt.step()) rawReturns.push(returnsStmt.getAsObject());
+    returnsStmt.free();
+
+    // Fetch return item counts
+    const returnItemsStmt = db.prepare(`
+      SELECT sr.id, COUNT(sri.id) as item_count
+      FROM sales_returns sr
+      JOIN sales_return_items sri ON sri.return_id = sr.id
+      WHERE date(sr.return_date) BETWEEN ? AND ?
+      GROUP BY sr.id
+    `);
+    returnItemsStmt.bind([startDate, endDate]);
+    const returnItemMap = {};
+    while (returnItemsStmt.step()) {
+      const r = returnItemsStmt.getAsObject();
+      returnItemMap[r.id] = r.item_count;
+    }
+    returnItemsStmt.free();
+
+    // Build per-day map
+    const dayMap = {};
+
+    rawSales.forEach(s => {
+      if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+      const netAmt = parseFloat(s.total_sales) || 0;
+      dayMap[s.day].totalSales += netAmt;
+      dayMap[s.day].totalItems += parseInt(s.total_items) || 0;
+
+      // Parse payment breakdown
+      let digital = 0;
+      if (s.payment_method) {
+        const parts = s.payment_method.split(',');
+        for (const part of parts) {
+          const colonIdx = part.lastIndexOf(':');
+          if (colonIdx === -1) continue;
+          const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
+          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+          if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
+            digital += amt;
+          }
+        }
+        // Fallback old format
+        if (digital === 0) {
+          const pm = s.payment_method.toLowerCase();
+          const bill = (parseFloat(s.total_amount) || 0) - (parseFloat(s.discount) || 0);
+          if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
+            digital = bill;
+          }
+        }
+      }
+      const cash = Math.max(0, netAmt - digital);
+      dayMap[s.day].totalCash += cash;
+      dayMap[s.day].totalDigital += digital;
+    });
+
+    rawReturns.forEach(r => {
+      if (!dayMap[r.day]) dayMap[r.day] = { day: r.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+      dayMap[r.day].returnAmount += parseFloat(r.total_returns) || 0;
+      dayMap[r.day].returnItems += returnItemMap[r.return_id] || 0;
+    });
+
+    const rows = Object.values(dayMap).sort((a, b) => a.day.localeCompare(b.day));
+
+    // Grand totals
+    const totals = rows.reduce((acc, r) => {
+      acc.totalSales += r.totalSales;
+      acc.totalItems += r.totalItems;
+      acc.returnAmount += r.returnAmount;
+      acc.returnItems += r.returnItems;
+      acc.totalCash += r.totalCash;
+      acc.totalDigital += r.totalDigital;
+      return acc;
+    }, { totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 });
+
+    return { rows, totals };
+  } catch (err) {
+    console.error('Error getting date summary:', err);
+    return { error: err.message };
+  }
+});

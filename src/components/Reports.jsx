@@ -21,6 +21,8 @@ function Reports({ currentUser }) {
     const [salesReport, setSalesReport] = useState(null);
     const [stockReport, setStockReport] = useState(null);
     const [userReport, setUserReport] = useState(null);
+    const [dateSummary, setDateSummary] = useState(null);
+    const dateSummaryPrintRef = useRef(null);
 
     const [expandedUser, setExpandedUser] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -43,6 +45,9 @@ function Reports({ currentUser }) {
             } else if (activeTab === 'users') {
                 const data = await ipcRenderer.invoke('get-user-report', { startDate, endDate });
                 setUserReport(data);
+            } else if (activeTab === 'summary') {
+                const data = await ipcRenderer.invoke('get-date-summary', { startDate, endDate });
+                setDateSummary(data);
             }
         } catch (error) {
             console.error('Error fetching report:', error);
@@ -131,6 +136,7 @@ function Reports({ currentUser }) {
                     { id: 'stock', label: '📦 Stock Value' },
                     { id: 'users', label: '👤 User Performance' },
                     { id: 'invoices', label: '🧾 Invoice Summary' },
+                    { id: 'summary', label: '📅 Date Summary' },
                 ].map(t => (
                     <button
                         key={t.id}
@@ -167,6 +173,34 @@ function Reports({ currentUser }) {
                     {(activeTab === 'daily' || activeTab === 'invoices') && (
                         <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
                             🖨️ Print Report
+                        </button>
+                    )}
+                    {activeTab === 'summary' && (
+                        <button className="btn btn-secondary" onClick={() => {
+                            const content = dateSummaryPrintRef.current?.innerHTML;
+                            if (!content) return;
+                            const win = window.open('', '_blank');
+                            win.document.write(
+                                `<html><head><title>Date Summary ${startDate} to ${endDate}</title><style>` +
+                                `@page{size:A4;margin:15mm}` +
+                                `*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif;font-size:11px}` +
+                                `body{color:#000}` +
+                                `h1{font-size:16px;text-align:center;margin-bottom:4px}` +
+                                `.subtitle{text-align:center;font-size:11px;color:#555;margin-bottom:14px}` +
+                                `table{width:100%;border-collapse:collapse;margin-top:8px}` +
+                                `th{background:#1e293b;color:#fff;padding:7px 10px;text-align:right;font-size:11px}` +
+                                `th:first-child{text-align:left}` +
+                                `td{padding:5px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-size:11px}` +
+                                `td:first-child{text-align:left}` +
+                                `tr:nth-child(even)td{background:#f8fafc}` +
+                                `.total-row td{font-weight:bold;background:#1e293b!important;color:#fff!important;font-size:12px;padding:8px 10px}` +
+                                `@media print{body{padding:0}}` +
+                                `</style></head><body>${content}</body></html>`
+                            );
+                            win.document.close();
+                            setTimeout(() => win.print(), 400);
+                        }} style={{ marginLeft: 'auto' }}>
+                            🖨️ Print A4
                         </button>
                     )}
                 </div>
@@ -634,6 +668,74 @@ function Reports({ currentUser }) {
                             ))}
                         </tbody>
                     </table>
+                )}
+
+                {/* ==================== DATE SUMMARY REPORT ==================== */}
+                {!loading && activeTab === 'summary' && dateSummary && !dateSummary.error && (
+                    <div ref={dateSummaryPrintRef}>
+                        <h1 style={{ fontSize: '20px', fontWeight: 800, marginBottom: 2 }}>Al-Touheed Garments</h1>
+                        <div className="subtitle" style={{ color: '#6b7280', marginBottom: 16, fontSize: '13px' }}>
+                            Date Summary Report &mdash; {startDate} to {endDate}
+                        </div>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
+                            <thead>
+                                <tr style={{ background: '#1e293b', color: 'white' }}>
+                                    <th style={{ padding: '10px 14px', textAlign: 'left' }}>Date</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Total Sales</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Return Amt</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Return Items</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cash</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>JazzCash / EP</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {dateSummary.rows.map((row, i) => (
+                                    <tr key={row.day} style={{ background: i % 2 === 0 ? '#fff' : '#f8fafc' }}>
+                                        <td style={{ padding: '8px 14px', fontWeight: 600 }}>{row.day}</td>
+                                        <td style={{ padding: '8px 14px', textAlign: 'right', color: '#15803d', fontWeight: 700 }}>{fmt(row.totalSales)}</td>
+                                        <td style={{ padding: '8px 14px', textAlign: 'right', color: row.returnAmount > 0 ? '#dc2626' : '#9ca3af', fontWeight: 600 }}>
+                                            {row.returnAmount > 0 ? fmt(row.returnAmount) : '—'}
+                                        </td>
+                                        <td style={{ padding: '8px 14px', textAlign: 'right', color: row.returnItems > 0 ? '#dc2626' : '#9ca3af' }}>
+                                            {row.returnItems > 0 ? row.returnItems : '—'}
+                                        </td>
+                                        <td style={{ padding: '8px 14px', textAlign: 'right' }}>{fmt(row.totalCash)}</td>
+                                        <td style={{ padding: '8px 14px', textAlign: 'right', color: row.totalDigital > 0 ? '#1d4ed8' : '#9ca3af', fontWeight: row.totalDigital > 0 ? 600 : 400 }}>
+                                            {row.totalDigital > 0 ? fmt(row.totalDigital) : '—'}
+                                        </td>
+                                    </tr>
+                                ))}
+                                {dateSummary.rows.length === 0 && (
+                                    <tr>
+                                        <td colSpan={6} style={{ padding: '30px', textAlign: 'center', color: '#9ca3af' }}>
+                                            No data for selected date range.
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                            {dateSummary.rows.length > 0 && dateSummary.totals && (
+                                <tfoot>
+                                    <tr className="total-row" style={{ background: '#0f172a', color: '#fff', fontSize: '1rem', fontWeight: 800 }}>
+                                        <td style={{ padding: '11px 14px' }}>TOTAL ({dateSummary.rows.length} day{dateSummary.rows.length !== 1 ? 's' : ''})</td>
+                                        <td style={{ padding: '11px 14px', textAlign: 'right', color: '#6ee7b7' }}>{fmt(dateSummary.totals.totalSales)}</td>
+                                        <td style={{ padding: '11px 14px', textAlign: 'right', color: dateSummary.totals.returnAmount > 0 ? '#fca5a5' : '#6b7280' }}>
+                                            {dateSummary.totals.returnAmount > 0 ? fmt(dateSummary.totals.returnAmount) : '—'}
+                                        </td>
+                                        <td style={{ padding: '11px 14px', textAlign: 'right', color: dateSummary.totals.returnItems > 0 ? '#fca5a5' : '#6b7280' }}>
+                                            {dateSummary.totals.returnItems > 0 ? dateSummary.totals.returnItems : '—'}
+                                        </td>
+                                        <td style={{ padding: '11px 14px', textAlign: 'right' }}>{fmt(dateSummary.totals.totalCash)}</td>
+                                        <td style={{ padding: '11px 14px', textAlign: 'right', color: dateSummary.totals.totalDigital > 0 ? '#93c5fd' : '#6b7280' }}>
+                                            {dateSummary.totals.totalDigital > 0 ? fmt(dateSummary.totals.totalDigital) : '—'}
+                                        </td>
+                                    </tr>
+                                </tfoot>
+                            )}
+                        </table>
+                    </div>
+                )}
+                {!loading && activeTab === 'summary' && dateSummary?.error && (
+                    <div style={{ color: '#dc2626', padding: '20px' }}>Error loading report: {dateSummary.error}</div>
                 )}
             </div>
         </div>
