@@ -506,6 +506,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
     // Handle Enter - move to next field or scan row
     if (e.key === 'Enter') {
       e.preventDefault();
+
       if (isCodeField) {
         // Validate and lookup the code, then move to draft row
         validateAndLookupCode(index);
@@ -515,11 +516,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
         }, 100);
         return;
       }
+
       if (isDescField) {
+        // If suggestions are showing, try to apply one
+        if (showSuggestions && suggestionAnchor === index) {
+          const applied = applyCompanyAutocomplete(index);
+          if (applied) return; // Stay in description to continue typing if needed? Or move to rate?
+        }
         // Move from description to rate
         rateRefs.current[index]?.focus();
         return;
       }
+
       if (isRateField) {
         // Move from rate to scan row
         inputRef.current?.focus();
@@ -530,6 +538,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
 
     // Handle Up/Down arrow navigation
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      // Special case: autocomplete suggestions
+      if (isDescField && showSuggestions && suggestionAnchor === index) {
+        e.preventDefault();
+        const matches = getFilteredCompanies(item.item_description);
+        if (matches.length > 0) {
+          if (e.key === 'ArrowDown') {
+            setSelectedSuggestionIndex(prev => Math.min(prev + 1, matches.length - 1));
+          } else {
+            setSelectedSuggestionIndex(prev => Math.max(prev - 1, 0));
+          }
+          return;
+        }
+      }
+
       e.preventDefault();
       let targetIndex = index;
       if (e.key === 'ArrowUp') {

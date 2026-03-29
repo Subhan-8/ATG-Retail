@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './ProductList.css';
 
 const { ipcRenderer } = window.require('electron');
@@ -7,10 +7,45 @@ function ProductList({ onViewDetails, onEditProduct }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const tableWrapperRef = useRef(null);
 
   useEffect(() => {
     loadProducts();
   }, []);
+
+  // Reset selection when search changes
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [searchTerm]);
+
+  // Auto-scroll selected row into view
+  useEffect(() => {
+    const selectedRow = tableWrapperRef.current?.querySelector('.product-row.selected');
+    if (selectedRow) {
+      selectedRow.scrollIntoView({
+        block: 'nearest' // Remove 'smooth' as it lags behind fast arrow keys
+      });
+    }
+  }, [selectedIndex]);
+
+  const handleKeyDown = (e) => {
+    if (filteredProducts.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedIndex(prev => Math.min(prev + 1, filteredProducts.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedIndex(prev => Math.max(prev - 1, 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const selectedProduct = filteredProducts[selectedIndex];
+      if (selectedProduct && onEditProduct) {
+        onEditProduct(selectedProduct);
+      }
+    }
+  };
 
   const loadProducts = async () => {
     setLoading(true);
@@ -41,7 +76,9 @@ function ProductList({ onViewDetails, onEditProduct }) {
               placeholder="Search items, SKU, description..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={handleKeyDown}
               className="search-input"
+              autoFocus
             />
           </div>
           <button onClick={loadProducts} className="btn btn-secondary sm">
@@ -50,7 +87,7 @@ function ProductList({ onViewDetails, onEditProduct }) {
         </div>
       </div>
 
-      <div className="table-wrapper">
+      <div className="table-wrapper" ref={tableWrapperRef}>
         {loading ? (
           <div className="loading-state">Loading inventory...</div>
         ) : filteredProducts.length === 0 ? (
@@ -72,11 +109,17 @@ function ProductList({ onViewDetails, onEditProduct }) {
               </tr>
             </thead>
             <tbody>
-              {filteredProducts.map(product => (
+              {filteredProducts.map((product, index) => (
                 <tr
                   key={product.id}
-                  className={`product-row ${onEditProduct ? 'clickable' : ''}`}
+                  className={`product-row ${onEditProduct ? 'clickable' : ''} ${index === selectedIndex ? 'selected' : ''}`}
                   onClick={() => onEditProduct && onEditProduct(product)}
+                  onMouseEnter={(e) => {
+                    // Only update index if the mouse actually moved (prevents jitter during scroll)
+                    if (e.movementX !== 0 || e.movementY !== 0) {
+                      setSelectedIndex(index);
+                    }
+                  }}
                 >
                   <td className="font-bold">{product.item_no}</td>
                   <td>

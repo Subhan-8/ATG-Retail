@@ -100,10 +100,19 @@
 .product-row {
   cursor: pointer;
   transition: background-color 0.15s;
+  scroll-margin-top: 45px; /* Height of the sticky header to prevent overlap when scrolling UP */
 }
 
-.product-row:hover {
-  background-color: #f8f9ff;
+.product-row:hover,
+.product-row.selected {
+  background-color: #f0f7ff;
+  outline: 1px solid #3699ff;
+  position: relative;
+  z-index: 1;
+}
+
+.product-row.selected td {
+  color: #1a1a27;
 }
 
 /* Cell Variations */

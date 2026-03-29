@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import './LoginPage.css';
 
 const { ipcRenderer } = window.require('electron');
@@ -11,6 +11,7 @@ function LoginPage({ onLoginSuccess }) {
   const [message, setMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [usersExist, setUsersExist] = useState(true);
+  const passwordRef = useRef(null);
 
   React.useEffect(() => {
     ipcRenderer.invoke('check-any-users').then(exists => {
@@ -96,6 +97,12 @@ function LoginPage({ onLoginSuccess }) {
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  passwordRef.current?.focus();
+                }
+              }}
               placeholder="Enter username"
               className="form-input"
               disabled={isLoading}
@@ -110,6 +117,7 @@ function LoginPage({ onLoginSuccess }) {
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
               className="form-input"
+              ref={passwordRef}
               disabled={isLoading}
             />
           </div>
