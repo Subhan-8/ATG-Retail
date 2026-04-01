@@ -106,6 +106,7 @@ function LoginPage({ onLoginSuccess }) {
               placeholder="Enter username"
               className="form-input"
               disabled={isLoading}
+              autoFocus
             />
           </div>
 

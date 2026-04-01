@@ -211,9 +211,227 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 10px;
-  /* Add global padding/margin */
 }
+
+/* === Window System Styles === */
+.window-system-main {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+}
+
+.window-tabs-bar {
+  display: flex;
+  background-color: #1e1e2d;
+  padding: 8px 10px 0 10px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  border-bottom: 1px solid #e4e6ef;
+  /* Scrollbar hiding for clean look */
+  scrollbar-width: thin;
+  scrollbar-color: #3f4254 transparent;
+  transition: all 0.3s ease;
+}
+
+/* Fullscreen Overlay Modes */
+.window-tabs-bar.hidden-in-fullscreen {
+  display: none !important;
+}
+
+.window-tabs-bar.fullscreen-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10001;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+  animation: slideDown 0.3s ease-out;
+}
+
+@keyframes slideDown {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
+}
+
+.btn-toggle-tabs {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10002;
+  background: #1e1e2d;
+  color: #a2a3b7;
+  border: 1px solid #2d2d3f;
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  padding: 4px 16px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  transition: all 0.2s;
+  opacity: 0.8;
+}
+
+.btn-toggle-tabs:hover {
+  opacity: 1;
+  background: #2b2b40;
+  color: #fff;
+  padding-bottom: 8px;
+}
+
+.btn-toggle-tabs.open {
+  background: #f64e60;
+  color: white;
+  border-color: #f64e60;
+}
+
+.window-tabs-bar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.window-tabs-bar::-webkit-scrollbar-thumb {
+  background-color: #3f4254;
+  border-radius: 4px;
+}
+
+.window-tab {
+  display: flex;
+  align-items: center;
+  background-color: #2b2b40;
+  color: #a2a3b7;
+  padding: 8px 14px;
+  margin-right: 4px;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 500;
+  min-width: 120px;
+  max-width: 200px;
+  transition: all 0.2s;
+  border: 1px solid transparent;
+  border-bottom: none;
+}
+
+.window-tab:hover {
+  background-color: #3699ff30;
+  color: #e4e6ef;
+}
+
+.window-tab.active {
+  background-color: #f3f6f9;
+  color: #1e1e2d;
+  font-weight: 600;
+  border: 1px solid #e4e6ef;
+  border-bottom: 1px solid #f3f6f9; /* Blend into the content area below */
+  position: relative;
+  top: 1px; /* Cover the bottom border of the tab bar */
+}
+
+.window-tab-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.window-tab-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 0.8rem;
+  margin-left: 8px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0.6;
+  line-height: 1;
+}
+
+.window-tab-close:hover {
+  opacity: 1;
+  background-color: rgba(246, 78, 96, 0.2);
+  color: #f64e60;
+}
+
+.window-content-area {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background-color: #f3f6f9;
+}
+
+.window-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #f3f6f9;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -5px 0 15px rgba(0, 0, 0, 0.05); /* Soft shadow for stacked effect */
+}
+
+/* For sales pages which already implement their own full-screen layouts */
+.window-layer.fullscreen-mode {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9999 !important; /* Override standard layer index */
+}
+
+.window-header-strip {
+  background-color: #fff;
+  border-bottom: 1px solid #e4e6ef;
+  padding: 8px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+  z-index: 10;
+}
+
+.window-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #3f4254;
+  letter-spacing: 0.5px;
+}
+
+.btn-close-window {
+  background: #f64e6015;
+  color: #f64e60;
+  border: 1px solid #f64e6030;
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-close-window:hover {
+  background: #f64e60;
+  color: #fff;
+}
+
+.window-content-wrapper {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  /* Add consistent padding inside the window content area */
+  padding: 15px; 
+}
+
+/* Clean up old global padding */
+
 
 /* Global Button Styles */
 .btn {

@@ -22,15 +22,23 @@ import './App.css';
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
-  const [activeTab, setActiveTab] = useState('new-item');
+  
+  // Window Management State
+  const [windowStack, setWindowStack] = useState([{ id: `window-${Date.now()}`, key: 'new-item' }]);
+  
+  // Specific Entity Edit States (These might need to be linked to specific windows later, but global is fine for now)
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [purchaseToEdit, setPurchaseToEdit] = useState(null);
   const [saleToEdit, setSaleToEdit] = useState(null);
   const [returnToEdit, setReturnToEdit] = useState(null);
-  const [salesReturnToEdit, setSalesReturnToEdit] = useState(null); // Sales Return Edit State
-  const [editItemData, setEditItemData] = useState(null); // Data for editing item
-  const [purchaseMenuOpen, setPurchaseMenuOpen] = useState(false); // Purchase dropdown state
-  const [purchaseMenuIndex, setPurchaseMenuIndex] = useState(0); // Selected index in purchase menu
+  const [salesReturnToEdit, setSalesReturnToEdit] = useState(null);
+  const [editItemData, setEditItemData] = useState(null);
+  
+  const [purchaseMenuOpen, setPurchaseMenuOpen] = useState(false);
+  const [purchaseMenuIndex, setPurchaseMenuIndex] = useState(0);
+
+  // Fullscreen tab overlay visibility
+  const [showFullscreenTabs, setShowFullscreenTabs] = useState(false);
 
   // Helper to check permissions
   const hasPermission = (perm) => {
@@ -64,20 +72,93 @@ function App() {
     setReturnToEdit(null);
     setSalesReturnToEdit(null);
     setEditItemData(null);
-    setActiveTab('new-item');
+    setWindowStack([{ id: `window-${Date.now()}`, key: 'new-item' }]);
   };
+
+  // --- Window Management Methods ---
+  const activeTab = windowStack[windowStack.length - 1]?.key || 'new-item';
+
+  const openWindow = (key, props = {}) => {
+    // If we pass a flag to force a new instance (like multiple sales)
+    let finalKey = key;
+    if (props.forceNewInstance) {
+      finalKey = `${key}-${Date.now()}`;
+      // Do not store forceNewInstance in the actual component props
+      delete props.forceNewInstance;
+    }
+    
+    // Optional: Prevent opening exact same window multiple times in a row
+    if (activeTab === finalKey && Object.keys(props).length === 0) return;
+    
+    // Auto-show tabs if opening a non-fullscreen window
+    if (!['sale', 'sales-return', 'sales'].includes(key)) {
+      setShowFullscreenTabs(false);
+    }
+
+    setWindowStack(prev => [...prev, { id: `window-${Date.now()}`, key: finalKey, rootKey: key, ...props }]);
+  };
+
+  const closeTopWindow = () => {
+    setWindowStack(prev => {
+      if (prev.length <= 1) return prev; // Keep at least one window open
+      return prev.slice(0, -1);
+    });
+  };
+
+  const closeSpecificWindow = (idToClose, e) => {
+    if (e) e.stopPropagation();
+    setWindowStack(prev => {
+      if (prev.length <= 1) return prev; // Keep at least one window
+      return prev.filter(win => win.id !== idToClose);
+    });
+  };
+
+  const bringWindowToFront = (idToPop) => {
+    // When switching tabs, automatically hide the fullscreen tab overlay if it's open
+    setShowFullscreenTabs(false);
+
+    setWindowStack(prev => {
+      const winIndex = prev.findIndex(w => w.id === idToPop);
+      if (winIndex === -1 || winIndex === prev.length - 1) return prev;
+      
+      const newStack = [...prev];
+      const [winToMove] = newStack.splice(winIndex, 1);
+      newStack.push(winToMove);
+      return newStack;
+    });
+  };
+
+  // Keyboard shortcut for closing top window
+  React.useEffect(() => {
+    const handleGlobalKeyDown = (e) => {
+      // Ctrl+X or Cmd+X to close the topmost window (unless it's the last one)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
+        // Only prevent if the user actually has text highlighted to "Cut"
+        const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
+        
+        if (!hasSelection) {
+          e.preventDefault();
+          closeTopWindow();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
 
 
 
   const handleEditSalesReturn = (ret) => {
     setSalesReturnToEdit(ret);
-    setActiveTab('sales-return');
+    openWindow('sales-return');
   };
 
   const handleSalesReturnAction = (action) => {
     setSalesReturnToEdit(null);
     if (action === 'saved' || action === 'cancel') {
-      setActiveTab('sales-return-list');
+      openWindow('sales-return-list');
     }
   };
 
@@ -89,96 +170,186 @@ function App() {
   // Function to handle switching to details view
   const handleViewDetails = (product) => {
     setSelectedProduct(product);
-    setActiveTab('product-details');
+    openWindow('product-details');
   };
 
   // Function to switch back to list
   const handleBackToList = () => {
     setSelectedProduct(null);
-    setActiveTab('products');
+    closeTopWindow(); // Go back to products list
   };
 
   const handleEditPurchase = (purchase) => {
     setPurchaseToEdit(purchase);
-    setActiveTab('new-purchase');
+    openWindow('new-purchase');
   };
 
   const handlePurchaseAction = (action) => {
     setPurchaseToEdit(null);
     if (action === 'saved' || action === 'cancel') {
-      setActiveTab('purchases');
+      openWindow('purchases');
     }
   };
 
   const handleEditSale = (sale) => {
     setSaleToEdit(sale);
-    setActiveTab('sale');
+    openWindow('sale');
   };
 
   const handleEditReturn = (returnData) => {
     setReturnToEdit(returnData);
-    setActiveTab('purchase-return');
+    openWindow('purchase-return');
   };
 
   const handleReturnAction = (action) => {
     setReturnToEdit(null);
     if (action === 'saved' || action === 'cancel') {
-      setActiveTab('purchase-return-list');
+      openWindow('purchase-return-list');
     }
   };
 
   // Handle Edit Product
   const handleEditProduct = (product) => {
     setEditItemData(product);
-    setActiveTab('new-item');
+    openWindow('new-item');
   };
 
-  // Full-screen Sale page without sidebar
-  if (activeTab === 'sale') {
-    return (
-      <NewSale
-        onExit={() => {
-          setActiveTab('new-item'); // Exit -> Homepage
-          setSaleToEdit(null);
-        }}
-        onSaveSuccess={() => {
-          setActiveTab('sales-list'); // Save Edit -> Sales List
-          setSaleToEdit(null);
-        }}
-        onViewSalesList={() => setActiveTab('sales-list')} // "View Sales List" button
-        saleToEdit={saleToEdit}
-        currentUser={currentUser} // Pass for permission checks inside if needed
-      />
-    );
-  }
+  // Component Factory for Windows
+  const renderWindowContent = (winAction) => {
+    // Determine the "type" of the window whether it's a unique instance or a singleton
+    const tabKey = winAction.rootKey || winAction.key;
 
-  // Full-screen Sales Return page without sidebar
-  if (activeTab === 'sales-return') {
-    return (
-      <SalesReturn
-        onExit={() => setActiveTab('new-item')}
-        onSaveSuccess={() => handleSalesReturnAction('saved')}
-        onViewList={() => setActiveTab('sales-return-list')}
-        returnToEdit={salesReturnToEdit}
-        currentUser={currentUser}
-      />
-    );
-  }
+    // Full-screen ones (We'll still wrap them in a generic layer)
+    if (tabKey === 'sale') {
+      return (
+        <NewSale
+          onExit={closeTopWindow}
+          onSaveSuccess={() => {
+            closeTopWindow();
+            openWindow('sales-list');
+          }}
+          onViewSalesList={() => openWindow('sales-list')}
+          onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
+          saleToEdit={saleToEdit}
+          currentUser={currentUser}
+        />
+      );
+    }
+    if (tabKey === 'sales-return') {
+      return (
+        <SalesReturn
+          onExit={closeTopWindow}
+          onSaveSuccess={() => {
+            closeTopWindow();
+            openWindow('sales-return-list');
+          }}
+          onViewList={() => openWindow('sales-return-list')}
+          onNewSale={() => { setShowFullscreenTabs(false); openWindow('sales-return', { forceNewInstance: true }); }}
+          returnToEdit={salesReturnToEdit}
+          currentUser={currentUser}
+        />
+      );
+    }
+    if (tabKey === 'sales') {
+        return (
+          <SalesList
+            onEditSale={handleEditSale}
+            onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
+            onExit={closeTopWindow}
+            currentUser={currentUser}
+          />
+        );
+    }
 
-  // Full-screen Sales List
-  if (activeTab === 'sales') {
-    return (
-      <SalesList
-        onEditSale={handleEditSale}
-        onNewSale={() => setActiveTab('sale')}
-        onExit={() => setActiveTab('new-item')}
-        currentUser={currentUser}
-      />
-    );
-  }
+    if (tabKey === 'new-item') {
+      return (
+        <NewItemForm
+          editItemData={editItemData}
+          onClearEdit={() => {
+            setEditItemData(null);
+            closeTopWindow();
+          }}
+        />
+      );
+    }
+    if (tabKey === 'products') {
+      return (
+        <ProductList
+          onViewDetails={handleViewDetails}
+          onEditProduct={hasPermission('manage_products') ? handleEditProduct : undefined}
+          currentUser={currentUser}
+        />
+      );
+    }
+    if (tabKey === 'product-details') {
+      return <ProductDetails product={selectedProduct} onBack={handleBackToList} />;
+    }
+    if (tabKey === 'stock') return <StockList />;
+    if (tabKey === 'new-purchase') {
+      return (
+        <NewPurchase
+          currentUser={currentUser}
+          purchaseToEdit={purchaseToEdit}
+          onSaveSuccess={() => { closeTopWindow(); handlePurchaseAction('saved'); }}
+          onCancelEdit={() => { closeTopWindow(); handlePurchaseAction('cancel'); }}
+        />
+      );
+    }
+    if (tabKey === 'purchase-return') {
+      return (
+        <PurchaseReturn
+          currentUser={currentUser}
+          returnToEdit={returnToEdit}
+          onSaveSuccess={() => { closeTopWindow(); handleReturnAction('saved'); }}
+          onCancelEdit={() => { closeTopWindow(); handleReturnAction('cancel'); }}
+        />
+      );
+    }
+    if (tabKey === 'purchase-return-list') {
+      return <PurchaseReturnList currentUser={currentUser} onEditReturn={handleEditReturn} />;
+    }
+    if (tabKey === 'purchases') {
+      return <PurchaseList onEditPurchase={hasPermission('manage_purchases') ? handleEditPurchase : undefined} />;
+    }
+    if (tabKey === 'barcode-print') return <BarcodePrint />;
+    if (tabKey === 'sales-list') {
+      return (
+        <SalesList
+          onEditSale={(sale) => {
+            setSaleToEdit(sale);
+            openWindow('sale');
+          }}
+          currentUser={currentUser}
+        />
+      );
+    }
+    if (tabKey === 'sales-return-list') {
+      return <SalesReturnList onEditReturn={handleEditSalesReturn} currentUser={currentUser} />;
+    }
+    if (tabKey === 'email-settings') return <EmailSettings onBack={closeTopWindow} />;
+    if (tabKey === 'users') return <UserManagement currentUser={currentUser} />;
+    if (tabKey === 'reports') return <Reports currentUser={currentUser} />;
+    if (tabKey === 'backup') return <BackupSettings />;
+
+    return <div>Unknown Window</div>;
+  };
+
+
+  const activeBaseKey = windowStack[windowStack.length - 1]?.rootKey || activeTab;
+  const isFullScreenMode = ['sale', 'sales-return', 'sales'].includes(activeBaseKey);
 
   return (
     <div className="app-container">
+      {/* Floating Toggle Button for Fullscreen Mode */}
+      {isFullScreenMode && (
+        <button 
+          className={`btn-toggle-tabs ${showFullscreenTabs ? 'open' : ''}`}
+          onClick={() => setShowFullscreenTabs(!showFullscreenTabs)}
+        >
+          {showFullscreenTabs ? '▲ Hide Tabs' : '☰ Show Tabs'}
+        </button>
+      )}
+
       {/* Sidebar Navigation */}
       <aside className="app-sidebar">
         <div className="sidebar-header">
@@ -199,7 +370,7 @@ function App() {
           {hasPermission('manage_products') && (
             <button
               className={`nav-item ${activeTab === 'new-item' ? 'active' : ''}`}
-              onClick={() => { setActiveTab('new-item'); setEditItemData(null); }}
+              onClick={() => { setEditItemData(null); openWindow('new-item'); }}
             >
               <span className="icon">📝</span> New Item
             </button>
@@ -208,7 +379,7 @@ function App() {
           {hasPermission('view_products') && (
             <button
               className={`nav-item ${activeTab === 'products' ? 'active' : ''} ${activeTab === 'product-details' ? 'active-parent' : ''}`}
-              onClick={() => setActiveTab('products')}
+              onClick={() => openWindow('products')}
             >
               <span className="icon">📦</span> Product List
             </button>
@@ -217,7 +388,7 @@ function App() {
           {hasPermission('view_stock') && (
             <button
               className={`nav-item ${activeTab === 'stock' ? 'active' : ''}`}
-              onClick={() => setActiveTab('stock')}
+              onClick={() => openWindow('stock')}
             >
               <span className="icon">📊</span> Stock Inventory
             </button>
@@ -244,9 +415,9 @@ function App() {
                     } else if (e.key === 'Enter') {
                       e.preventDefault();
                       const selected = purchaseMenuOptions[purchaseMenuIndex];
-                      setActiveTab(selected.tab);
                       if (selected.tab === 'new-purchase') setPurchaseToEdit(null);
                       if (selected.tab === 'purchase-return') setReturnToEdit(null);
+                      openWindow(selected.tab);
                       setPurchaseMenuOpen(false);
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
@@ -271,9 +442,9 @@ function App() {
                       className={`dropdown-item ${purchaseMenuIndex === idx ? 'selected' : ''} ${activeTab === option.tab ? 'current' : ''}`}
                       onMouseEnter={() => setPurchaseMenuIndex(idx)}
                       onClick={() => {
-                        setActiveTab(option.tab);
                         if (option.tab === 'new-purchase') setPurchaseToEdit(null);
                         if (option.tab === 'purchase-return') setReturnToEdit(null);
+                        openWindow(option.tab);
                         setPurchaseMenuOpen(false);
                       }}
                     >
@@ -289,8 +460,8 @@ function App() {
 
           {hasPermission('create_sale') && (
             <button
-              className={`nav-item ${activeTab === 'sale' ? 'active' : ''}`}
-              onClick={() => { setActiveTab('sale'); setSaleToEdit(null); }}
+              className={`nav-item ${activeTab.startsWith('sale') && !activeTab.startsWith('sales-') ? 'active' : ''}`}
+              onClick={() => { setSaleToEdit(null); openWindow('sale', { forceNewInstance: true }); }}
             >
               <span className="icon">🧾</span> New Sale
             </button>
@@ -298,8 +469,8 @@ function App() {
 
           {hasPermission('manage_returns') && (
             <button
-              className={`nav-item ${activeTab === 'sales-return' ? 'active' : ''}`}
-              onClick={() => { setActiveTab('sales-return'); setSalesReturnToEdit(null); }}
+              className={`nav-item ${activeTab.startsWith('sales-return') && !activeTab.includes('list') ? 'active' : ''}`}
+              onClick={() => { setSalesReturnToEdit(null); openWindow('sales-return', { forceNewInstance: true }); }}
             >
               <span className="icon">↩️</span> Sales Return
             </button>
@@ -308,7 +479,7 @@ function App() {
           {hasPermission('view_sales') && (
             <button
               className={`nav-item ${activeTab === 'sales-list' ? 'active' : ''}`}
-              onClick={() => setActiveTab('sales-list')}
+              onClick={() => openWindow('sales-list')}
             >
               <span className="icon">📈</span> Sales History
             </button>
@@ -317,7 +488,7 @@ function App() {
           {hasPermission('view_reports') && (
             <button
               className={`nav-item ${activeTab === 'reports' ? 'active' : ''}`}
-              onClick={() => setActiveTab('reports')}
+              onClick={() => openWindow('reports')}
             >
               <span className="icon">📊</span> Reports
             </button>
@@ -328,7 +499,7 @@ function App() {
           {hasPermission('email_settings') && (
             <button
               className={`nav-item ${activeTab === 'email-settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('email-settings')}
+              onClick={() => openWindow('email-settings')}
             >
               <span className="icon">✉️</span> Email Settings
             </button>
@@ -337,7 +508,7 @@ function App() {
           {currentUser?.role === 'admin' && (
             <button
               className={`nav-item ${activeTab === 'backup' ? 'active' : ''}`}
-              onClick={() => setActiveTab('backup')}
+              onClick={() => openWindow('backup')}
             >
               <span className="icon">💾</span> Backup
             </button>
@@ -346,7 +517,7 @@ function App() {
           {hasPermission('manage_users') && (
             <button
               className={`nav-item ${activeTab === 'users' ? 'active' : ''}`}
-              onClick={() => setActiveTab('users')}
+              onClick={() => openWindow('users')}
             >
               <span className="icon">👥</span> Users
             </button>
@@ -362,85 +533,67 @@ function App() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="app-main-content">
-        {activeTab === 'new-item' && hasPermission('manage_products') && (
-          <NewItemForm
-            editItemData={editItemData}
-            onClearEdit={() => {
-              setEditItemData(null);
-              setActiveTab('products');
-            }}
-          />
-        )}
-        {activeTab === 'products' && hasPermission('view_products') && (
-          <ProductList
-            onViewDetails={handleViewDetails}
-            onEditProduct={hasPermission('manage_products') ? handleEditProduct : undefined}
-            currentUser={currentUser}
-          />
-        )}
-        {activeTab === 'product-details' && selectedProduct && (
-          <ProductDetails
-            product={selectedProduct}
-            onBack={handleBackToList}
-          />
-        )}
-        {activeTab === 'stock' && hasPermission('view_stock') && <StockList />}
-        {activeTab === 'new-purchase' && hasPermission('manage_purchases') && (
-          <NewPurchase
-            currentUser={currentUser}
-            purchaseToEdit={purchaseToEdit}
-            onSaveSuccess={() => handlePurchaseAction('saved')}
-            onCancelEdit={() => handlePurchaseAction('cancel')}
-          />
-        )}
-        {activeTab === 'purchase-return' && hasPermission('manage_returns') && (
-          <PurchaseReturn
-            currentUser={currentUser}
-            returnToEdit={returnToEdit}
-            onSaveSuccess={() => handleReturnAction('saved')}
-            onCancelEdit={() => handleReturnAction('cancel')}
-          />
-        )}
-        {activeTab === 'purchase-return-list' && hasPermission('manage_returns') && (
-          <PurchaseReturnList
-            currentUser={currentUser}
-            onEditReturn={handleEditReturn}
-          />
-        )}
-        {activeTab === 'purchases' && hasPermission('view_purchases') &&
-          <PurchaseList onEditPurchase={hasPermission('manage_purchases') ? handleEditPurchase : undefined} />
-        }
-        {activeTab === 'barcode-print' && hasPermission('print_barcodes') && <BarcodePrint />}
+      {/* Main Content Area - Window System */}
+      <main className="app-main-content window-system-main">
+        {/* Visual Tabs Bar overlaying everything at the top */}
+        <div className={`window-tabs-bar ${isFullScreenMode && showFullscreenTabs ? 'fullscreen-overlay' : ''} ${isFullScreenMode && !showFullscreenTabs ? 'hidden-in-fullscreen' : ''}`}>
+          {windowStack.map((win, index) => {
+            const isTop = index === windowStack.length - 1;
+            // Provide numbering for multiple instances of same type
+            const titlePrefix = win.rootKey ? win.rootKey.replace(/-/g, ' ').toUpperCase() : win.key.replace(/-/g, ' ').toUpperCase();
+            
+            // If it's a forced new instance, look at its key timestamp to make it visually distinct (e.g. "SALE 1", "SALE 2")
+            // Since we can't easily number them globally, we'll just show the time it was opened lightly or just the standard name
+            const timestampMatch = win.key.match(/-(\d+)$/);
+            const timeSuffix = timestampMatch ? ` ${new Date(parseInt(timestampMatch[1])).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}` : '';
+            const title = `${titlePrefix}${timeSuffix}`;
+            
+            return (
+              <div 
+                key={win.id} 
+                className={`window-tab ${isTop ? 'active' : ''}`}
+                onClick={() => bringWindowToFront(win.id)}
+              >
+                <span className="window-tab-title">{title}</span>
+                {windowStack.length > 1 && (
+                  <button 
+                    className="window-tab-close" 
+                    onClick={(e) => {
+                      closeSpecificWindow(win.id, e);
+                      // If we hold shift+click it could close all but this? Or just normal close.
+                    }}
+                    title="Close Tab (Ctrl+X for active)"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-        {activeTab === 'sales-list' && hasPermission('view_sales') && (
-          <SalesList
-            onEditSale={(sale) => {
-              setSaleToEdit(sale);
-              setActiveTab('sale');
-            }}
-            currentUser={currentUser}
-          />
-        )}
-        {activeTab === 'sales-return-list' && hasPermission('manage_returns') && (
-          <SalesReturnList
-            onEditReturn={handleEditSalesReturn}
-            currentUser={currentUser}
-          />
-        )}
-        {activeTab === 'email-settings' && hasPermission('email_settings') && (
-          <EmailSettings onBack={() => setActiveTab('new-item')} />
-        )}
-        {activeTab === 'users' && hasPermission('manage_users') && (
-          <UserManagement currentUser={currentUser} />
-        )}
-        {activeTab === 'reports' && hasPermission('view_reports') && (
-          <Reports currentUser={currentUser} />
-        )}
-        {activeTab === 'backup' && currentUser?.role === 'admin' && (
-          <BackupSettings />
-        )}
+        <div className="window-content-area">
+          {windowStack.map((win, index) => {
+            const isTop = index === windowStack.length - 1;
+            const baseKey = win.rootKey || win.key;
+            const isFullScreen = ['sale', 'sales-return', 'sales'].includes(baseKey);
+
+            return (
+              <div 
+                key={win.id} 
+                className={`window-layer ${isFullScreen ? 'fullscreen-mode' : ''}`}
+                style={{
+                  zIndex: index + 10,
+                  display: isTop ? 'block' : 'none',
+                }}
+              >
+                <div className="window-content-wrapper">
+                  {renderWindowContent(win)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </main>
     </div>
   );

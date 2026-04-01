@@ -12,8 +12,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
       '2-3': ['2', '3'],
       '1-2-3': ['1', '2', '3'],
       'S-M-L': ['S', 'M', 'L'],
+      'M-L': ['M', 'L'],
       'M-L-XL': ['M', 'L', 'XL'],
-      '20-22': ['20', '22']
+      '20-22': ['20', '22'],
+      '20-22-24': ['20', '22', '24']
     },
     'Girl': {
       'Zero': ['Zero'],
@@ -24,8 +26,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
       '20-22-24': ['20', '22', '24'],
       '24-26-28': ['24', '26', '28'],
       '30-32-34': ['30', '32', '34']
-    }
-    ,
+    },
+    'New Born': {
+      'New Born': ['0']
+    },
     'SALE': {
       'S-M-L': ['S', 'M', 'L']
     }
@@ -104,6 +108,8 @@ function NewItemForm({ editItemData, onClearEdit }) {
             defaultMargins[size] = category === 'Boy' ? 10 : 20;
           } else if (size === '22') {
             defaultMargins[size] = category === 'Boy' ? 20 : 30;
+          } else if (size === '24') {
+            defaultMargins[size] = category === 'Boy' ? 30 : 10;
           } else {
             defaultMargins[size] = 20;
           }
@@ -167,15 +173,24 @@ function NewItemForm({ editItemData, onClearEdit }) {
         setCategory('SALE');
         setItemType('F/S');
       } else {
-        const parts = editItemData.category ? editItemData.category.split(' ') : ['Boy', 'F/S'];
-        if (parts.length >= 2) {
-          // Heuristic: Last part is Type usually? Or First part is Category?
-          // saved as: `${category} ${itemType}` e.g. "Boy F/S"
-          // So split by space: [0]=Boy, [1]=F/S
-          setCategory(parts[0]);
-          setItemType(parts[1]);
+        // Multi-word categories (e.g. "New Born") must be matched BEFORE splitting by space.
+        const KNOWN_MULTI_WORD_CATEGORIES = ['New Born'];
+        const rawCat = editItemData.category || 'Boy F/S';
+        const foundMultiWord = KNOWN_MULTI_WORD_CATEGORIES.find(mc => rawCat.startsWith(mc));
+
+        if (foundMultiWord) {
+          setCategory(foundMultiWord);
+          // The type comes after the category name, e.g. "New Born F/S" -> "F/S"
+          const typeStr = rawCat.slice(foundMultiWord.length).trim();
+          setItemType(typeStr || 'F/S');
         } else {
-          setCategory(editItemData.category || 'Boy');
+          const parts = rawCat.split(' ');
+          if (parts.length >= 2) {
+            setCategory(parts[0]);
+            setItemType(parts[1]);
+          } else {
+            setCategory(rawCat);
+          }
         }
       }
 
@@ -274,7 +289,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const loadProfitSheet = async () => {
     try {
       const rows = await ipcRenderer.invoke('get-profit-sheet');
-      const map = { Boy: {}, Girl: {} };
+      const map = { Boy: {}, Girl: {}, 'New Born': {} };
 
       // Load saved values
       rows.forEach(r => {
@@ -283,8 +298,9 @@ function NewItemForm({ editItemData, onClearEdit }) {
       });
 
       // Define all sizes and populate with defaults from current code logic
-      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', 'XL', '20', '22'];
+      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', 'XL', '20', '22', '24'];
       const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
+      const newbornSizes = ['0'];
 
       boySizes.forEach(size => {
         if (!map.Boy[size]) {
@@ -292,10 +308,9 @@ function NewItemForm({ editItemData, onClearEdit }) {
           let defaultPercent = 20;
           if (size === 'Zero' || size === '1' || size === 'S') defaultPercent = 10;
           else if (size === '2' || size === 'M') defaultPercent = 20;
-          else if (size === '3' || size === 'L') defaultPercent = 30;
-          else if (size === 'XL') defaultPercent = 40;
           else if (size === '20') defaultPercent = 10;
           else if (size === '22') defaultPercent = 20;
+          else if (size === '24') defaultPercent = 30;
           map.Boy[size] = { percent: defaultPercent, rs: 0 };
         }
       });
@@ -309,6 +324,12 @@ function NewItemForm({ editItemData, onClearEdit }) {
           else if (size === '20') defaultPercent = 20;
           else if (size === '22') defaultPercent = 30;
           map.Girl[size] = { percent: defaultPercent, rs: 0 };
+        }
+      });
+
+      newbornSizes.forEach(size => {
+        if (!map['New Born'][size]) {
+          map['New Born'][size] = { percent: 10, rs: 0 };
         }
       });
 
@@ -367,6 +388,13 @@ function NewItemForm({ editItemData, onClearEdit }) {
         { size: 'S', id: `S-0`, value: `S+${description || 'DESC'} A`, letter: 'A', itemNoSuffix: 'A' },
         { size: 'M', id: `M-0`, value: `M+${description || 'DESC'} B`, letter: 'B', itemNoSuffix: 'B' },
         { size: 'L', id: `L-0`, value: `L+${description || 'DESC'} C`, letter: 'C', itemNoSuffix: 'C' }
+      ];
+    }
+
+    // Special-case New Born category: exactly 1 variant, no suffix letter
+    if (category === 'New Born') {
+      return [
+        { size: '0', id: `0-0`, value: `${sizes[0]}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category}`, letter: '', itemNoSuffix: '' }
       ];
     }
 
@@ -829,6 +857,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                 >
                   <option value="Boy">Boy</option>
                   <option value="Girl">Girl</option>
+                  <option value="New Born">New Born</option>
                   <option value="SALE">SALE</option>
                 </select>
               </div>
@@ -1017,6 +1046,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                       'M': '#ffa800', // Orange
                       'L': '#f64e60', // Red
                       'Zero': '#8950fc', // Purple
+                      '0': '#8950fc', // Purple (New Born)
                       '1': '#3699ff', // Blue
                       '2': '#1bc5bd',
                       '3': '#f64e60',

@@ -4,7 +4,7 @@ import PaymentModal from './PaymentModal';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUser }) {
+function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit, currentUser }) {
   // Check permissions
   const canEditRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('modify_sale_rate');
   const canViewStock = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_stock');
@@ -1135,6 +1135,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, saleToEdit, currentUs
           <span className="topbar-title">New Sale</span>
         </div>
         <div className="topbar-right">
+          {onNewSale && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab">+ New Sale</button>}
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
           {/*<button 
             type="button" 
