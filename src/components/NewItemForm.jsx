@@ -15,7 +15,8 @@ function NewItemForm({ editItemData, onClearEdit }) {
       'M-L': ['M', 'L'],
       'M-L-XL': ['M', 'L', 'XL'],
       '20-22': ['20', '22'],
-      '20-22-24': ['20', '22', '24']
+      '20-22-24': ['20', '22', '24'],
+      'S-M': ['S', 'M']
     },
     'Girl': {
       'Zero': ['Zero'],
@@ -32,7 +33,22 @@ function NewItemForm({ editItemData, onClearEdit }) {
     },
     'SALE': {
       'S-M-L': ['S', 'M', 'L']
+    },
+    'Kurta': {
+      '1-2': ['1', '2'],
+      '14-16-18': ['14', '16', '18'],
+      '20-22-24': ['20', '22', '24'],
+      '26-28-30': ['26', '28', '30'],
+      '32-34-36': ['32', '34', '36']
     }
+  };
+
+  const VARIANT_SETS = {
+    'AB': ['A', 'B'],
+    'ABC': ['A', 'B', 'C'],
+    'A-D': ['A', 'B', 'C', 'D'],
+    'A-F': ['A', 'B', 'C', 'D', 'E', 'F'],
+    'A-H': ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
   };
 
   const [itemType, setItemType] = useState('F/S'); // New state for Type
@@ -40,6 +56,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const [sizeRange, setSizeRange] = useState('S-M-L');
   const [sizes, setSizes] = useState(['S', 'M', 'L']);
   const [packingQuantity, setPackingQuantity] = useState(6);
+  const [variantType, setVariantType] = useState('A-F');
   const [itemNo, setItemNo] = useState('Loading...');
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
@@ -74,10 +91,22 @@ function NewItemForm({ editItemData, onClearEdit }) {
       // continue to apply sizes below
     }
 
-    // If packing changes to 4/8 and current range is invalid, reset to allowed
-    if ((packingQuantity === 4 || packingQuantity === 8) && !['Zero', '1-2', '2-3'].includes(sizeRange)) {
-      setSizeRange('Zero');
-      return; // Next render will process the sizeRange change
+    // If packing changes to 4/8, enforce specific ranges
+    if (packingQuantity === 4 || packingQuantity === 8) {
+      const allowed = ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'];
+      if (!allowed.includes(sizeRange)) {
+        // Find if current category has any of these. If not, switch to Boy.
+        const hasMatch = Object.keys(SIZE_CONFIG[category]).some(r => allowed.includes(r));
+
+        if (hasMatch) {
+          const firstMatched = Object.keys(SIZE_CONFIG[category]).find(r => allowed.includes(r));
+          setSizeRange(firstMatched);
+        } else {
+          setCategory('Boy');
+          setSizeRange('Zero');
+        }
+        return;
+      }
     }
 
     if (SIZE_CONFIG[category] && SIZE_CONFIG[category][sizeRange]) {
@@ -110,6 +139,12 @@ function NewItemForm({ editItemData, onClearEdit }) {
             defaultMargins[size] = category === 'Boy' ? 20 : 30;
           } else if (size === '24') {
             defaultMargins[size] = category === 'Boy' ? 30 : 10;
+          } else if (category === 'Kurta') {
+            const s = parseInt(size);
+            if ([14, 20, 26, 32].includes(s)) defaultMargins[size] = 10;
+            else if ([16, 22, 28, 34].includes(s)) defaultMargins[size] = 20;
+            else if ([18, 24, 30, 36].includes(s)) defaultMargins[size] = 30;
+            else defaultMargins[size] = 20;
           } else {
             defaultMargins[size] = 20;
           }
@@ -123,6 +158,32 @@ function NewItemForm({ editItemData, onClearEdit }) {
       setSizes(SIZE_CONFIG[category][firstRange]);
     }
   }, [category, sizeRange, packingQuantity, profitSheet, isEditing]); // Added profitSheet, isEditing dep
+
+  const handleVariantTypeChange = (newType) => {
+    setVariantType(newType);
+    const setSize = VARIANT_SETS[newType].length;
+    // Suggest a standard packing that matches the variant count
+    if ([4, 6, 8].includes(setSize)) {
+      setPackingQuantity(setSize);
+    }
+  };
+
+  // Suggest packing quantity when variant type changes, but don't lock it
+  useEffect(() => {
+    if (category === 'SALE' || category === 'New Born') return;
+
+    // Enforce ABC or AB for Kurta
+    if (category === 'Kurta') {
+      if (sizeRange === '1-2') {
+        if (variantType !== 'AB') setVariantType('AB');
+      } else {
+        if (variantType !== 'ABC') setVariantType('ABC');
+      }
+    }
+
+    // Always default back to A-F unless it's Kurta/SALE/New Born 
+    // This is handled in handleReset and loadDetails, but keep sanity check?
+  }, [variantType, category, sizeRange]);
 
   // Load next item number on mount
   useEffect(() => {
@@ -203,13 +264,23 @@ function NewItemForm({ editItemData, onClearEdit }) {
           // We don't set photoFile as it's existing on server
         }
 
-        if (details.variants) {
+        if (details.variants && details.variants.length > 0) {
           // Populate Sale Rates map
           const map = {};
           details.variants.forEach(v => {
             map[v.size] = String(v.sale_rate || '');
           });
           setSaleRates(map);
+
+          // Detect variantType from existing suffixes
+          const suffixes = details.variants.map(v => v.item_no_suffix || v.label || '');
+          if (suffixes.some(s => ['F', 'E', 'D'].includes(s))) {
+            setVariantType('A-F');
+          } else if (suffixes.some(s => s === 'C')) {
+            setVariantType('ABC');
+          } else if (suffixes.some(s => s === 'A' || s === 'B')) {
+            setVariantType('AB');
+          }
         }
       };
       loadDetails();
@@ -289,7 +360,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const loadProfitSheet = async () => {
     try {
       const rows = await ipcRenderer.invoke('get-profit-sheet');
-      const map = { Boy: {}, Girl: {}, 'New Born': {} };
+      const map = { Boy: {}, Girl: {}, 'New Born': {}, Kurta: {} };
 
       // Load saved values
       rows.forEach(r => {
@@ -300,6 +371,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
       // Define all sizes and populate with defaults from current code logic
       const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', 'XL', '20', '22', '24'];
       const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
+      const kurtaSizes = ['14', '16', '18', '20', '22', '24', '26', '28', '30', '32', '34', '36'];
       const newbornSizes = ['0'];
 
       boySizes.forEach(size => {
@@ -324,6 +396,18 @@ function NewItemForm({ editItemData, onClearEdit }) {
           else if (size === '20') defaultPercent = 20;
           else if (size === '22') defaultPercent = 30;
           map.Girl[size] = { percent: defaultPercent, rs: 0 };
+        }
+      });
+
+      kurtaSizes.forEach(size => {
+        if (!map.Kurta[size]) {
+          let defaultPercent = 20;
+          const s = parseInt(size);
+          // Set margins based on position in 3-size range (10, 20, 30)
+          if ([14, 20, 26, 32].includes(s)) defaultPercent = 10;
+          else if ([16, 22, 28, 34].includes(s)) defaultPercent = 20;
+          else if ([18, 24, 30, 36].includes(s)) defaultPercent = 30;
+          map.Kurta[size] = { percent: defaultPercent, rs: 0 };
         }
       });
 
@@ -399,16 +483,15 @@ function NewItemForm({ editItemData, onClearEdit }) {
     }
 
     const variants = [];
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    const letters = VARIANT_SETS[variantType] || VARIANT_SETS['A-F'];
+    const totalToGenerate = letters.length;
     let globalIndex = 0;
 
-    // Distribute packing quantity evenly across sizes
     const numSizes = sizes.length || 1;
-    const basePerSize = Math.floor(packingQuantity / numSizes);
-    const remainder = packingQuantity % numSizes;
+    const basePerSize = Math.floor(totalToGenerate / numSizes);
+    const remainder = totalToGenerate % numSizes;
 
     sizes.forEach((size, index) => {
-      // Add one extra item to first 'remainder' sizes to distribute evenly
       const countForThisSize = basePerSize + (index < remainder ? 1 : 0);
 
       for (let i = 0; i < countForThisSize; i++) {
@@ -418,7 +501,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
 
         variants.push({
           size,
-          id: `${size}-${i}-${globalIndex}`,
+          id: `${size}-${letter}-${globalIndex}`,
           value: name,
           letter,
           itemNoSuffix: letter
@@ -646,6 +729,12 @@ function NewItemForm({ editItemData, onClearEdit }) {
     setPhotoFile(null);
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
+
+    // Always default back to A-F and packing 6 unless it's Kurta/SALE/New Born
+    if (category !== 'Kurta' && category !== 'SALE' && category !== 'New Born') {
+      setVariantType('A-F');
+      setPackingQuantity(6);
+    }
     if (isManualMode) {
       setItemNo(''); // stay empty in manual mode
     } else {
@@ -759,7 +848,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
             <div className="form-grid">
               {/* Category & Range Selection */}
               {/* Row 1: Item No & Packing Qty & Company */}
-              <div className="form-group" style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '100px 80px 1fr', gap: '12px' }}>
+              <div className="form-group" style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '100px 80px 1fr', gap: '8px' }}>
                 <div>
                   <label>Item No</label>
                   <input
@@ -778,7 +867,14 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   <select
                     ref={el => inputRefs.current.packing = el}
                     value={packingQuantity}
-                    onChange={(e) => setPackingQuantity(parseInt(e.target.value))}
+                    onChange={(e) => {
+                      const newQty = parseInt(e.target.value);
+                      setPackingQuantity(newQty);
+                      // Auto-suggest variantType based on packing
+                      if (newQty === 4) setVariantType('A-D');
+                      else if (newQty === 6) setVariantType('A-F');
+                      else if (newQty === 8) setVariantType('A-H');
+                    }}
                     onKeyDown={(e) => handleEnterKey(e, 'company')}
                     className="form-input"
                   >
@@ -858,6 +954,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   <option value="Boy">Boy</option>
                   <option value="Girl">Girl</option>
                   <option value="New Born">New Born</option>
+                  <option value="Kurta">Kurta</option>
                   <option value="SALE">SALE</option>
                 </select>
               </div>
@@ -875,9 +972,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
                     .filter(range => {
                       if (packingQuantity === 4 || packingQuantity === 8) {
-                        return ['Zero', '1-2', '2-3'].includes(range);
+                        return ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'].includes(range);
+                      } else {
+                        return true;
                       }
-                      return true;
                     })
                     .map(range => (
                       <option key={range} value={range}>{range}</option>
@@ -885,9 +983,11 @@ function NewItemForm({ editItemData, onClearEdit }) {
                 </select>
               </div>
 
+
+
               {/* Row 4: Purchase Rate (Smaller) */}
               {/* Row 4: Purchase Rate & Save Button (Stacked) | Photo (Right) */}
-              <div className="form-group span-third" style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              <div className="form-group span-third" style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 <div style={{ flex: 1 }}>
                   <label>Purchase Rate</label>
                   <input
@@ -900,7 +1000,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     placeholder="0"
                     className="form-input purchase-rate-input"
                     required
-                    style={{ height: '50px' }} // Slightly reduced height
+                    style={{ height: '40px' }} // Restored height to avoid clipping
                   />
                 </div>
                 <button
@@ -915,14 +1015,14 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   }}
                   className="btn btn-primary"
                   disabled={isSubmitting}
-                  style={{ width: '100%', height: '40px', fontSize: '1rem', fontWeight: 'bold' }} // Smaller button
+                  style={{ width: '100%', height: '32px', fontSize: '0.9rem', fontWeight: 'bold' }} // Smaller button
                 >
                   {isSubmitting ? '...' : (isEditing ? 'UPDATE' : 'SAVE')}
                 </button>
               </div>
 
               <div className="form-group span-half-right" style={{ gridColumn: 'span 4' }}>
-                <div className="photo-upload-area" style={{ height: '100%', minHeight: '130px', borderRadius: '4px', border: '1px solid #7e8299', position: 'relative', background: '#f9f9f9', marginTop: '0' }}>
+                <div className="photo-upload-area" style={{ height: '100%', minHeight: '100px', borderRadius: '4px', border: '1px solid #7e8299', position: 'relative', background: '#f9f9f9', marginTop: '0' }}>
                   {photoPreview ? (
                     <div className="photo-preview-container" style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
                       <img
@@ -983,7 +1083,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
 
               <div className="form-group span-full">
                 <label>Sale Rates (PKR)</label>
-                <div className="sale-rates-compact" style={{ display: 'flex', gap: '8px' }}>
+                <div className="sale-rates-compact" style={{ display: 'flex', gap: '6px' }}>
                   {sizes.map((size, index) => (
                     <div key={size} style={{ flex: 1 }}>
                       <input
@@ -996,10 +1096,18 @@ function NewItemForm({ editItemData, onClearEdit }) {
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             if (index === sizes.length - 1) {
-                              handleSubmit(e);
+                              // If manual mode, go to variant set first
+                              if (isManualMode && category !== 'SALE' && category !== 'New Born') {
+                                inputRefs.current.variantSet?.focus();
+                              } else {
+                                handleSubmit(e);
+                              }
                             } else {
                               const nextInput = inputRefs.current[`saleRate${index + 1}`];
-                              if (nextInput) nextInput.focus();
+                              if (nextInput) {
+                                nextInput.focus();
+                                nextInput.select();
+                              }
                             }
                           }
                         }}
@@ -1079,6 +1187,95 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   })}
                 </tbody>
               </table>
+            </div>
+
+            {/* Variant Set Selection (Moved to Right Column) */}
+            <div
+              ref={el => inputRefs.current.variantSet = el}
+              className="variant-selector-container"
+              tabIndex="0"
+              onKeyDown={(e) => {
+                const available = Object.keys(VARIANT_SETS).filter(type => {
+                  if (category === 'Kurta') {
+                    if (sizeRange === '1-2') return type === 'AB';
+                    return type === 'ABC';
+                  }
+                  if (category === 'SALE') return type === 'ABC';
+                  if (category === 'New Born') return false;
+                  if (type === 'AB' && sizes.length !== 2) return false;
+                  if (type === 'ABC' && sizes.length !== 3) return false;
+                  if (packingQuantity === 4) return ['AB', 'A-D'].includes(type);
+                  if (packingQuantity === 6) return ['AB', 'ABC', 'A-F'].includes(type) || (category === 'Kurta' && type === 'ABC');
+                  if (packingQuantity === 8) return ['AB', 'A-H'].includes(type);
+                  return true;
+                });
+
+                const currentIdx = available.indexOf(variantType);
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const next = available[(currentIdx + 1) % available.length];
+                  if (next) handleVariantTypeChange(next);
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  const prev = available[(currentIdx - 1 + available.length) % available.length];
+                  if (prev) handleVariantTypeChange(prev);
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSubmit(e);
+                }
+              }}
+              style={{
+                marginTop: '12px',
+                padding: '12px',
+                background: '#f8f9fa',
+                borderRadius: '8px',
+                border: '1px solid #e4e6ef',
+                display: (category === 'SALE' || category === 'New Born') ? 'none' : 'block',
+                outline: 'none' // Remove focus ring
+              }}
+            >
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', color: '#3f4254', marginBottom: '8px' }}>
+
+              </label>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {Object.keys(VARIANT_SETS)
+                  .filter(type => {
+                    // Logic to hide/show variant sets based on context
+                    if (category === 'Kurta') {
+                      if (sizeRange === '1-2') return type === 'AB';
+                      return type === 'ABC';
+                    }
+                    if (category === 'SALE') return type === 'ABC';
+                    if (category === 'New Born') return false;
+
+                    // AB and ABC are specifically for 2 and 3 size ranges
+                    if (type === 'AB' && sizes.length !== 2) return false;
+                    if (type === 'ABC' && sizes.length !== 3) return false;
+
+                    // Filter by Packing Quantity
+                    if (packingQuantity === 4) return ['AB', 'A-D'].includes(type);
+                    if (packingQuantity === 6) return ['AB', 'ABC', 'A-F'].includes(type) || (category === 'Kurta' && type === 'ABC');
+                    if (packingQuantity === 8) return ['AB', 'A-H'].includes(type);
+
+                    return true;
+                  })
+                  .map(type => (
+                    <label
+                      key={type}
+                      className={`variant-type-label ${variantType === type ? 'active' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="variantType"
+                        value={type}
+                        checked={variantType === type}
+                        onChange={(e) => handleVariantTypeChange(e.target.value)}
+                        style={{ display: 'none' }}
+                      />
+                      {type}
+                    </label>
+                  ))}
+              </div>
             </div>
           </section>
         </div>
@@ -1207,6 +1404,85 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     ))}
                   </tbody>
                 </table>
+
+                {/* Kurta Sizes (New Section under Boys) */}
+                <h4 style={{ fontSize: '1rem', marginTop: '24px', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Kurta Sizes</h4>
+                <div style={{ maxHeight: '250px', overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: '4px' }}>
+                  <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd', position: 'sticky', top: 0, zIndex: 1 }}>
+                        <th style={{ padding: '10px', textAlign: 'left', fontWeight: '600' }}>Size</th>
+                        <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>% Margin</th>
+                        <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>+ RS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.keys(profitSheet.Kurta || {}).map(size => (
+                        <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                          <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.Kurta[size]?.percent ?? 0}
+                              onChange={(e) => handleProfitSheetChange('Kurta', size, 'percent', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const prevRow = currentRow?.previousElementSibling;
+                                  prevRow?.querySelector('td:nth-child(2) input')?.focus();
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                                }
+                              }}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.Kurta[size]?.rs ?? 0}
+                              onChange={(e) => handleProfitSheetChange('Kurta', size, 'rs', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const prevRow = currentRow?.previousElementSibling;
+                                  prevRow?.querySelector('td:nth-child(3) input')?.focus();
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(3) input')?.focus();
+                                }
+                              }}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
               <div style={{ flex: 1 }}>
                 <h4 style={{ fontSize: '1rem', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Girl Sizes</h4>

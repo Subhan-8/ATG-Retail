@@ -1,7 +1,9 @@
 /* Reports.css */
 
 .report-content {
-    min-height: 200px;
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 5px; /* Space for scrollbar */
 }
 
 /* Invoice block styles */

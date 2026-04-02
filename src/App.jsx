@@ -14,6 +14,7 @@ import SalesList from './components/SalesList';
 import SalesReturn from './components/SalesReturn';
 import SalesReturnList from './components/SalesReturnList';
 import EmailSettings from './components/EmailSettings';
+import WhatsappSettings from './components/WhatsappSettings';
 import UserManagement from './components/UserManagement';
 import Reports from './components/Reports';
 import BackupSettings from './components/BackupSettings';
@@ -138,8 +139,11 @@ function App() {
         const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
         
         if (!hasSelection) {
-          e.preventDefault();
-          closeTopWindow();
+          // Note: NewSale and others may preventDefault and handle this locally for unsaved changes
+          if (!e.defaultPrevented) {
+            e.preventDefault();
+            closeTopWindow();
+          }
         }
       }
     };
@@ -151,12 +155,10 @@ function App() {
 
 
   const handleEditSalesReturn = (ret) => {
-    setSalesReturnToEdit(ret);
-    openWindow('sales-return');
+    openWindow('sales-return', { returnToEdit: ret });
   };
 
   const handleSalesReturnAction = (action) => {
-    setSalesReturnToEdit(null);
     if (action === 'saved' || action === 'cancel') {
       openWindow('sales-return-list');
     }
@@ -169,40 +171,33 @@ function App() {
 
   // Function to handle switching to details view
   const handleViewDetails = (product) => {
-    setSelectedProduct(product);
-    openWindow('product-details');
+    openWindow('product-details', { product });
   };
 
   // Function to switch back to list
   const handleBackToList = () => {
-    setSelectedProduct(null);
     closeTopWindow(); // Go back to products list
   };
 
   const handleEditPurchase = (purchase) => {
-    setPurchaseToEdit(purchase);
-    openWindow('new-purchase');
+    openWindow('new-purchase', { purchaseToEdit: purchase });
   };
 
   const handlePurchaseAction = (action) => {
-    setPurchaseToEdit(null);
     if (action === 'saved' || action === 'cancel') {
       openWindow('purchases');
     }
   };
 
   const handleEditSale = (sale) => {
-    setSaleToEdit(sale);
-    openWindow('sale');
+    openWindow('sale', { saleToEdit: sale });
   };
 
   const handleEditReturn = (returnData) => {
-    setReturnToEdit(returnData);
-    openWindow('purchase-return');
+    openWindow('purchase-return', { returnToEdit: returnData });
   };
 
   const handleReturnAction = (action) => {
-    setReturnToEdit(null);
     if (action === 'saved' || action === 'cancel') {
       openWindow('purchase-return-list');
     }
@@ -210,12 +205,11 @@ function App() {
 
   // Handle Edit Product
   const handleEditProduct = (product) => {
-    setEditItemData(product);
-    openWindow('new-item');
+    openWindow('new-item', { editItemData: product });
   };
 
   // Component Factory for Windows
-  const renderWindowContent = (winAction) => {
+  const renderWindowContent = (winAction, isActive) => {
     // Determine the "type" of the window whether it's a unique instance or a singleton
     const tabKey = winAction.rootKey || winAction.key;
 
@@ -230,8 +224,9 @@ function App() {
           }}
           onViewSalesList={() => openWindow('sales-list')}
           onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
-          saleToEdit={saleToEdit}
+          saleToEdit={winAction.saleToEdit}
           currentUser={currentUser}
+          isActive={isActive}
         />
       );
     }
@@ -245,8 +240,9 @@ function App() {
           }}
           onViewList={() => openWindow('sales-return-list')}
           onNewSale={() => { setShowFullscreenTabs(false); openWindow('sales-return', { forceNewInstance: true }); }}
-          returnToEdit={salesReturnToEdit}
+          returnToEdit={winAction.returnToEdit}
           currentUser={currentUser}
+          isActive={isActive}
         />
       );
     }
@@ -257,6 +253,7 @@ function App() {
             onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
             onExit={closeTopWindow}
             currentUser={currentUser}
+            isActive={isActive}
           />
         );
     }
@@ -264,11 +261,11 @@ function App() {
     if (tabKey === 'new-item') {
       return (
         <NewItemForm
-          editItemData={editItemData}
+          editItemData={winAction.editItemData}
           onClearEdit={() => {
-            setEditItemData(null);
             closeTopWindow();
           }}
+          isActive={isActive}
         />
       );
     }
@@ -278,20 +275,22 @@ function App() {
           onViewDetails={handleViewDetails}
           onEditProduct={hasPermission('manage_products') ? handleEditProduct : undefined}
           currentUser={currentUser}
+          isActive={isActive}
         />
       );
     }
     if (tabKey === 'product-details') {
-      return <ProductDetails product={selectedProduct} onBack={handleBackToList} />;
+      return <ProductDetails product={winAction.product} onBack={handleBackToList} />;
     }
     if (tabKey === 'stock') return <StockList />;
     if (tabKey === 'new-purchase') {
       return (
         <NewPurchase
           currentUser={currentUser}
-          purchaseToEdit={purchaseToEdit}
+          purchaseToEdit={winAction.purchaseToEdit}
           onSaveSuccess={() => { closeTopWindow(); handlePurchaseAction('saved'); }}
           onCancelEdit={() => { closeTopWindow(); handlePurchaseAction('cancel'); }}
+          isActive={isActive}
         />
       );
     }
@@ -299,27 +298,28 @@ function App() {
       return (
         <PurchaseReturn
           currentUser={currentUser}
-          returnToEdit={returnToEdit}
+          returnToEdit={winAction.returnToEdit}
           onSaveSuccess={() => { closeTopWindow(); handleReturnAction('saved'); }}
           onCancelEdit={() => { closeTopWindow(); handleReturnAction('cancel'); }}
+          isActive={isActive}
         />
       );
     }
     if (tabKey === 'purchase-return-list') {
-      return <PurchaseReturnList currentUser={currentUser} onEditReturn={handleEditReturn} />;
+      return <PurchaseReturnList currentUser={currentUser} onEditReturn={handleEditReturn} isActive={isActive} />;
     }
     if (tabKey === 'purchases') {
-      return <PurchaseList onEditPurchase={hasPermission('manage_purchases') ? handleEditPurchase : undefined} />;
+      return <PurchaseList onEditPurchase={hasPermission('manage_purchases') ? handleEditPurchase : undefined} isActive={isActive} />;
     }
     if (tabKey === 'barcode-print') return <BarcodePrint />;
     if (tabKey === 'sales-list') {
       return (
         <SalesList
-          onEditSale={(sale) => {
-            setSaleToEdit(sale);
-            openWindow('sale');
-          }}
+          onEditSale={handleEditSale}
+          onNewSale={() => openWindow('sale', { forceNewInstance: true })}
+          onExit={closeTopWindow}
           currentUser={currentUser}
+          isActive={isActive}
         />
       );
     }
@@ -327,6 +327,7 @@ function App() {
       return <SalesReturnList onEditReturn={handleEditSalesReturn} currentUser={currentUser} />;
     }
     if (tabKey === 'email-settings') return <EmailSettings onBack={closeTopWindow} />;
+    if (tabKey === 'whatsapp-settings') return <WhatsappSettings onBack={closeTopWindow} />;
     if (tabKey === 'users') return <UserManagement currentUser={currentUser} />;
     if (tabKey === 'reports') return <Reports currentUser={currentUser} />;
     if (tabKey === 'backup') return <BackupSettings />;
@@ -370,7 +371,7 @@ function App() {
           {hasPermission('manage_products') && (
             <button
               className={`nav-item ${activeTab === 'new-item' ? 'active' : ''}`}
-              onClick={() => { setEditItemData(null); openWindow('new-item'); }}
+              onClick={() => { openWindow('new-item', { editItemData: null }); }}
             >
               <span className="icon">📝</span> New Item
             </button>
@@ -415,9 +416,10 @@ function App() {
                     } else if (e.key === 'Enter') {
                       e.preventDefault();
                       const selected = purchaseMenuOptions[purchaseMenuIndex];
-                      if (selected.tab === 'new-purchase') setPurchaseToEdit(null);
-                      if (selected.tab === 'purchase-return') setReturnToEdit(null);
-                      openWindow(selected.tab);
+                      openWindow(selected.tab, { 
+                        purchaseToEdit: null,
+                        returnToEdit: null 
+                      });
                       setPurchaseMenuOpen(false);
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
@@ -442,9 +444,10 @@ function App() {
                       className={`dropdown-item ${purchaseMenuIndex === idx ? 'selected' : ''} ${activeTab === option.tab ? 'current' : ''}`}
                       onMouseEnter={() => setPurchaseMenuIndex(idx)}
                       onClick={() => {
-                        if (option.tab === 'new-purchase') setPurchaseToEdit(null);
-                        if (option.tab === 'purchase-return') setReturnToEdit(null);
-                        openWindow(option.tab);
+                        openWindow(option.tab, {
+                          purchaseToEdit: null,
+                          returnToEdit: null
+                        });
                         setPurchaseMenuOpen(false);
                       }}
                     >
@@ -461,7 +464,7 @@ function App() {
           {hasPermission('create_sale') && (
             <button
               className={`nav-item ${activeTab.startsWith('sale') && !activeTab.startsWith('sales-') ? 'active' : ''}`}
-              onClick={() => { setSaleToEdit(null); openWindow('sale', { forceNewInstance: true }); }}
+              onClick={() => { openWindow('sale', { forceNewInstance: true, saleToEdit: null }); }}
             >
               <span className="icon">🧾</span> New Sale
             </button>
@@ -470,7 +473,7 @@ function App() {
           {hasPermission('manage_returns') && (
             <button
               className={`nav-item ${activeTab.startsWith('sales-return') && !activeTab.includes('list') ? 'active' : ''}`}
-              onClick={() => { setSalesReturnToEdit(null); openWindow('sales-return', { forceNewInstance: true }); }}
+              onClick={() => { openWindow('sales-return', { forceNewInstance: true, returnToEdit: null }); }}
             >
               <span className="icon">↩️</span> Sales Return
             </button>
@@ -502,6 +505,15 @@ function App() {
               onClick={() => openWindow('email-settings')}
             >
               <span className="icon">✉️</span> Email Settings
+            </button>
+          )}
+
+          {hasPermission('email_settings') && (
+            <button
+              className={`nav-item ${activeTab === 'whatsapp-settings' ? 'active' : ''}`}
+              onClick={() => openWindow('whatsapp-settings')}
+            >
+              <span className="icon">💬</span> WhatsApp Settings
             </button>
           )}
 
@@ -588,7 +600,7 @@ function App() {
                 }}
               >
                 <div className="window-content-wrapper">
-                  {renderWindowContent(win)}
+                  {renderWindowContent(win, isTop)}
                 </div>
               </div>
             );

@@ -2,8 +2,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 10px 35px;
-  /* Add horizontal padding to prevent edge cutoff */
+  padding: 5px 20px;
+  /* Reduced padding */
   max-width: 1400px;
   margin: 0 auto;
   box-sizing: border-box;
@@ -86,14 +86,14 @@
   background: white;
   border-radius: 6px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-  padding: 15px;
+  padding: 10px 12px;
   border: 1px solid #ebedf3;
   display: flex;
   flex-direction: column;
 }
 
 .main-info-card {
-  margin-bottom: 15px;
+  margin-bottom: 8px;
 }
 
 .pricing-card {
@@ -101,11 +101,11 @@
 }
 
 .card-title {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   color: #b5b5c3;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   font-weight: 600;
 }
 
@@ -122,7 +122,7 @@
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   /* 6 columns for flexible spans */
-  gap: 12px;
+  gap: 8px 10px;
 }
 
 .span-half {
@@ -139,16 +139,16 @@
 
 .form-group label {
   display: block;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: #181c32;
   /* Nearly black for better contrast */
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .form-input {
   width: 100%;
-  height: 38px;
+  height: 40px;
   /* Fixed standard height */
   padding: 6px 8px;
   /* Balanced padding */
@@ -165,13 +165,12 @@ select.form-input {
   appearance: auto;
   /* Let browser handle rendering completely */
   -webkit-appearance: menulist;
-  padding-top: 6px;
-  padding-bottom: 8px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-right: 4px;
   line-height: normal;
   /* Fix vertical alignment */
-  padding-right: 8px;
-  /* Space for dropdown arrow */
-  height: 42px;
+  height: 40px;
 }
 
 .form-input::placeholder {
@@ -557,6 +556,62 @@ select.form-input {
 .btn-remove-photo:hover {
   background: #d93547;
   transform: scale(1.1);
+}
+
+/* Variant Selector Keyboard Focus */
+.variant-selector-container:focus {
+  border-color: #3699ff !important;
+  box-shadow: 0 0 0 3px rgba(54, 153, 255, 0.2);
+  background-color: #eef7ff !important;
+  outline: none;
+}
+
+.variant-type-label {
+  flex: 1 1 auto;
+  min-width: 60px;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  transition: all 0.2s;
+  border: 2px solid #e4e6ef;
+  background: #f3f4f6;
+  color: #3f4254;
+}
+
+.variant-type-label.active {
+  background: #3699ff;
+  color: #fff;
+  border-color: #3699ff;
+}
+
+.variant-selector-container:focus .variant-type-label.active {
+  box-shadow: 0 0 10px rgba(54, 153, 255, 0.4);
+  transform: scale(1.02);
+}
+
+.variant-type-label:hover {
+  background: #ebedf3;
+  border-color: #3699ff88;
+}
+
+/* Variant Selector Row Styles */
+.variant-selector-row {
+  margin-bottom: 12px;
+}
+
+.variant-radio-label:hover {
+  background: #e4e6ef !important;
+  border-color: #3699ff !important;
+}
+
+.variant-radio-label input:checked + span,
+.variant-radio-label.active {
+  background: #3699ff !important;
+  color: #fff !important;
+  border-color: #3699ff !important;
 }
 
 /* Photo Modal */

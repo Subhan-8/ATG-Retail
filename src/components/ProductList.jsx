@@ -3,12 +3,13 @@ import './ProductList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function ProductList({ onViewDetails, onEditProduct }) {
+function ProductList({ onViewDetails, onEditProduct, isActive }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const tableWrapperRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   useEffect(() => {
     loadProducts();
@@ -19,12 +20,24 @@ function ProductList({ onViewDetails, onEditProduct }) {
     setSelectedIndex(0);
   }, [searchTerm]);
 
+  // Focus search input when window becomes active
+  useEffect(() => {
+    if (isActive && searchInputRef.current) {
+      // Small delay to ensure the layer is visible before focusing
+      setTimeout(() => {
+        searchInputRef.current.focus();
+        // Also select text for easy re-typing
+        searchInputRef.current.select();
+      }, 50);
+    }
+  }, [isActive]);
+
   // Auto-scroll selected row into view
   useEffect(() => {
     const selectedRow = tableWrapperRef.current?.querySelector('.product-row.selected');
     if (selectedRow) {
       selectedRow.scrollIntoView({
-        block: 'nearest' // Remove 'smooth' as it lags behind fast arrow keys
+        block: 'nearest'
       });
     }
   }, [selectedIndex]);
@@ -73,6 +86,7 @@ function ProductList({ onViewDetails, onEditProduct }) {
             <span className="search-icon">🔍</span>
             <input
               type="text"
+              ref={searchInputRef}
               placeholder="Search items, SKU, description..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}

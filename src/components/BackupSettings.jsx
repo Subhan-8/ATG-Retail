@@ -119,18 +119,21 @@ function BackupSettings() {
             <div style={{
                 display: 'flex', alignItems: 'center', gap: 12, padding: '14px 20px',
                 borderRadius: 10, marginBottom: 24,
-                background: isActive ? '#f0fdf4' : '#fef3c7',
-                border: `1px solid ${isActive ? '#86efac' : '#fcd34d'}`,
+                background: settings.isDriveConnected ? '#f0fdf4' : (isActive ? '#fef2f2' : '#fef3c7'),
+                border: `1px solid ${settings.isDriveConnected ? '#86efac' : (isActive ? '#fca5a5' : '#fcd34d')}`,
             }}>
-                <span style={{ fontSize: 28 }}>{isActive ? '🟢' : '🟡'}</span>
+                <span style={{ fontSize: 28 }}>{settings.isDriveConnected ? '🟢' : (isActive ? '🔴' : '🟡')}</span>
                 <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700, fontSize: '1rem', color: isActive ? '#15803d' : '#92400e' }}>
-                        {isActive ? 'Backup Drive Connected' : 'Auto-Backup Not Configured'}
+                    <div style={{ fontWeight: 700, fontSize: '1rem', color: settings.isDriveConnected ? '#15803d' : (isActive ? '#b91c1c' : '#92400e') }}>
+                        {settings.isDriveConnected ? 'Backup Drive Connected' : (isActive ? 'Drive Letter Changed or Disconnected' : 'Auto-Backup Not Configured')}
                     </div>
                     {isActive ? (
-                        <div style={{ fontSize: '0.85rem', color: '#166534' }}>
-                            Path: <strong>{settings.backupPath}</strong> &nbsp;|&nbsp;
-                            Last backup: <strong>{fmtTime(settings.lastBackupTime)}</strong>
+                        <div style={{ fontSize: '0.85rem', color: settings.isDriveConnected ? '#166534' : '#991b1b' }}>
+                            {settings.isDriveConnected ? (
+                                <>Path: <strong>{settings.backupPath}</strong> &nbsp;|&nbsp; Last backup: <strong>{fmtTime(settings.lastBackupTime)}</strong></>
+                            ) : (
+                                <>Current config: <strong>{settings.backupPath}</strong>. <br/> Please plug in your USB or re-select the folder if the drive letter changed.</>
+                            )}
                         </div>
                     ) : (
                         <div style={{ fontSize: '0.85rem', color: '#78350f' }}>Select a USB drive to enable auto-backup or restore your data.</div>

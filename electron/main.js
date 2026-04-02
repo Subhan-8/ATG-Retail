@@ -467,6 +467,50 @@ function saveDailySnapshot(dbPath, backupRoot) {
     }
 }
 
+/**
+ * Dynamically find the backup drive by scanning D: through Z: for the system ID.
+ * This handles "Drive Letter Drift" where a USB changes from E: to F: after reboot.
+ */
+function findBackupDrive() {
+  const systemId = getSystemId();
+  const currentPath = store.get('backupDrivePath');
+
+  // 1. Check if existing path is still valid
+  if (currentPath) {
+    try {
+      const atgDir = path.join(currentPath, 'ATG_Backup');
+      const idFile = path.join(atgDir, '.atg_system_id');
+      if (fs.existsSync(idFile)) {
+        const usbId = fs.readFileSync(idFile, 'utf8').trim();
+        if (usbId === systemId) return currentPath;
+      } else if (fs.existsSync(atgDir)) {
+        // Auto-pair this drive if it matches the configured path but missing ID file
+        fs.writeFileSync(idFile, systemId);
+        console.log(`[BACKUP] Auto-paired existing drive at ${currentPath}`);
+        return currentPath;
+      }
+    } catch (e) { /* continue search */ }
+  }
+
+  // 2. Scan D: to Z:
+  const alphabet = 'DEFGHIJKLMNOPQRSTUVWXYZ';
+  for (const letter of alphabet) {
+    const driveRoot = `${letter}:\\`;
+    try {
+      const idFile = path.join(driveRoot, 'ATG_Backup', '.atg_system_id');
+      if (fs.existsSync(idFile)) {
+        const usbId = fs.readFileSync(idFile, 'utf8').trim();
+        if (usbId === systemId) {
+          console.log(`[BACKUP] Drive drift detected! Found paired drive at ${driveRoot} (was ${currentPath})`);
+          store.set('backupDrivePath', driveRoot);
+          return driveRoot;
+        }
+      }
+    } catch (e) { /* ignore unreachable drives */ }
+  }
+  return null;
+}
+
 function saveDatabase() {
   const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
   const data = db.export();
@@ -479,14 +523,16 @@ function saveDatabase() {
     return;
   }
 
-  const backupRoot = store.get('backupDrivePath');
-  if (!backupRoot) return;
-
-  try {
-    if (!fs.existsSync(backupRoot)) {
-      store.set('lastBackupStatus', 'Drive not found');
-      return;
+  // Use Dynamic Discovery to handle Windows drive letter changes
+  const backupRoot = findBackupDrive();
+  if (!backupRoot) {
+    // If we have a path but it's not found, log it
+    if (store.get('backupDrivePath')) {
+      store.set('lastBackupStatus', 'Drive not found (unplugged or missing)');
     }
+    return;
+  }
+  try {
     const atgDir = path.join(backupRoot, 'ATG_Backup');
     fs.mkdirSync(atgDir, { recursive: true });
 
@@ -508,7 +554,9 @@ function saveDatabase() {
 // ── Backup IPC Handlers ──────────────────────────────────────────────────────
 
 ipcMain.handle('get-backup-settings', async () => {
-  const backupRoot = store.get('backupDrivePath') || '';
+  const backupRoot = findBackupDrive(); // Use dynamic discovery
+  const configuredPath = store.get('backupDrivePath') || '';
+  
   let dailySnapshots = [];
   if (backupRoot) {
     const dailyDir = path.join(backupRoot, 'ATG_Backup', 'daily');
@@ -527,7 +575,8 @@ ipcMain.handle('get-backup-settings', async () => {
     } catch (e) { /* ignore */ }
   }
   return {
-    backupPath: backupRoot,
+    backupPath: backupRoot || configuredPath,
+    isDriveConnected: !!backupRoot,
     lastBackupTime: store.get('lastBackupTime') || null,
     lastBackupStatus: store.get('lastBackupStatus') || null,
     dailySnapshots,
@@ -546,9 +595,19 @@ ipcMain.handle('set-backup-path', async (event, drivePath) => {
   // Update path in store
   store.set('backupDrivePath', drivePath);
 
+  const atgDir = path.join(drivePath, 'ATG_Backup');
+  fs.mkdirSync(atgDir, { recursive: true });
+
+  // PAIRING: Create the system ID file on the USB if it doesn't exist
+  // This ensures dynamic discovery can find it later even if letter changes
+  const idFile = path.join(atgDir, '.atg_system_id');
+  if (!fs.existsSync(idFile)) {
+    fs.writeFileSync(idFile, getSystemId());
+    console.log(`[BACKUP] USB paired with this system: ${getSystemId()}`);
+  }
+
   // Architecture change: selecting a path NO LONGER auto-overwrites anything.
   // The UI will now offer "Restore" or "Start Initial Backup"
-  const atgDir = path.join(drivePath, 'ATG_Backup');
   const liveBackupFile = path.join(atgDir, 'altouheed.db');
   const hasExistingBackup = fs.existsSync(liveBackupFile);
 
@@ -677,6 +736,8 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   await initDatabase();
+  // Ensure existing backup drive is paired for dynamic discovery
+  findBackupDrive();
   // Reset the fresh-DB flag so real user saves DO get backed up
   dbWasJustCreated = false;
   createWindow();
@@ -2236,6 +2297,18 @@ ipcMain.handle('save-sale', async (event, saleData) => {
       console.error('Failed to send invoice email:', err);
     });
 
+    // Send whatsapp asynchronously
+    sendInvoiceWhatsapp(saleId, {
+      invoiceNo,
+      saleDate: saleDate || new Date().toISOString().slice(0, 10),
+      customerName,
+      customerPhone,
+      paymentMethod,
+      discount: discountAmount
+    }, enrichedItems).catch(err => {
+      console.error('Failed to send invoice whatsapp:', err);
+    });
+
     return { success: true, saleId };
   } catch (error) {
     console.error('Error saving sale:', error);
@@ -2422,6 +2495,18 @@ ipcMain.handle('update-sale', async (event, saleData) => {
       console.error('Failed to send updated invoice email:', err);
     });
 
+    // Send updated invoice whatsapp
+    sendInvoiceWhatsapp(id, {
+      invoiceNo,
+      saleDate,
+      customerName,
+      customerPhone,
+      paymentMethod,
+      discount: discountAmount
+    }, enrichedItems).catch(err => {
+      console.error('Failed to send updated invoice whatsapp:', err);
+    });
+
     return { success: true };
   } catch (error) {
     console.error('Error updating sale:', error);
@@ -2487,7 +2572,67 @@ ipcMain.handle('test-email', async (event, settings) => {
   }
 });
 
-// ==================== PDF GENERATION & EMAIL SENDING ====================
+// ==================== WHATSAPP SETTINGS HANDLERS ====================
+
+ipcMain.handle('get-whatsapp-settings', async () => {
+  try {
+    const settings = store.get('whatsappSettings');
+    return settings || {
+      enabled: false,
+      phoneNumberId: '',
+      accessToken: '',
+      alwaysSendTo: ''
+    };
+  } catch (error) {
+    console.error('Error getting whatsapp settings:', error);
+    return null;
+  }
+});
+
+ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
+  try {
+    store.set('whatsappSettings', settings);
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving whatsapp settings:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
+  try {
+    console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
+    const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
+      headers: {
+        'Authorization': `Bearer ${settings.accessToken}`
+      }
+    });
+    
+    if (!res.ok) {
+      const errorText = await res.text();
+      let parsed;
+      try { parsed = JSON.parse(errorText); } catch(e) { parsed = { error: { message: errorText } }; }
+      
+      const errMsg = parsed.error?.message || errorText;
+      const errCode = parsed.error?.code;
+      
+      if (errCode === 190) {
+        throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
+      } else if (errCode === 100) {
+        throw new Error('Invalid Phone Number ID. Please ensure you are using the ID from the "WhatsApp Setup" page.');
+      }
+      throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
+    }
+    
+    const data = await res.json();
+    return { success: true, phone: data.display_phone_number };
+  } catch (error) {
+    console.error('[WHATSAPP] Connection test failed:', error.message);
+    return { success: false, error: error.message };
+  }
+});
+
+// ==================== PDF GENERATION & EMAIL/WHATSAPP SENDING ====================
 
 async function generateInvoicePDF(saleId, saleData, items) {
   return new Promise((resolve, reject) => {
@@ -2507,7 +2652,7 @@ async function generateInvoicePDF(saleId, saleData, items) {
       // Invoice Details
       doc.fontSize(10);
       doc.text(`Invoice #: ${saleData.invoiceNo} `, 50, 120);
-      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleDateString()} `, 50, 135);
+      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} `, 50, 135);
 
       if (saleData.customerName) {
         doc.text(`Customer: ${saleData.customerName} `, 50, 150);
@@ -2660,7 +2805,7 @@ async function sendInvoiceEmail(saleId, saleData, items) {
       html: `
       < div style = "font-family: Arial, sans-serif; padding: 20px;" >
           <h2>Invoice #${saleData.invoiceNo}</h2>
-          <p>Date: ${new Date(saleData.saleDate).toLocaleDateString()}</p>
+          <p>Date: ${new Date(saleData.saleDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
           ${saleData.customerName ? `<p>Customer: ${saleData.customerName}</p>` : ''}
           <p>Total Amount: <strong>PKR ${items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0) - (parseFloat(saleData.discount) || 0)}</strong></p>
           <p>Please find the detailed invoice attached as PDF.</p>
@@ -2681,6 +2826,99 @@ async function sendInvoiceEmail(saleId, saleData, items) {
     return { success: true };
   } catch (error) {
     console.error('Error sending invoice email:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+async function sendInvoiceWhatsapp(saleId, saleData, items) {
+  try {
+    const settings = store.get('whatsappSettings');
+
+    if (!settings || !settings.enabled) {
+      console.log('WhatsApp sending is disabled');
+      return { success: false, reason: 'disabled' };
+    }
+
+    if (!settings.phoneNumberId || !settings.accessToken) {
+      console.log('WhatsApp API details missing');
+      return { success: false, reason: 'no-credentials' };
+    }
+    
+    const recipient = settings.alwaysSendTo || saleData.customerPhone;
+    
+    if (!recipient) {
+      console.log('No recipient phone number provided (customer or fixed)');
+      return { success: false, reason: 'no-phone' };
+    }
+
+    // Generate PDF
+    const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+    
+    // Format phone for Meta API (No plus, no leading zero for Pak)
+    let phoneStr = recipient.replace(/[^0-9]/g, '');
+    if (phoneStr.startsWith('0')) {
+      phoneStr = '92' + phoneStr.substring(1);
+    }
+    
+    // 1. Upload Media Document
+    let formData = new FormData();
+    const blob = new Blob([pdfBuffer], { type: 'application/pdf' });
+    formData.append('messaging_product', 'whatsapp');
+    formData.append('file', blob, `Invoice-${saleData.invoiceNo}.pdf`);
+    
+    console.log(`[WHATSAPP] Uploading invoice to Media API (Phone ID: ${settings.phoneNumberId})...`);
+    const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
+      method: 'POST',
+      body: formData,
+      headers: {
+        'Authorization': `Bearer ${settings.accessToken}`
+      }
+    });
+
+    if (!uploadRes.ok) {
+      const respText = await uploadRes.text();
+      throw new Error(`Media upload error ${uploadRes.status}: ${respText}`);
+    }
+
+    const uploadData = await uploadRes.json();
+    const mediaId = uploadData.id;
+
+    if (!mediaId) {
+      throw new Error('Failed to retrieve media ID from WhatsApp upload response');
+    }
+
+    // 2. Send Message Payload
+    console.log(`Sending WhatsApp invoice using media ID: ${mediaId}...`);
+    const payload = {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: phoneStr,
+      type: "document",
+      document: {
+        id: mediaId,
+        caption: `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
+        filename: `Invoice-${saleData.invoiceNo}.pdf`
+      }
+    };
+
+    const sendRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${settings.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!sendRes.ok) {
+      const respText = await sendRes.text();
+      throw new Error(`Message send error ${sendRes.status}: ${respText}`);
+    }
+
+    console.log(`Invoice whatsapp sent successfully for sale #${saleId}`);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending invoice whatsapp:', error);
     return { success: false, error: error.message };
   }
 }

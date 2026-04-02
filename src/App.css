@@ -34,6 +34,9 @@ body {
   flex-direction: column;
   border-right: 1px solid #2d2d3f;
   flex-shrink: 0;
+  height: 100vh;
+  position: sticky;
+  top: 0;
 }
 
 .sidebar-header {
@@ -87,6 +90,19 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #2d2d3f transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: #2d2d3f;
+  border-radius: 4px;
 }
 
 .nav-divider {
@@ -133,28 +149,29 @@ body {
 }
 
 .dropdown-menu {
-  position: absolute;
-  left: 100%;
-  top: 0;
-  margin-left: 10px;
-  background: #1e1e2d;
-  border: 1px solid #2d2d3f;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  min-width: 200px;
+  position: static;
+  background: #1a1a27;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  min-width: 100%;
   z-index: 1000;
-  padding: 5px;
-  animation: slideIn 0.15s ease-out;
+  padding: 5px 0 5px 20px;
+  margin: 0;
+  border-left: 2px solid #3699ff;
+  border-top: 1px solid #2d2d3f;
+  animation: slideDownNav 0.2s ease-out;
 }
 
-@keyframes slideIn {
+@keyframes slideDownNav {
   from {
     opacity: 0;
-    transform: translateX(-10px);
+    max-height: 0;
+    overflow: hidden;
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    max-height: 500px;
   }
 }
 
@@ -177,7 +194,7 @@ body {
 
 .dropdown-item:hover,
 .dropdown-item.selected {
-  background-color: #303097;
+  background-color: #2b2b40;
   color: #fff;
 }
 
@@ -424,10 +441,13 @@ body {
 
 .window-content-wrapper {
   flex: 1;
-  overflow: hidden;
+  overflow-y: auto;
   position: relative;
   /* Add consistent padding inside the window content area */
   padding: 15px; 
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Clean up old global padding */

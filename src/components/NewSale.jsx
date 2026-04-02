@@ -175,7 +175,28 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     }, 100);
   }, [items.length]); // Only run when item count changes (added/removed)
 
-  // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+E listener
+  // Track if changes were made for "unsaved changes" warning
+  const isDirty = useMemo(() => {
+    if (!saleToEdit) {
+      return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0;
+    }
+    // For edit mode, we could compare with original, 
+    // but for simplicity, any interaction after load makes it dirty or just check items length change
+    // Let's use a simpler approach: if items were touched or customer changed
+    return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0;
+  }, [items, customerName, customerPhone, discount, saleToEdit]);
+
+  const handleExit = () => {
+    if (isDirty) {
+      if (window.confirm('You have unsaved changes. Are you sure you want to exit without saving?')) {
+        onExit();
+      }
+    } else {
+      onExit();
+    }
+  };
+
+  // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+X listener
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       // ESC key to exit (or close modals if open)
@@ -191,7 +212,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         } else if (showSuggestions) {
           setShowSuggestions(false);
         } else {
-          onExit();
+          handleExit();
         }
         return;
       }
@@ -209,18 +230,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         onViewSalesList();
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'x') {
-        e.preventDefault();
-        if (isEditMode) {
-          // Cancel edit and go to new sale
-          setIsEditMode(false);
-          resetFormState();
+        // Only prevent if we are NOT cutting text
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
+        const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
+        
+        if (!hasSelection) {
+          e.preventDefault();
+          handleExit();
         }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit, paymentModalOpen, showImageModal, showReceiptPreview, showSuggestions]); // Dependencies needed for onSave closure context
+  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit, paymentModalOpen, showImageModal, showReceiptPreview, showSuggestions, isDirty]); 
 
   const totals = useMemo(() => {
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
@@ -1144,7 +1167,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           >
             {saleToEdit ? 'Cancel' : 'Reset'}
           </button>*/}
-          <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
+          <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={handleExit}>Exit</button>
           {canPreview && <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>}
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onPrint}>🖨️ Print</button>
