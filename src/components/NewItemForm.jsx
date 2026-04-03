@@ -77,11 +77,18 @@ function NewItemForm({ editItemData, onClearEdit }) {
   const [selectedCompany, setSelectedCompany] = useState('');
   const [newCompanyName, setNewCompanyName] = useState('');
   const [isManualMode, setIsManualMode] = useState(false); // New state for Manual Mode
+  const [isLegacyMode, setIsLegacyMode] = useState(false); // Legacy Alphanumeric Mode
+  const [legacySize, setLegacySize] = useState('M');
   const fileInputRef = React.useRef(null);
   const inputRefs = React.useRef({}); // Combined refs for navigation
   const companyDropdownRef = React.useRef(null);
   const newCompanyInputRef = React.useRef(null);
   const [isEditing, setIsEditing] = useState(false);
+
+  // Get all unique sizes across all categories for legacy dropdown
+  const allAvailableSizes = Array.from(new Set(
+    Object.values(SIZE_CONFIG).flatMap(cat => Object.values(cat).flat())
+  )).sort();
 
   // Update sizes when category or range changes
   useEffect(() => {
@@ -273,14 +280,21 @@ function NewItemForm({ editItemData, onClearEdit }) {
           });
           setSaleRates(map);
 
-          // Detect variantType from existing suffixes
-          const suffixes = details.variants.map(v => v.item_no_suffix || v.label || '');
-          if (suffixes.some(s => ['F', 'E', 'D'].includes(s))) {
-            setVariantType('A-F');
-          } else if (suffixes.some(s => s === 'C')) {
-            setVariantType('ABC');
-          } else if (suffixes.some(s => s === 'A' || s === 'B')) {
-            setVariantType('AB');
+          // Detect Legacy status
+          if (details.variants.length === 1 && (details.variants[0].item_code === editItemData.item_no || !details.variants[0].label)) {
+            setIsLegacyMode(true);
+            setLegacySize(details.variants[0].size);
+          } else {
+            setIsLegacyMode(false);
+            // Detect variantType from existing suffixes
+            const suffixes = details.variants.map(v => v.item_no_suffix || v.label || '');
+            if (suffixes.some(s => ['F', 'E', 'D'].includes(s))) {
+              setVariantType('A-F');
+            } else if (suffixes.some(s => s === 'C')) {
+              setVariantType('ABC');
+            } else if (suffixes.some(s => s === 'A' || s === 'B')) {
+              setVariantType('AB');
+            }
           }
         }
       };
@@ -479,7 +493,22 @@ function NewItemForm({ editItemData, onClearEdit }) {
     // Special-case New Born category: exactly 1 variant, no suffix letter
     if (category === 'New Born') {
       return [
-        { size: '0', id: `0-0`, value: `${sizes[0]}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category}`, letter: '', itemNoSuffix: '' }
+        { size: '0', id: `0-0`, value: `${sizes[0]}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category}`, letter: '', itemNoSuffix: '', itemCode: itemNo }
+      ];
+    }
+
+    // Special-case Legacy Mode: exactly 1 variant with the explicit code provided
+    if (isLegacyMode) {
+      return [
+        {
+          size: legacySize,
+          id: `legacy-0`,
+          // Standard Format: "20+ Description SizeRange Category"
+          value: `${legacySize}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category}`,
+          letter: '',
+          itemNoSuffix: '',
+          itemCode: itemNo // Use full code provided by user
+        }
       ];
     }
 
@@ -592,10 +621,11 @@ function NewItemForm({ editItemData, onClearEdit }) {
     if (isSubmitting) return;
 
     // Check if all needed rates are filled
-    const allRatesFilled = sizes.every(size => saleRates[size]);
+    const activeSizes = isLegacyMode ? [legacySize] : sizes;
+    const allRatesFilled = activeSizes.every(size => saleRates[size]);
 
-    if (!description || !purchaseRate || !allRatesFilled) {
-      setSuccessMsg('❌ Please fill in all required fields');
+    if (!description || !purchaseRate || !allRatesFilled || !itemNo) {
+      setSuccessMsg('❌ Please fill in all required fields (Item No/Code, Description, Rates)');
       setTimeout(() => setSuccessMsg(''), 3000);
       return;
     }
@@ -612,7 +642,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
 
     // Validate that Sale Rate is not less than Purchase Rate
     const pRate = parseFloat(purchaseRate);
-    const lowSaleRates = sizes.filter(size => parseFloat(saleRates[size]) < pRate);
+    const lowSaleRates = activeSizes.filter(size => parseFloat(saleRates[size]) < pRate);
 
     if (lowSaleRates.length > 0) {
       setSuccessMsg(`❌ Sale rate for size ${lowSaleRates.join(', ')} cannot be less than Purchase Rate`);
@@ -628,7 +658,8 @@ function NewItemForm({ editItemData, onClearEdit }) {
       size: g.size,
       label: g.letter,
       value: g.value,
-      saleRate: saleRates[g.size]
+      saleRate: saleRates[g.size],
+      itemCode: g.itemCode // Passed for Legacy Mode
     }));
 
     // Combine Category and Type
@@ -645,8 +676,8 @@ function NewItemForm({ editItemData, onClearEdit }) {
       saleRates: Object.fromEntries(
         Object.entries(saleRates).map(([size, rate]) => [size, Math.round(parseFloat(rate) || 0)])
       ),
-      sizing: sizes.join(','),
-      packingQuantity: packingQuantity,
+      sizing: isLegacyMode ? legacySize : sizes.join(','),
+      packingQuantity: isLegacyMode ? 1 : packingQuantity,
       variants
     };
 
@@ -730,6 +761,9 @@ function NewItemForm({ editItemData, onClearEdit }) {
     setPhotoFile(null);
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
+    // User wants to STAY in legacy mode after saving
+    // setIsLegacyMode(false); 
+    // setLegacySize('M');
 
     // Always default back to A-F and packing 6 unless it's Kurta/SALE/New Born
     if (category !== 'Kurta' && category !== 'SALE' && category !== 'New Born') {
@@ -798,22 +832,21 @@ function NewItemForm({ editItemData, onClearEdit }) {
         </div>
         <div className="header-actions">
           {!isEditing && (
-            <button
-              type="button"
-              onClick={() => {
-                const newMode = !isManualMode;
-                setIsManualMode(newMode);
-                if (newMode) {
-                  setItemNo('');
-                } else {
-                  loadNextItemNo();
-                }
-              }}
-              className={`btn sm ${isManualMode ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ marginRight: '8px', backgroundColor: isManualMode ? '#f64e60' : undefined, color: isManualMode ? '#fff' : undefined }}
-            >
-              {isManualMode ? '⚙️ Manual Mode: ON' : '⚙️ Manual Mode: OFF'}
-            </button>
+            <div style={{ display: 'flex', gap: '8px', marginRight: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const newMode = !isManualMode;
+                  setIsManualMode(newMode);
+                  if (newMode) setItemNo('');
+                  else loadNextItemNo();
+                }}
+                className={`btn sm ${isManualMode ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ backgroundColor: isManualMode ? '#f64e60' : undefined, color: isManualMode ? '#fff' : undefined }}
+              >
+                {isManualMode ? '⚙️ Manual Mode: ON' : '⚙️ Manual Mode'}
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -845,47 +878,87 @@ function NewItemForm({ editItemData, onClearEdit }) {
         <div className="dashboard-col inputs-col">
           {/* Card 1: Main Info */}
           <section className="dashboard-card main-info-card">
-            <h3 className="card-title">Basic Information</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <h3 className="card-title" style={{ marginBottom: 0 }}>Basic Information</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const newMode = !isLegacyMode;
+                  setIsLegacyMode(newMode);
+                  if (newMode) {
+                    setIsManualMode(true);
+                    if (!isEditing) setItemNo('');
+                  }
+                }}
+                className={`btn sm ${isLegacyMode ? 'btn-primary' : 'btn-secondary'}`}
+                style={{
+                  backgroundColor: isLegacyMode ? '#8950fc' : undefined,
+                  color: isLegacyMode ? '#fff' : undefined,
+                  padding: '2px 8px',
+                  fontSize: '0.75rem'
+                }}
+              >
+                {isLegacyMode ? '📜 Old Items: ON' : '📜 Old Items'}
+              </button>
+            </div>
             <div className="form-grid">
               {/* Category & Range Selection */}
               {/* Row 1: Item No & Packing Qty & Company */}
               <div className="form-group" style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '100px 80px 1fr', gap: '8px' }}>
-                <div>
-                  <label>Item No</label>
+                <div style={{ visibility: isLegacyMode ? 'visible' : 'visible' }}>
+                  <label>{isLegacyMode ? 'Full Code' : 'Item No'}</label>
                   <input
                     ref={el => inputRefs.current.itemNo = el}
                     type="text"
-                    inputMode="numeric"
                     value={itemNo}
-                    onChange={(e) => setItemNo(e.target.value.replace(/\D/g, ''))}
-                    onKeyDown={(e) => handleEnterKey(e, 'packing')}
-                    placeholder="Auto"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setItemNo(isLegacyMode ? val.toUpperCase() : val.replace(/\D/g, ''));
+                    }}
+                    onKeyDown={(e) => handleEnterKey(e, isLegacyMode ? 'legacySize' : 'packing')}
+                    placeholder={isLegacyMode ? "446A0208" : "Auto"}
                     className="form-input"
                   />
                 </div>
-                <div>
-                  <label>Packing Qty</label>
-                  <select
-                    ref={el => inputRefs.current.packing = el}
-                    value={packingQuantity}
-                    onChange={(e) => {
-                      const newQty = parseInt(e.target.value);
-                      setPackingQuantity(newQty);
-                      // Auto-suggest variantType based on packing
-                      if (newQty === 4) setVariantType('A-D');
-                      else if (newQty === 6) setVariantType('A-F');
-                      else if (newQty === 8) setVariantType('A-H');
-                    }}
-                    onKeyDown={(e) => handleEnterKey(e, 'company')}
-                    className="form-input"
-                  >
-                    {PACKING_OPTIONS
-                      .filter(qty => (category === 'SALE' ? qty === 6 : true))
-                      .map(qty => (
-                        <option key={qty} value={qty}>{qty}</option>
+                {isLegacyMode ? (
+                  <div>
+                    <label>Size</label>
+                    <select
+                      ref={el => inputRefs.current.legacySize = el}
+                      value={legacySize}
+                      onChange={(e) => setLegacySize(e.target.value)}
+                      onKeyDown={(e) => handleEnterKey(e, 'company')}
+                      className="form-input"
+                    >
+                      {allAvailableSizes.map(s => (
+                        <option key={s} value={s}>{s}</option>
                       ))}
-                  </select>
-                </div>
+                    </select>
+                  </div>
+                ) : (
+                  <div style={{ display: isLegacyMode ? 'none' : 'block' }}>
+                    <label>Packing Qty</label>
+                    <select
+                      ref={el => inputRefs.current.packing = el}
+                      value={packingQuantity}
+                      onChange={(e) => {
+                        const newQty = parseInt(e.target.value);
+                        setPackingQuantity(newQty);
+                        if (newQty === 4) setVariantType('A-D');
+                        else if (newQty === 6) setVariantType('A-F');
+                        else if (newQty === 8) setVariantType('A-H');
+                      }}
+                      onKeyDown={(e) => handleEnterKey(e, 'company')}
+                      className="form-input"
+                    >
+                      {PACKING_OPTIONS
+                        .filter(qty => (category === 'SALE' ? qty === 6 : true))
+                        .map(qty => (
+                          <option key={qty} value={qty}>{qty}</option>
+                        ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label>Company</label>
                   <select
@@ -961,7 +1034,6 @@ function NewItemForm({ editItemData, onClearEdit }) {
               </div>
               <div className="form-group span-third">
                 <label>Size Range</label>
-                {/* Inline style for wider dropdown to show full text like "30-32-34" */}
                 <select
                   ref={el => inputRefs.current.sizeRange = el}
                   value={sizeRange}
@@ -971,13 +1043,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                   style={{ minWidth: '60px' }}
                 >
                   {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
-                    .filter(range => {
-                      if (packingQuantity === 4 || packingQuantity === 8) {
-                        return ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'].includes(range);
-                      } else {
-                        return true;
-                      }
-                    })
+                    .filter(range => (packingQuantity === 4 || packingQuantity === 8) ? ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'].includes(range) : true)
                     .map(range => (
                       <option key={range} value={range}>{range}</option>
                     ))}
@@ -997,7 +1063,10 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     inputMode="numeric"
                     value={purchaseRate}
                     onChange={(e) => setPurchaseRate(e.target.value.replace(/\D/g, ''))}
-                    onKeyDown={(e) => handleEnterKey(e, isManualMode ? 'saleRate0' : 'saveButton')}
+                    onKeyDown={(e) => {
+                      if (isLegacyMode) handleEnterKey(e, 'saleRate0');
+                      else handleEnterKey(e, isManualMode ? 'saleRate0' : 'saveButton');
+                    }}
                     placeholder="0"
                     className="form-input purchase-rate-input"
                     required
@@ -1083,42 +1152,62 @@ function NewItemForm({ editItemData, onClearEdit }) {
               </div>
 
               <div className="form-group span-full">
-                <label>Sale Rates (PKR)</label>
+                <label>Sale Rate (PKR)</label>
                 <div className="sale-rates-compact" style={{ display: 'flex', gap: '6px' }}>
-                  {sizes.map((size, index) => (
-                    <div key={size} style={{ flex: 1 }}>
+                  {isLegacyMode ? (
+                    <div style={{ flex: 1 }}>
                       <input
-                        ref={el => inputRefs.current[`saleRate${index}`] = el}
+                        ref={el => inputRefs.current.saleRate0 = el}
                         type="text"
                         inputMode="numeric"
-                        value={saleRates[size] || ''}
-                        onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
+                        value={saleRates[legacySize] || ''}
+                        onChange={(e) => handleSaleRateChange(legacySize, e.target.value.replace(/\D/g, ''))}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            if (index === sizes.length - 1) {
-                              // If manual mode, go to variant set first
-                              if (isManualMode && category !== 'SALE' && category !== 'New Born') {
-                                inputRefs.current.variantSet?.focus();
-                              } else {
-                                handleSubmit(e);
-                              }
-                            } else {
-                              const nextInput = inputRefs.current[`saleRate${index + 1}`];
-                              if (nextInput) {
-                                nextInput.focus();
-                                nextInput.select();
-                              }
-                            }
+                            handleSubmit(e);
                           }
                         }}
-                        placeholder={size}
+                        placeholder={`Sale Rate for ${legacySize}`}
                         className="form-input center-text"
-                        title={`Sale Rate for ${size}`}
                         required
                       />
                     </div>
-                  ))}
+                  ) : (
+                    sizes.map((size, index) => (
+                      <div key={size} style={{ flex: 1 }}>
+                        <input
+                          ref={el => inputRefs.current[`saleRate${index}`] = el}
+                          type="text"
+                          inputMode="numeric"
+                          value={saleRates[size] || ''}
+                          onChange={(e) => handleSaleRateChange(size, e.target.value.replace(/\D/g, ''))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (index === sizes.length - 1) {
+                                if (isManualMode && category !== 'SALE' && category !== 'New Born') {
+                                  inputRefs.current.variantSet?.focus();
+                                } else {
+                                  handleSubmit(e);
+                                }
+                              } else {
+                                const nextInput = inputRefs.current[`saleRate${index + 1}`];
+                                if (nextInput) {
+                                  nextInput.focus();
+                                  nextInput.select();
+                                }
+                              }
+                            }
+                          }}
+                          placeholder={size}
+                          className="form-input center-text"
+                          title={`Sale Rate for ${size}`}
+                          required
+                        />
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -1174,7 +1263,9 @@ function NewItemForm({ editItemData, onClearEdit }) {
                     return (
                       <tr key={idx}>
                         <td className="center-text badge-cell">
-                          <span className="badge">{itemNo}{variant.letter}</span>
+                          <span className="badge">
+                            {isLegacyMode ? (variant.itemCode || itemNo) : (itemNo + variant.letter)}
+                          </span>
                         </td>
                         <td>{variant.value}</td>
                         <td
@@ -1231,7 +1322,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
                 background: '#f8f9fa',
                 borderRadius: '8px',
                 border: '1px solid #e4e6ef',
-                display: (category === 'SALE' || category === 'New Born') ? 'none' : 'block',
+                display: (isLegacyMode || category === 'SALE' || category === 'New Born') ? 'none' : 'block',
                 outline: 'none' // Remove focus ring
               }}
             >

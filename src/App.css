@@ -254,8 +254,13 @@ body {
 }
 
 /* Fullscreen Overlay Modes */
-.window-tabs-bar.hidden-in-fullscreen {
+/* Tab Visibility Modes */
+.window-tabs-bar.hidden {
   display: none !important;
+}
+
+.window-tabs-bar.visible {
+  display: flex !important;
 }
 
 .window-tabs-bar.fullscreen-overlay {
@@ -283,14 +288,19 @@ body {
   color: #a2a3b7;
   border: 1px solid #2d2d3f;
   border-top: none;
-  border-radius: 0 0 8px 8px;
-  padding: 4px 16px;
+  border-radius: 0 0 10px 10px;
+  padding: 4px 20px;
+  min-width: 120px;
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  box-shadow: 0 4px 10px rgba(0,0,0,0.3);
   transition: all 0.2s;
-  opacity: 0.8;
+  opacity: 0.85;
+}
+
+.btn-toggle-tabs.standard-mode {
+  left: calc(50% + 100px); /* Adjust for 200px sidebar to keep it centered in content */
 }
 
 .btn-toggle-tabs:hover {
@@ -443,8 +453,8 @@ body {
   flex: 1;
   overflow-y: auto;
   position: relative;
-  /* Add consistent padding inside the window content area */
-  padding: 15px; 
+  /* Tighter global padding */
+  padding: 10px 15px 15px 15px; 
   height: 100%;
   display: flex;
   flex-direction: column;

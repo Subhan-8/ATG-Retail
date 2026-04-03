@@ -117,6 +117,18 @@ async function initDatabase() {
     db.run('ALTER TABLE product_variants ADD COLUMN sale_rate REAL;');
   }
 
+  // Add item_code column to variants if missing (Legacy Alphanumeric Support)
+  const variantHasItemCode = Array.isArray(variantColumns) && variantColumns.length > 0 && variantColumns[0].values.some((row) => row[1] === 'item_code');
+  if (!variantHasItemCode) {
+    db.run('ALTER TABLE product_variants ADD COLUMN item_code TEXT;');
+    // Migration: Populate item_code for existing variants (ItemNo + Label)
+    db.run(`
+      UPDATE product_variants 
+      SET item_code = (SELECT item_no FROM products WHERE products.id = product_variants.product_id) || label
+    `);
+    console.log('[MIGRATION] Populated item_code in product_variants');
+  }
+
   // Create users table
   db.run(`
     CREATE TABLE IF NOT EXISTS users (
@@ -619,15 +631,20 @@ ipcMain.handle('set-backup-path', async (event, drivePath) => {
 });
 
 ipcMain.handle('test-backup', async () => {
-  const backupRoot = store.get('backupDrivePath');
-  if (!backupRoot) return { success: false, error: 'No backup path configured' };
-  if (!fs.existsSync(backupRoot)) return { success: false, error: 'Drive not connected or path unreachable' };
+  const backupRoot = findBackupDrive(); // Handle drive letter drift
+  if (!backupRoot) {
+    store.set('lastBackupStatus', 'Drive not found (unplugged or missing)');
+    return { success: false, error: 'No backup drive found. Please ensure it is plugged in.' };
+  }
   try {
     const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
     const atgDir = path.join(backupRoot, 'ATG_Backup');
     fs.mkdirSync(atgDir, { recursive: true });
+    
+    // Perform the update
     fs.copyFileSync(dbPath, path.join(atgDir, 'altouheed.db'));
     saveDailySnapshot(dbPath, atgDir);
+    
     store.set('lastBackupTime', new Date().toISOString());
     store.set('lastBackupStatus', 'OK');
     return { success: true };
@@ -768,7 +785,8 @@ ipcMain.handle('update-item', async (event, itemData) => {
     // 1. Update main product details
     const stmt = db.prepare(`
       UPDATE products 
-      SET description = @description, 
+      SET item_no = @itemNo,
+          description = @description, 
           purchase_rate = @purchaseRate, 
           sale_rate = @saleRate, 
           sizing = @sizing, 
@@ -781,6 +799,7 @@ ipcMain.handle('update-item', async (event, itemData) => {
     `);
 
     stmt.run({
+      '@itemNo': itemData.itemNo, // Allow updating item_no if it changed
       '@description': itemData.description,
       '@purchaseRate': itemData.purchaseRate,
       '@saleRate': calculatedSaleRate,
@@ -799,8 +818,8 @@ ipcMain.handle('update-item', async (event, itemData) => {
     // Then insert new ones
     if (itemData.variants && itemData.variants.length > 0) {
       const variantStmt = db.prepare(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
-        VALUES (@productId, @size, @label, @value, @saleRate, @position)
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
+        VALUES (@productId, @size, @label, @value, @saleRate, @position, @itemCode)
       `);
 
       itemData.variants.forEach((variant, index) => {
@@ -810,7 +829,8 @@ ipcMain.handle('update-item', async (event, itemData) => {
           '@label': variant.label,
           '@value': variant.value,
           '@saleRate': variant.saleRate,
-          '@position': index
+          '@position': index,
+          '@itemCode': variant.itemCode || (itemData.itemNo + variant.label)
         });
       });
       variantStmt.free();
@@ -942,6 +962,10 @@ ipcMain.handle('save-product', async (event, productData) => {
       }
       const nextNo = maxNo + 1;
       itemNo = String(nextNo);
+    } else {
+      // In Legacy Mode/Manual, providedItemNo is used. 
+      // Ensure it's treated as the primary identifier.
+      itemNo = String(providedItemNo).toUpperCase();
     }
 
     // Insert product
@@ -964,10 +988,12 @@ ipcMain.handle('save-product', async (event, productData) => {
 
     // Insert variants with per-size sale rates
     variants.forEach((variant, index) => {
+      // Use provided itemCode (Legacy Mode) or generate from ItemNo + Label
+      const variantItemCode = variant.itemCode || (itemNo + variant.label);
       db.run(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index]);
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index, variantItemCode]);
     });
 
     saveDatabase();
@@ -1523,26 +1549,15 @@ ipcMain.handle('get-purchase-barcode-data', async (event, purchaseId) => {
       let itemSize = '';
 
       if (item.product_id && item.item_code) {
-        // Extract variant letter from item_code (e.g., "1A" -> "A", "7B" -> "B")
-        const variantLetter = item.item_code.replace(/[0-9]/g, '').trim();
-
-        if (variantLetter) {
-          // Find the variant sale rate and size
-          const variantStmt = db.prepare(`
-            SELECT sale_rate, size
-            FROM product_variants 
-            WHERE product_id = $pid AND label = $label
-            LIMIT 1
-          `);
-          variantStmt.bind({ $pid: item.product_id, $label: variantLetter });
-
-          if (variantStmt.step()) {
-            const variantData = variantStmt.getAsObject();
-            saleRate = variantData.sale_rate || 0;
-            itemSize = variantData.size || '';
-          }
-          variantStmt.free();
+        // Find variant precisely using item_code
+        const variantStmt = db.prepare('SELECT sale_rate, size FROM product_variants WHERE product_id = ? AND item_code = ?');
+        variantStmt.bind([item.product_id, item.item_code]);
+        if (variantStmt.step()) {
+          const varObj = variantStmt.getAsObject();
+          saleRate = varObj.sale_rate || 0;
+          itemSize = varObj.size || '';
         }
+        variantStmt.free();
       }
 
       result.push({
@@ -1919,7 +1934,7 @@ ipcMain.handle('get-stock-levels', async () => {
         WHERE pu.is_posted = 1
         GROUP BY pi.product_id, pi.item_code
       ) purchases ON purchases.product_id = p.id 
-        AND purchases.item_code = (p.item_no || pv.label)
+        AND purchases.item_code = pv.item_code
       LEFT JOIN (
         SELECT 
           pri.product_id,
@@ -1930,7 +1945,7 @@ ipcMain.handle('get-stock-levels', async () => {
         -- WHERE pr.is_posted = 1 (Removed to affect stock immediately)
         GROUP BY pri.product_id, pri.item_code
       ) returns ON returns.product_id = p.id 
-        AND returns.item_code = (p.item_no || pv.label)
+        AND returns.item_code = pv.item_code
       LEFT JOIN (
          SELECT 
            sri.product_id,
@@ -1939,7 +1954,7 @@ ipcMain.handle('get-stock-levels', async () => {
          FROM sales_return_items sri
          GROUP BY sri.product_id, sri.item_code
       ) s_returns ON s_returns.product_id = p.id 
-        AND s_returns.item_code = (p.item_no || pv.label)
+        AND s_returns.item_code = pv.item_code
       LEFT JOIN (
         SELECT 
           si.product_id,
@@ -1948,7 +1963,7 @@ ipcMain.handle('get-stock-levels', async () => {
         FROM sale_items si
         GROUP BY si.product_id, si.item_code
       ) sales ON sales.product_id = p.id 
-        AND sales.item_code = (p.item_no || pv.label)
+        AND sales.item_code = pv.item_code
       ORDER BY p.item_no, pv.position
     `;
 
@@ -2172,23 +2187,23 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         INNER JOIN purchases pu ON pi.purchase_id = pu.id
         WHERE pu.is_posted = 1
         GROUP BY item_code
-      ) pur ON pur.item_code = (p.item_no || pv.label)
+      ) pur ON pur.item_code = pv.item_code
       LEFT JOIN (
         SELECT item_code, SUM(quantity) as total_sold
         FROM sale_items
         GROUP BY item_code
-      ) sal ON sal.item_code = (p.item_no || pv.label)
+      ) sal ON sal.item_code = pv.item_code
       LEFT JOIN (
         SELECT item_code, SUM(quantity) as total_returned
         FROM purchase_return_items
         GROUP BY item_code
-      ) ret ON ret.item_code = (p.item_no || pv.label)
+      ) ret ON ret.item_code = pv.item_code
       LEFT JOIN (
         SELECT item_code, SUM(quantity) as total_returned
         FROM sales_return_items
         GROUP BY item_code
-      ) s_ret ON s_ret.item_code = (p.item_no || pv.label)
-      WHERE (p.item_no || pv.label) = $code
+      ) s_ret ON s_ret.item_code = pv.item_code
+      WHERE pv.item_code = $code
       LIMIT 1
     `);
     stmt.bind({ $code: String(itemCode).trim().toUpperCase() });

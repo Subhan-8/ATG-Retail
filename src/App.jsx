@@ -38,8 +38,8 @@ function App() {
   const [purchaseMenuOpen, setPurchaseMenuOpen] = useState(false);
   const [purchaseMenuIndex, setPurchaseMenuIndex] = useState(0);
 
-  // Fullscreen tab overlay visibility
-  const [showFullscreenTabs, setShowFullscreenTabs] = useState(false);
+  // Tab overlay visibility (Universal)
+  const [showLayoutTabs, setShowLayoutTabs] = useState(false);
 
   // Helper to check permissions
   const hasPermission = (perm) => {
@@ -93,7 +93,7 @@ function App() {
     
     // Auto-show tabs if opening a non-fullscreen window
     if (!['sale', 'sales-return', 'sales'].includes(key)) {
-      setShowFullscreenTabs(false);
+      setShowLayoutTabs(true); // Default to showing tabs for standard pages
     }
 
     setWindowStack(prev => [...prev, { id: `window-${Date.now()}`, key: finalKey, rootKey: key, ...props }]);
@@ -115,8 +115,9 @@ function App() {
   };
 
   const bringWindowToFront = (idToPop) => {
-    // When switching tabs, automatically hide the fullscreen tab overlay if it's open
-    setShowFullscreenTabs(false);
+    // When switching tabs, show them if they were hidden in a non-fullscreen context?
+    // Actually, keep current state but overlay should close if it was an overlay.
+    if (isFullScreenMode) setShowLayoutTabs(false);
 
     setWindowStack(prev => {
       const winIndex = prev.findIndex(w => w.id === idToPop);
@@ -341,15 +342,14 @@ function App() {
 
   return (
     <div className="app-container">
-      {/* Floating Toggle Button for Fullscreen Mode */}
-      {isFullScreenMode && (
-        <button 
-          className={`btn-toggle-tabs ${showFullscreenTabs ? 'open' : ''}`}
-          onClick={() => setShowFullscreenTabs(!showFullscreenTabs)}
-        >
-          {showFullscreenTabs ? '▲ Hide Tabs' : '☰ Show Tabs'}
-        </button>
-      )}
+      {/* Universal Toggle Button for Tabs Bar */}
+      <button 
+        className={`btn-toggle-tabs ${showLayoutTabs ? 'open' : ''} ${!isFullScreenMode ? 'standard-mode' : ''}`}
+        onClick={() => setShowLayoutTabs(!showLayoutTabs)}
+        title={showLayoutTabs ? 'Hide Tabs' : 'Show Tabs'}
+      >
+        {showLayoutTabs ? '▲ Hide Tabs' : '☰ Show Tabs'}
+      </button>
 
       {/* Sidebar Navigation */}
       <aside className="app-sidebar">
@@ -548,7 +548,7 @@ function App() {
       {/* Main Content Area - Window System */}
       <main className="app-main-content window-system-main">
         {/* Visual Tabs Bar overlaying everything at the top */}
-        <div className={`window-tabs-bar ${isFullScreenMode && showFullscreenTabs ? 'fullscreen-overlay' : ''} ${isFullScreenMode && !showFullscreenTabs ? 'hidden-in-fullscreen' : ''}`}>
+        <div className={`window-tabs-bar ${showLayoutTabs ? (isFullScreenMode ? 'fullscreen-overlay' : 'visible') : 'hidden'}`}>
           {windowStack.map((win, index) => {
             const isTop = index === windowStack.length - 1;
             // Provide numbering for multiple instances of same type
