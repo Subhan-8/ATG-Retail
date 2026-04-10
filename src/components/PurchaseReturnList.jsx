@@ -3,7 +3,7 @@ import './PurchaseList.css'; // Re-use same styles
 
 const { ipcRenderer } = window.require('electron');
 
-function PurchaseReturnList({ currentUser, onEditReturn }) {
+function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
     const [returns, setReturns] = useState([]);
     const [filteredReturns, setFilteredReturns] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
@@ -26,6 +26,7 @@ function PurchaseReturnList({ currentUser, onEditReturn }) {
 
         // Ctrl+E shortcut for posting
         const handleKeyDown = (e) => {
+            if (!isActive) return;
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
                 e.preventDefault();
                 openPostModal();
@@ -34,7 +35,7 @@ function PurchaseReturnList({ currentUser, onEditReturn }) {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
+    }, [isActive]);
 
     useEffect(() => {
         filterReturns();

@@ -25,15 +25,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null);
   
   // Window Management State
-  const [windowStack, setWindowStack] = useState([{ id: `window-${Date.now()}`, key: 'new-item' }]);
-  
-  // Specific Entity Edit States (These might need to be linked to specific windows later, but global is fine for now)
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [purchaseToEdit, setPurchaseToEdit] = useState(null);
-  const [saleToEdit, setSaleToEdit] = useState(null);
-  const [returnToEdit, setReturnToEdit] = useState(null);
-  const [salesReturnToEdit, setSalesReturnToEdit] = useState(null);
-  const [editItemData, setEditItemData] = useState(null);
+  const [windowStack, setWindowStack] = useState([{ id: `window-${Date.now()}`, key: 'sale' }]);
   
   const [purchaseMenuOpen, setPurchaseMenuOpen] = useState(false);
   const [purchaseMenuIndex, setPurchaseMenuIndex] = useState(0);
@@ -61,6 +53,22 @@ function App() {
   const handleLoginSuccess = (userId, username, password, role, permissions) => {
     setIsAuthenticated(true);
     setCurrentUser({ id: userId, username, password, role, permissions });
+    
+    // Auto-navigate to first permitted tab
+    const userRole = role;
+    const perms = Array.isArray(permissions) ? permissions : [];
+    const hasPerm = (p) => userRole === 'admin' || perms.includes(p);
+    
+    let defaultTab = 'sale';
+    if (!hasPerm('create_sale')) {
+       if (hasPerm('manage_products')) defaultTab = 'new-item';
+       else if (hasPerm('view_products')) defaultTab = 'products';
+       else if (hasPerm('view_stock')) defaultTab = 'stock';
+       else if (hasPerm('view_sales')) defaultTab = 'sales-list';
+       else defaultTab = 'reports'; // fallback
+    }
+    
+    setWindowStack([{ id: `window-${Date.now()}`, key: defaultTab }]);
   };
 
   // Handle logout
@@ -77,41 +85,49 @@ function App() {
   };
 
   // --- Window Management Methods ---
-  const activeTab = windowStack[windowStack.length - 1]?.key || 'new-item';
+  const activeTab = windowStack[windowStack.length - 1]?.key || '';
 
   const openWindow = (key, props = {}) => {
     // If we pass a flag to force a new instance (like multiple sales)
     let finalKey = key;
     if (props.forceNewInstance) {
       finalKey = `${key}-${Date.now()}`;
-      // Do not store forceNewInstance in the actual component props
       delete props.forceNewInstance;
     }
     
-    // Optional: Prevent opening exact same window multiple times in a row
-    if (activeTab === finalKey && Object.keys(props).length === 0) return;
-    
-    // Auto-show tabs if opening a non-fullscreen window
-    if (!['sale', 'sales-return', 'sales'].includes(key)) {
-      setShowLayoutTabs(true); // Default to showing tabs for standard pages
+    // Deduplicate Edit Windows: If we are opening an edit window that is already open, just switch to it.
+    // We check for saleToEdit.id, purchaseToEdit.id, returnToEdit.id, etc.
+    const editPropKey = 
+      key === 'sale' ? 'saleToEdit' : 
+      key === 'new-purchase' ? 'purchaseToEdit' : 
+      key === 'purchase-return' ? 'returnToEdit' : 
+      key === 'sales-return' ? 'returnToEdit' : 
+      key === 'new-item' ? 'editItemData' : null;
+
+    if (editPropKey && props[editPropKey]?.id) {
+      const targetId = props[editPropKey].id;
+      const existing = windowStack.find(w => w.rootKey === key && w[editPropKey]?.id === targetId);
+      if (existing) {
+        bringWindowToFront(existing.id);
+        return;
+      }
     }
 
-    setWindowStack(prev => [...prev, { id: `window-${Date.now()}`, key: finalKey, rootKey: key, ...props }]);
+    // Optional: Prevent opening exact same static window multiple times in a row
+    if (activeTab === finalKey && Object.keys(props).length === 0) return;
+    
+    // Use Math.random to guarantee uniqueness even if opened in same millisecond
+    const winId = `window-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    setWindowStack(prev => [...prev, { id: winId, key: finalKey, rootKey: key, ...props }]);
   };
 
   const closeTopWindow = () => {
-    setWindowStack(prev => {
-      if (prev.length <= 1) return prev; // Keep at least one window open
-      return prev.slice(0, -1);
-    });
+    setWindowStack(prev => prev.slice(0, -1));
   };
 
   const closeSpecificWindow = (idToClose, e) => {
     if (e) e.stopPropagation();
-    setWindowStack(prev => {
-      if (prev.length <= 1) return prev; // Keep at least one window
-      return prev.filter(win => win.id !== idToClose);
-    });
+    setWindowStack(prev => prev.filter(win => win.id !== idToClose));
   };
 
   const bringWindowToFront = (idToPop) => {
@@ -132,6 +148,8 @@ function App() {
 
   // Keyboard shortcut for closing top window
   React.useEffect(() => {
+    const { ipcRenderer } = window.require('electron');
+
     const handleGlobalKeyDown = (e) => {
       // Ctrl+X or Cmd+X to close the topmost window (unless it's the last one)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
@@ -140,7 +158,17 @@ function App() {
         const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
         
         if (!hasSelection) {
-          // Note: NewSale and others may preventDefault and handle this locally for unsaved changes
+          // IMPORTANT: If the active tab is one of the fullscreen/self-managing ones, 
+          // let the component handle its own exit logic (e.g. unsaved changes guard).
+          // App.jsx will only close non-fullscreen windows globally.
+          const activeBaseKey = windowStack[windowStack.length - 1]?.rootKey || activeTab;
+          const isSelfManaging = ['sale', 'sales-return', 'open-sales-return'].includes(activeBaseKey);
+
+          if (isSelfManaging) {
+             // The component has its own listener which will trigger handleExit -> onExit -> closeTopWindow
+             return; 
+          }
+
           if (!e.defaultPrevented) {
             e.preventDefault();
             closeTopWindow();
@@ -148,9 +176,30 @@ function App() {
         }
       }
     };
+
+    // Bridge for blocked shortcuts (Ctrl+S, Ctrl+P) from main process
+    const handleShortcutIPC = (event, data) => {
+      console.log('Received bridged shortcut:', data.key);
+      const keyboardEvent = new KeyboardEvent('keydown', {
+        key: data.key,
+        ctrlKey: data.ctrlKey,
+        altKey: data.altKey,
+        shiftKey: data.shiftKey,
+        metaKey: data.metaKey,
+        bubbles: true,
+        cancelable: true
+      });
+      window.dispatchEvent(keyboardEvent);
+    };
+
     window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, []);
+    ipcRenderer.on('global-keyboard-shortcut', handleShortcutIPC);
+
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      ipcRenderer.removeListener('global-keyboard-shortcut', handleShortcutIPC);
+    };
+  }, [windowStack, activeTab]);
 
 
 
@@ -220,11 +269,22 @@ function App() {
         <NewSale
           onExit={closeTopWindow}
           onSaveSuccess={() => {
-            closeTopWindow();
-            openWindow('sales-list');
+            if (winAction.saleToEdit) {
+              // After editing, just go to sales list (or close if no permission)
+              closeTopWindow();
+              if (hasPermission('view_sales')) openWindow('sales-list');
+            } else {
+              // After a new sale, go to sales list or open new sale window
+              closeTopWindow();
+              if (hasPermission('view_sales')) {
+                 openWindow('sales-list');
+              } else {
+                 openWindow('sale', { forceNewInstance: true });
+              }
+            }
           }}
-          onViewSalesList={() => openWindow('sales-list')}
-          onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
+          onViewSalesList={hasPermission('view_sales') ? () => openWindow('sales-list') : undefined}
+          onNewSale={() => { setShowLayoutTabs(false); openWindow('sale', { forceNewInstance: true }); }}
           saleToEdit={winAction.saleToEdit}
           currentUser={currentUser}
           isActive={isActive}
@@ -240,7 +300,24 @@ function App() {
             openWindow('sales-return-list');
           }}
           onViewList={() => openWindow('sales-return-list')}
-          onNewSale={() => { setShowFullscreenTabs(false); openWindow('sales-return', { forceNewInstance: true }); }}
+          onNewSale={() => { setShowLayoutTabs(false); openWindow('sales-return', { forceNewInstance: true }); }}
+          returnToEdit={winAction.returnToEdit}
+          currentUser={currentUser}
+          isActive={isActive}
+        />
+      );
+    }
+    if (tabKey === 'open-sales-return') {
+      return (
+        <SalesReturn
+          isOpenReturn={true}
+          onExit={closeTopWindow}
+          onSaveSuccess={() => {
+            closeTopWindow();
+            openWindow('sales-return-list');
+          }}
+          onViewList={() => openWindow('sales-return-list')}
+          onNewSale={() => { setShowLayoutTabs(false); openWindow('open-sales-return', { forceNewInstance: true }); }}
           returnToEdit={winAction.returnToEdit}
           currentUser={currentUser}
           isActive={isActive}
@@ -251,7 +328,7 @@ function App() {
         return (
           <SalesList
             onEditSale={handleEditSale}
-            onNewSale={() => { setShowFullscreenTabs(false); openWindow('sale', { forceNewInstance: true }); }}
+            onNewSale={() => { setShowLayoutTabs(false); openWindow('sale', { forceNewInstance: true }); }}
             onExit={closeTopWindow}
             currentUser={currentUser}
             isActive={isActive}
@@ -338,7 +415,7 @@ function App() {
 
 
   const activeBaseKey = windowStack[windowStack.length - 1]?.rootKey || activeTab;
-  const isFullScreenMode = ['sale', 'sales-return', 'sales'].includes(activeBaseKey);
+  const isFullScreenMode = ['sale', 'sales-return', 'open-sales-return', 'sales'].includes(activeBaseKey);
 
   return (
     <div className="app-container">
@@ -479,6 +556,15 @@ function App() {
             </button>
           )}
 
+          {hasPermission('manage_returns') && (
+            <button
+              className={`nav-item ${activeTab.startsWith('open-sales-return') ? 'active' : ''}`}
+              onClick={() => { openWindow('open-sales-return', { forceNewInstance: true, returnToEdit: null }); }}
+            >
+              <span className="icon">🔁</span> Open Sale Return
+            </button>
+          )}
+
           {hasPermission('view_sales') && (
             <button
               className={`nav-item ${activeTab === 'sales-list' ? 'active' : ''}`}
@@ -567,7 +653,7 @@ function App() {
                 onClick={() => bringWindowToFront(win.id)}
               >
                 <span className="window-tab-title">{title}</span>
-                {windowStack.length > 1 && (
+                {true && (
                   <button 
                     className="window-tab-close" 
                     onClick={(e) => {
@@ -585,10 +671,16 @@ function App() {
         </div>
 
         <div className="window-content-area">
+          {windowStack.length === 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', backgroundColor: '#f9fafb', opacity: 0.6 }}>
+              <h2 style={{ fontSize: '2.5rem', color: '#374151', marginBottom: '10px', fontWeight: '800', letterSpacing: '-0.5px' }}>Al-Touheed Garments</h2>
+              <p style={{ fontSize: '1.2rem', color: '#6b7280' }}>Select an option from the sidebar to begin.</p>
+            </div>
+          )}
           {windowStack.map((win, index) => {
             const isTop = index === windowStack.length - 1;
             const baseKey = win.rootKey || win.key;
-            const isFullScreen = ['sale', 'sales-return', 'sales'].includes(baseKey);
+            const isFullScreen = ['sale', 'sales-return', 'open-sales-return', 'sales'].includes(baseKey);
 
             return (
               <div 

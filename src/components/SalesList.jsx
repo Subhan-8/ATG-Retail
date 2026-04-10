@@ -3,7 +3,7 @@ import './SalesList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function SalesList({ onEditSale, onNewSale, onExit }) {
+function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -32,6 +32,7 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
   // Arrow key navigation
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (!isActive) return;
       if (filtered.length === 0) return;
 
       if (e.key === 'ArrowDown') {
@@ -50,7 +51,7 @@ function SalesList({ onEditSale, onNewSale, onExit }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [filtered, selectedIndex, onEditSale]);
+  }, [filtered, selectedIndex, onEditSale, isActive]);
 
   // Reset selected index when filtered data changes
   useEffect(() => {

@@ -3,7 +3,7 @@ import './NewSale.css'; // Reusing NewSale styling for consistency
 
 const { ipcRenderer } = window.require('electron');
 
-function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentUser }) {
+function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentUser, isOpenReturn, isActive }) {
     const [returnId, setReturnId] = useState(''); // Generated ID
     const [returnDate, setReturnDate] = useState(new Date());
     const [originalInvoiceNo, setOriginalInvoiceNo] = useState(''); // Original Invoice Ref
@@ -82,29 +82,10 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         }, 100);
     }, [items.length]);
 
-    // Global Ctrl+S
-    useEffect(() => {
-        const handleGlobalKeyDown = (e) => {
-            // ESC key to exit (or close modals if open)
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                // Close image modal if open, otherwise exit
-                if (showImageModal) {
-                    setShowImageModal(false);
-                } else {
-                    onExit();
-                }
-                return;
-            }
+    const handleExit = () => {
+        onExit(); 
+    };
 
-            if (e.ctrlKey && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                onSave();
-            }
-        };
-        window.addEventListener('keydown', handleGlobalKeyDown);
-        return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-    }, [items, originalInvoiceNo, customerName, showImageModal]);
 
     const totals = useMemo(() => {
         const sub = items.reduce((s, it) => s + (it.quantity * it.price), 0);
@@ -122,21 +103,25 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         }
 
         // Check returnable quantity (sold - already returned)
-        const returnableInfo = await ipcRenderer.invoke('get-returnable-quantity', cleaned);
-        if (returnableInfo.returnable <= 0) {
-            setMessage(`⚠️ Cannot return ${cleaned}: No returnable quantity (Sold: ${returnableInfo.totalSold}, Already Returned: ${returnableInfo.totalReturned})`);
-            setDraftCode('');
-            return;
-        }
+        let returnableInfo = { returnable: Infinity, totalSold: '-', totalReturned: '-' };
+        
+        if (!isOpenReturn) {
+            returnableInfo = await ipcRenderer.invoke('get-returnable-quantity', cleaned);
+            if (returnableInfo.returnable <= 0) {
+                setMessage(`⚠️ Cannot return ${cleaned}: No returnable quantity (Sold: ${returnableInfo.totalSold}, Already Returned: ${returnableInfo.totalReturned})`);
+                setDraftCode('');
+                return;
+            }
 
-        // Check if already in current return session
-        const inSessionQty = items.filter(it => it.item_code === cleaned).reduce((sum, it) => sum + Number(it.quantity || 0), 0);
-        const effectiveReturnable = returnableInfo.returnable - inSessionQty;
+            // Check if already in current return session
+            const inSessionQty = items.filter(it => it.item_code === cleaned).reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+            const effectiveReturnable = returnableInfo.returnable - inSessionQty;
 
-        if (effectiveReturnable <= 0) {
-            setMessage(`⚠️ ${cleaned}: Returnable: ${returnableInfo.returnable}, but ${inSessionQty} already in this return`);
-            setDraftCode('');
-            return;
+            if (effectiveReturnable <= 0) {
+                setMessage(`⚠️ ${cleaned}: Returnable: ${returnableInfo.returnable}, but ${inSessionQty} already in this return`);
+                setDraftCode('');
+                return;
+            }
         }
 
         // Add item (Sales Return increases stock, so we don't strict check stock limit here, we just accept return)
@@ -181,7 +166,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
 
         const maxAllowed = item.returnable - inSessionQty;
 
-        if (!isNaN(qty) && qty > maxAllowed) {
+        if (!isOpenReturn && !isNaN(qty) && qty > maxAllowed) {
             setMessage(`⚠️ Cannot return ${qty} of ${item.item_code}. Max returnable: ${maxAllowed} (Sold: ${item.totalSold}, Returned: ${item.totalReturned}, In session: ${inSessionQty})`);
             // Cap at maximum
             setItems(prev => {
@@ -235,11 +220,49 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         }
     };
 
+    useEffect(() => {
+        const handleGlobalKeyDown = (e) => {
+            if (!isActive) return;
+            // Escape to close image modal or exit
+            if (e.key === 'Escape') {
+                if (showImageModal) {
+                    setShowImageModal(false);
+                } else {
+                    handleExit();
+                }
+                return;
+            }
+
+            // Ctrl+S to save
+            if (e.ctrlKey && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                onSave();
+            }
+
+            // Ctrl+X to exit
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+                // Only prevent if we are NOT cutting text
+                const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
+                const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
+                
+                if (!hasSelection) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation(); // Forcefully stop other listeners on window
+                    handleExit();
+                }
+            }
+        };
+
+        window.addEventListener('keydown', handleGlobalKeyDown);
+        return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    }, [items, originalInvoiceNo, customerName, returnToEdit, showImageModal, isActive, onSave, handleExit]);
+
     return (
         <div className="sale-page">
             <div className="sale-topbar">
                 <div className="topbar-left">
-                    <span className="topbar-title">Sales Return</span>
+                    <span className="topbar-title">{isOpenReturn ? 'Open Sales Return' : 'Sales Return'}</span>
                     <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                         <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice:</label>
                         <input
@@ -362,7 +385,18 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                                 ref={inputRef}
                                 value={draftCode}
                                 onChange={e => setDraftCode(e.target.value)}
-                                onKeyDown={e => { if (e.key === 'Enter') { addFromDraft(); } }}
+                                onKeyDown={e => { 
+                                    if (e.key === 'Enter') { 
+                                        addFromDraft(); 
+                                    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                                        e.preventDefault();
+                                        if (items.length > 0) {
+                                            removeItem(items.length - 1);
+                                            setMessage('Last item removed');
+                                            setTimeout(() => setMessage(''), 2000);
+                                        }
+                                    }
+                                }}
                                 placeholder=""
                                 className="scan-input-inline"
                                 autoFocus
@@ -374,7 +408,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
 
             <footer className="sale-footer">
                 <div className="footer-left-group">
-                    {focusedItem && (
+                    {focusedItem && !isOpenReturn && (
                         <>
                             <div className="footer-stock-box">
                                 <span className="footer-box-label">Returnable</span>

@@ -7,6 +7,8 @@ const bcrypt = require('bcryptjs');
 const nodemailer = require('nodemailer');
 const PDFDocument = require('pdfkit');
 const Store = require('electron-store');
+const FormData = require('form-data');
+const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
 
 // Initialize electron-store for email settings
 const store = new Store();
@@ -391,13 +393,42 @@ async function initDatabase() {
   // Add user_id column to sales_returns if missing
   try { db.exec('ALTER TABLE sales_returns ADD COLUMN user_id INTEGER'); } catch (e) { /* Column likely exists */ }
 
-  // Create sale_items table
+  // Add item_code column to sale_items if missing and backfill all transaction tables
+  const siColumns = db.exec("PRAGMA table_info(sale_items);");
+  const siHasItemCode = Array.isArray(siColumns) && siColumns.length > 0 && siColumns[0].values.some((row) => row[1] === 'item_code');
+  if (!siHasItemCode) {
+    db.run('ALTER TABLE sale_items ADD COLUMN item_code TEXT;');
+  }
+
+  // Backfill item_code for all transaction tables (one-time migration check)
+  const tablesToBackfill = ['purchase_items', 'sale_items', 'purchase_return_items', 'sales_return_items'];
+  tablesToBackfill.forEach(table => {
+    try {
+      db.run(`
+        UPDATE ${table} 
+        SET item_code = (
+          SELECT pv.item_code 
+          FROM product_variants pv 
+          WHERE pv.product_id = ${table}.product_id 
+          ORDER BY pv.position ASC 
+          LIMIT 1
+        )
+        WHERE (item_code IS NULL OR item_code = '') 
+        AND product_id IS NOT NULL;
+      `);
+      console.log(`[MIGRATION] Backfilled item_code in ${table}`);
+    } catch (e) {
+      console.error(`[MIGRATION] Failed backfill for ${table}:`, e.message);
+    }
+  });
+
+  // Create sale_items table (ensuring it HAS item_code)
   db.run(`
     CREATE TABLE IF NOT EXISTS sale_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       sale_id INTEGER NOT NULL,
       product_id INTEGER,
-      item_code TEXT NOT NULL,
+      item_code TEXT,
       item_description TEXT NOT NULL,
       quantity INTEGER NOT NULL,
       sale_rate REAL NOT NULL,
@@ -408,6 +439,13 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id)
     );
   `);
+
+  // Create indexes for performance (crucial for quick stock calculation)
+  db.run('CREATE INDEX IF NOT EXISTS idx_variant_item_code ON product_variants(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_item_code ON sale_items(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_purchase_item_code ON purchase_items(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_purchase_returns_item_code ON purchase_return_items(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_item_code ON sales_return_items(item_code);');
 }
 
 async function loadDatabaseFromFile() {
@@ -740,7 +778,18 @@ function createWindow() {
 
   // Disable Electron's print dialog interception to avoid crashes
   mainWindow.webContents.on('before-input-event', (event, input) => {
-    // Don't prevent default - let browser handle print natively
+    // Explicitly prevent native print and save dialogs from Chromium
+    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's')) {
+      // Send IPC message to renderer to handle the shortcut
+      mainWindow.webContents.send('global-keyboard-shortcut', {
+        key: input.key.toLowerCase(),
+        ctrlKey: input.control,
+        shiftKey: input.shift,
+        altKey: input.alt,
+        metaKey: input.meta
+      });
+      event.preventDefault();
+    }
   });
 
   // Override print to use PDF generation instead to avoid Windows print dialog crash
@@ -1905,83 +1954,56 @@ ipcMain.handle('print-raw', async (event, { printerName, data }) => {
 
 ipcMain.handle('get-stock-levels', async () => {
   try {
-    // Get all product variants with their purchase and sale quantities
-    const query = `
+    const pvQuery = `
       SELECT 
-        p.id as product_id,
-        p.item_no,
-        p.description,
-        p.category,
-        p.size_range,
-        pv.id as variant_id,
-        pv.size,
-        pv.label,
-        pv.value as variant_name,
-        pv.sale_rate,
-        COALESCE(purchases.total_purchased, 0) as total_purchased,
-        COALESCE(returns.total_returned, 0) as total_returned,
-        COALESCE(sales.total_sold, 0) as total_sold,
-        (COALESCE(purchases.total_purchased, 0) - COALESCE(returns.total_returned, 0) - COALESCE(sales.total_sold, 0) + COALESCE(s_returns.total_returned, 0)) as available_stock
-      FROM product_variants pv
+        p.id as product_id, p.item_no, p.description, p.category, p.size_range,
+        pv.id as variant_id, pv.size, pv.label, pv.value as variant_name, pv.sale_rate, pv.item_code, pv.position
+      FROM (SELECT * FROM product_variants GROUP BY item_code COLLATE NOCASE) pv
       INNER JOIN products p ON pv.product_id = p.id
-      LEFT JOIN (
-        SELECT 
-          pi.product_id,
-          pi.item_code,
-          SUM(pi.quantity) as total_purchased
-        FROM purchase_items pi
-        INNER JOIN purchases pu ON pi.purchase_id = pu.id
-        WHERE pu.is_posted = 1
-        GROUP BY pi.product_id, pi.item_code
-      ) purchases ON purchases.product_id = p.id 
-        AND purchases.item_code = pv.item_code
-      LEFT JOIN (
-        SELECT 
-          pri.product_id,
-          pri.item_code,
-          SUM(pri.quantity) as total_returned
-        FROM purchase_return_items pri
-        INNER JOIN purchase_returns pr ON pri.return_id = pr.id
-        -- WHERE pr.is_posted = 1 (Removed to affect stock immediately)
-        GROUP BY pri.product_id, pri.item_code
-      ) returns ON returns.product_id = p.id 
-        AND returns.item_code = pv.item_code
-      LEFT JOIN (
-         SELECT 
-           sri.product_id,
-           sri.item_code,
-           SUM(sri.quantity) as total_returned
-         FROM sales_return_items sri
-         GROUP BY sri.product_id, sri.item_code
-      ) s_returns ON s_returns.product_id = p.id 
-        AND s_returns.item_code = pv.item_code
-      LEFT JOIN (
-        SELECT 
-          si.product_id,
-          si.item_code,
-          SUM(si.quantity) as total_sold
-        FROM sale_items si
-        GROUP BY si.product_id, si.item_code
-      ) sales ON sales.product_id = p.id 
-        AND sales.item_code = pv.item_code
       ORDER BY p.item_no, pv.position
     `;
-
-    const result = db.exec(query);
-    if (result.length === 0) return [];
-
-    const columns = result[0].columns;
-    const values = result[0].values;
-
-    const stock = values.map(row => {
+    const pvResult = db.exec(pvQuery);
+    if (!pvResult.length) return [];
+    
+    const columns = pvResult[0].columns;
+    let stockList = pvResult[0].values.map(row => {
       const item = {};
-      columns.forEach((col, index) => {
-        item[col] = row[index];
-      });
+      columns.forEach((col, idx) => item[col] = row[idx]);
+      item.total_purchased = 0;
+      item.total_returned = 0;
+      item.total_sold = 0;
+      item.s_returned = 0;
       return item;
     });
 
-    return stock;
+    const stockMap = {};
+    stockList.forEach(item => {
+      if (item.item_code) {
+        stockMap[String(item.item_code).toUpperCase()] = item;
+      }
+    });
+
+    const fetchAggregate = (query) => {
+      const res = db.exec(query);
+      if (!res.length) return [];
+      return res[0].values.map(row => ({ itemCode: String(row[0] || '').toUpperCase(), qty: parseInt(row[1]) || 0 }));
+    };
+
+    const purchases = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_items pi INNER JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code`);
+    const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code`);
+    const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code`);
+    const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code`);
+
+    purchases.forEach(p => { if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty; });
+    returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
+    sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
+    sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+
+    stockList.forEach(item => {
+      item.available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned;
+    });
+
+    return stockList;
   } catch (error) {
     console.error('Error fetching stock levels:', error);
     return [];
@@ -2091,6 +2113,7 @@ ipcMain.handle('get-next-sale-invoice', async () => {
 ipcMain.handle('print-receipt', async (event, htmlContent) => {
   try {
     // ===== TESTING MODE: Open receipt in visible window with print dialog =====
+    /*
     const receiptWindow = new BrowserWindow({
       width: 400,
       height: 800,
@@ -2129,10 +2152,10 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     }, 1000);
 
     return { success: true, mode: 'window' };
+    */
 
     // ===== PRODUCTION MODE: Silent print to thermal printer =====
     // Uncomment below and comment out above section for deployment
-    /*
     const win = new BrowserWindow({ 
       show: false, 
       webPreferences: { 
@@ -2144,18 +2167,26 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
     await new Promise(resolve => setTimeout(resolve, 1000));
     
-    await win.webContents.print({
-      silent: true,
-      printBackground: true,
-      margins: { marginType: 'none' },
-      pageSize: {
-        width: 63500, // 63.5mm
-        height: 297000
-      }
-    });
-    win.close();
+    // Print two copies for thermal printer
+    for (let i = 0; i < 2; i++) {
+        await new Promise((resolve) => {
+          win.webContents.print({
+            silent: true,
+            printBackground: true,
+            margins: { marginType: 'none' }
+          }, (success, errorType) => {
+            if (!success) console.error(`Silent print ${i+1} failed:`, errorType);
+            resolve(success);
+          });
+        });
+        // small delay between copies
+        if (i === 0) await new Promise(r => setTimeout(r, 500));
+    }
+    
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.close();
+    }, 500);
     return { success: true, mode: 'thermal' };
-    */
 
   } catch (error) {
     console.error('Print error:', error);
@@ -2218,7 +2249,21 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
       }
     }
     stmt.free();
-    return item; // may be null if not found
+    if (!item) return null;
+    if (item.photo_path && fs.existsSync(item.photo_path)) {
+      try {
+        const buffer = fs.readFileSync(item.photo_path);
+        item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+      } catch (e) { /* ignore */ }
+    }
+    // Normalize response: add shorthand fields for frontend consumers
+    return {
+      ...item,
+      found: true,
+      productId: item.product_id,
+      purchaseRate: item.purchase_rate,
+      description: item.variant_name || item.description,
+    };
   } catch (error) {
     console.error('Error finding item by code:', error);
     return null;
@@ -2365,22 +2410,22 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
            JOIN products p_inner ON pv_inner.product_id = p_inner.id
            LEFT JOIN (
              SELECT item_code, SUM(quantity) as total_purchased FROM purchase_items pi JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code
-           ) purchases ON purchases.item_code = (p_inner.item_no || pv_inner.label)
+           ) purchases ON purchases.item_code = pv_inner.item_code
            LEFT JOIN (
              SELECT item_code, SUM(quantity) as total_sold FROM sale_items GROUP BY item_code
-           ) sales ON sales.item_code = (p_inner.item_no || pv_inner.label)
+           ) sales ON sales.item_code = pv_inner.item_code
            LEFT JOIN (
              SELECT item_code, SUM(quantity) as total_returned FROM purchase_return_items GROUP BY item_code
-           ) returns ON returns.item_code = (p_inner.item_no || pv_inner.label)
+           ) returns ON returns.item_code = pv_inner.item_code
            LEFT JOIN (
              SELECT item_code, SUM(quantity) as total_returned FROM sales_return_items GROUP BY item_code
-           ) s_returns ON s_returns.item_code = (p_inner.item_no || pv_inner.label)
-           WHERE pv_inner.product_id = si.product_id AND (p_inner.item_no || pv_inner.label) = si.item_code
+           ) s_returns ON s_returns.item_code = pv_inner.item_code
+           WHERE pv_inner.product_id = si.product_id AND pv_inner.item_code = si.item_code
            LIMIT 1
         ) as current_stock
       FROM sale_items si 
       LEFT JOIN products p ON si.product_id = p.id
-      LEFT JOIN product_variants pv ON pv.product_id = p.id AND (p.item_no || pv.label) = si.item_code
+      LEFT JOIN product_variants pv ON pv.product_id = p.id AND pv.item_code = si.item_code
       WHERE si.sale_id = $id 
       ORDER BY si.id
     `);
@@ -2876,10 +2921,12 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
     }
     
     // 1. Upload Media Document
-    let formData = new FormData();
-    const blob = new Blob([pdfBuffer], { type: 'application/pdf' });
+    const formData = new FormData();
     formData.append('messaging_product', 'whatsapp');
-    formData.append('file', blob, `Invoice-${saleData.invoiceNo}.pdf`);
+    formData.append('file', pdfBuffer, {
+      filename: `Invoice-${saleData.invoiceNo}.pdf`,
+      contentType: 'application/pdf'
+    });
     
     console.log(`[WHATSAPP] Uploading invoice to Media API (Phone ID: ${settings.phoneNumberId})...`);
     const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
@@ -3154,40 +3201,94 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
 
 ipcMain.handle('get-stock-report', async () => {
   try {
-    const stmt = db.prepare(`
-        SELECT 
-            COUNT(*) as total_variants,
-            SUM(
-                (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0))
-            ) as total_items_in_stock,
-            SUM(
-                 (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0)) * p.purchase_rate
-            ) as total_purchase_value,
-            SUM(
-                 (COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0)) * COALESCE(pv.sale_rate, p.sale_rate)
-            ) as total_sale_value
-        FROM product_variants pv
-        JOIN products p ON pv.product_id = p.id
-        LEFT JOIN (
-            SELECT item_code, SUM(quantity) as total_purchased 
-            FROM purchase_items pi JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code
-        ) pur ON pur.item_code = (p.item_no || pv.label)
-        LEFT JOIN (
-            SELECT item_code, SUM(quantity) as total_sold FROM sale_items GROUP BY item_code
-        ) sal ON sal.item_code = (p.item_no || pv.label)
-        LEFT JOIN (
-            SELECT item_code, SUM(quantity) as total_returned FROM purchase_return_items GROUP BY item_code
-        ) ret ON ret.item_code = (p.item_no || pv.label)
-        LEFT JOIN (
-            SELECT item_code, SUM(quantity) as total_returned FROM sales_return_items GROUP BY item_code
-        ) s_ret ON s_ret.item_code = (p.item_no || pv.label)
-    `);
+    const pvQuery = `
+      SELECT 
+        p.id as product_id, p.purchase_rate as p_purchase_rate, p.sale_rate as p_sale_rate,
+        pv.sale_rate, pv.item_code
+      FROM (SELECT * FROM product_variants GROUP BY item_code COLLATE NOCASE) pv
+      JOIN products p ON pv.product_id = p.id
+    `;
+    const pvResult = db.exec(pvQuery);
+    if (!pvResult.length) return {};
+    
+    const columns = pvResult[0].columns;
+    let stockList = pvResult[0].values.map(row => {
+      const item = {};
+      columns.forEach((col, idx) => item[col] = row[idx]);
+      item.total_purchased = 0;
+      item.total_returned = 0;
+      item.total_sold = 0;
+      item.s_returned = 0;
+      return item;
+    });
 
-    let stockStats = {};
-    if (stmt.step()) stockStats = stmt.getAsObject();
-    stmt.free();
+    const stockMap = {};
+    stockList.forEach(item => {
+      if (item.item_code) {
+        stockMap[String(item.item_code).toUpperCase()] = item;
+      }
+    });
 
-    return stockStats;
+    const fetchAggregate = (query) => {
+      const res = db.exec(query);
+      if (!res.length) return [];
+      return res[0].values.map(row => ({ itemCode: String(row[0] || '').toUpperCase(), qty: parseInt(row[1]) || 0 }));
+    };
+
+    const purchases = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_items pi INNER JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code COLLATE NOCASE`);
+    const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code COLLATE NOCASE`);
+    const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code COLLATE NOCASE`);
+    const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code COLLATE NOCASE`);
+
+    let missingCodes = new Set();
+    purchases.forEach(p => { 
+      if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty; 
+      else if (p.itemCode && p.itemCode !== 'N') missingCodes.add(p.itemCode);
+    });
+    if (missingCodes.size > 0) console.log('[DEBUG] Orphaned purchase item_codes (deleted products):', Array.from(missingCodes));
+
+    returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
+    sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
+    sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+
+    let total_items_in_stock = 0;
+    let total_purchase_value = 0;
+    let total_sale_value = 0;
+
+    stockList.forEach(item => {
+      const available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned;
+      total_items_in_stock += available_stock;
+      total_purchase_value += available_stock * (item.p_purchase_rate || 0);
+      total_sale_value += available_stock * (item.sale_rate || item.p_sale_rate || 0);
+    });
+
+    try {
+      const mismatchRes = db.exec(`
+        SELECT p.item_no, p.description, pi.rate as bought_rate, p.purchase_rate as current_rate, SUM(pi.quantity) as qty
+        FROM purchase_items pi
+        JOIN products p ON pi.product_id = p.id
+        JOIN purchases pu ON pu.id = pi.purchase_id
+        WHERE pu.is_posted = 1 AND p.purchase_rate != pi.rate
+        GROUP BY p.id, pi.rate
+      `);
+      if (mismatchRes.length) {
+        console.log('[DEBUG] Items with mismatched purchase rates (Old Invoice Rate vs Current Catalog Rate):');
+        let totalDiff = 0;
+        mismatchRes[0].values.forEach(row => {
+          const diff = row[4] * (row[3] - row[2]);
+          totalDiff += diff;
+          console.log(`- Item No: ${row[0]} | Desc: ${row[1]} | Bought @ ${row[2]} PKR | Current Rate: ${row[3]} PKR | Qty: ${row[4]} | Impact on Stock Value: ${diff > 0 ? '+' : ''}${diff} PKR`);
+        });
+        console.log(`[DEBUG] Total Absolute Difference Caused: ${totalDiff > 0 ? '+' : ''}${totalDiff} PKR`);
+      }
+    } catch (e) { console.error('Mismatch debug failed', e); }
+
+    return {
+      total_variants: stockList.length,
+      total_items_in_stock,
+      total_purchase_value,
+      total_sale_value
+    };
   } catch (err) {
     console.error('Error getting stock report:', err);
     return { error: err.message };

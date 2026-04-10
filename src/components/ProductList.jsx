@@ -10,6 +10,8 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const tableWrapperRef = useRef(null);
   const searchInputRef = useRef(null);
+  const savedScrollRef = useRef(0);       // Remembers scroll position across edits
+  const lastEditedIdRef = useRef(null);   // Remembers which product was last edited
 
   useEffect(() => {
     loadProducts();
@@ -20,14 +22,21 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
     setSelectedIndex(0);
   }, [searchTerm]);
 
-  // Focus search input when window becomes active
+  // Focus search input AND restore scroll when window becomes active
   useEffect(() => {
     if (isActive && searchInputRef.current) {
-      // Small delay to ensure the layer is visible before focusing
       setTimeout(() => {
         searchInputRef.current.focus();
-        // Also select text for easy re-typing
         searchInputRef.current.select();
+        // Restore scroll position after returning from edit
+        if (tableWrapperRef.current && savedScrollRef.current > 0) {
+          tableWrapperRef.current.scrollTop = savedScrollRef.current;
+        }
+        // Re-highlight last-edited row
+        if (lastEditedIdRef.current !== null) {
+          const idx = filteredProducts.findIndex(p => p.id === lastEditedIdRef.current);
+          if (idx !== -1) setSelectedIndex(idx);
+        }
       }, 50);
     }
   }, [isActive]);
@@ -127,7 +136,14 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
                 <tr
                   key={product.id}
                   className={`product-row ${onEditProduct ? 'clickable' : ''} ${index === selectedIndex ? 'selected' : ''}`}
-                  onClick={() => onEditProduct && onEditProduct(product)}
+                  onClick={() => {
+                    if (onEditProduct) {
+                      // Save scroll position before leaving
+                      savedScrollRef.current = tableWrapperRef.current?.scrollTop || 0;
+                      lastEditedIdRef.current = product.id;
+                      onEditProduct(product);
+                    }
+                  }}
                   onMouseEnter={(e) => {
                     // Only update index if the mouse actually moved (prevents jitter during scroll)
                     if (e.movementX !== 0 || e.movementY !== 0) {
@@ -151,7 +167,10 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
                     <span className="rate-highlight">{Math.round(product.purchase_rate)}</span>
                   </td>
                   <td className="text-muted">
-                    {new Date(product.updated_at || product.created_at).toLocaleDateString()}
+                    {(() => {
+                      const dateObj = new Date(product.updated_at || product.created_at);
+                      return !isNaN(dateObj.getTime()) ? dateObj.toLocaleDateString() : 'N/A';
+                    })()}
                   </td>
                   {onEditProduct && (
                     <td className="center-text">

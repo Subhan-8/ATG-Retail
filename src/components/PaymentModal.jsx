@@ -28,6 +28,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
 
   useEffect(() => {
     if (open) {
+      const roundedTotal = Math.round(grandTotal);
       if (existingPayments && Object.keys(existingPayments).length > 0) {
         const paymentsArray = Object.entries(existingPayments).map(([key, val], i) => {
           let method = key;
@@ -39,13 +40,24 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
           }
           return { id: Date.now() + i, method, accNo, amount: val };
         });
+
+        // Smart adjustment: If there's only one payment line and it doesn't match the new total, 
+        // auto-adjust it so the user doesn't have to re-type.
+        if (paymentsArray.length === 1 && Math.round(paymentsArray[0].amount) !== roundedTotal) {
+          paymentsArray[0].amount = roundedTotal;
+        }
+
         setLines(paymentsArray);
       } else {
-        setLines([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
+        // For NEW sales, don't pre-fill the amount, let the user type it
+        setLines([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: isEditMode ? (roundedTotal || '') : '' }]);
       }
-      setTimeout(() => inputRef.current[0]?.focus(), 50);
+      setTimeout(() => {
+        inputRef.current[0]?.focus();
+        inputRef.current[0]?.select();
+      }, 50);
     }
-  }, [open, existingPayments]);
+  }, [open, existingPayments, grandTotal]);
 
   useEffect(() => {
     const handleKey = (e) => {

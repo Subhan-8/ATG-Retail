@@ -1,0 +1,56 @@
+13: // Enable Chromium print preview instead of system dialog
+14: app.commandLine.appendSwitch('enable-print-preview');
+776:   // Disable Electron's print dialog interception to avoid crashes
+778:     // Don't prevent default - let browser handle print natively
+781:   // Override print to use PDF generation instead to avoid Windows print dialog crash
+783:     if (url.startsWith('file://') && url.includes('print')) {
+918: // Print barcode handler - use PDF to avoid Windows print dialog crash
+919: ipcMain.handle('print-barcodes-pdf', async () => {
+922:       // Generate PDF instead of showing print dialog
+923:       const data = await mainWindow.webContents.printToPDF({
+924:         printBackground: true,
+960:     console.error('Print error:', error);
+1842: // Printer Handlers
+1844: ipcMain.handle('get-printers', async (event) => {
+1845:   // Use Electron's native API to list printers
+1846:   const printers = await event.sender.getPrintersAsync();
+1847:   return printers;
+1850: ipcMain.handle('print-raw', async (event, { printerName, data }) => {
+1859:     // Command to send to printer
+1860:     // On Windows, "print /d:PrinterName file" is standard.
+1861:     // However, PrinterName often needs to be a Share Name or mapped port for 'print' command.
+1862:     // Alternative: Powershell "Out-Printer -Name 'PrinterName' -InputObject '...'" (text only)
+1863:     // Better Alternative: Powershell "Start-Process -FilePath 'print' -ArgumentList '/d:\"PrinterName\" \"File\"'"
+1866:     // We will try the "print" command first as it can sometimes accept local spooler names if they are short/simple,
+1869:     // Strategy: Use Powershell to copy bytes to the printer object if possible, or fallback to 'print' command.
+1870:     // Simplest reliable way for installed USB drivers is actually piping to the printer via RawPrint, but we don't have it.
+1873:     // (Get-Content "path" -Encoding Byte) | Out-Printer -Name "PrinterName"
+1874:     // Note: Out-Printer might interpret text.
+1876:     // "print /d:PrinterName file" is the most standard for raw.
+1877:     // We will assume the user has SHARED the printer if it's USB.
+1879:     // Try to construct a network share path, which is required for USB printers via 'print' command
+1880:     // Format: \\COMPUTERNAME\PrinterName
+1888:     let dest = printerName;
+1889:     if (!printerName.startsWith('\\\\') && !printerName.includes(':')) {
+1891:       dest = `\\\\${computerName}\\${printerName}`;
+1894:     const command = `print /d:"${dest}" "${tempPath}"`;
+1896:     console.log(`[PRINT-RAW] Executing: ${command}`);
+1902:         console.log('[PRINT-RAW] Result:', stdout, 'Error:', error, 'Stderr:', stderr);
+1909:           if (dest !== printerName) {
+1910:             const fallbackCmd = `print /d:"${printerName}" "${tempPath}"`;
+1911:             // console.log(`[PRINT-RAW] Retry local: ${fallbackCmd}`);
+1916:                   error: `Failed to print. \n\nTips:\n1. Rename printer to a simple name (e.g. TSC).\n2. Share it with name 'TSC'.\n3. Try again.\n\nDetails: ${stdout || err2?.message}`
+1936:     console.error('Print Raw Error:', err);
+2097: // Print receipt directly to thermal printer
+2098: // Print receipt - Testing mode: Window with print dialog | Production mode: Silent thermal print
+2099: ipcMain.handle('print-receipt', async (event, htmlContent) => {
+2101:     // ===== TESTING MODE: Open receipt in visible window with print dialog =====
+2119:     // Wait a bit then trigger print dialog
+2121:       receiptWindow.webContents.print({
+2123:         printBackground: true,
+2131:           // Close window after successful print
+2134:           console.error('Print failed:', errorType);
+2141:     // ===== PRODUCTION MODE: Silent print to thermal printer =====
+2155:     await win.webContents.print({
+2157:       printBackground: true,
+2169:     console.error('Print error:', error);

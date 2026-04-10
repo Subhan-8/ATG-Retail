@@ -3,7 +3,7 @@ import './PurchaseList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function PurchaseList({ onEditPurchase }) {
+function PurchaseList({ onEditPurchase, isActive }) {
   const [purchases, setPurchases] = useState([]);
   const [filteredPurchases, setFilteredPurchases] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -24,6 +24,7 @@ function PurchaseList({ onEditPurchase }) {
 
     // Ctrl+E shortcut
     const handleKeyDown = (e) => {
+      if (!isActive) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         openPostModal();
@@ -32,7 +33,7 @@ function PurchaseList({ onEditPurchase }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     filterPurchases();
@@ -191,7 +192,7 @@ function PurchaseList({ onEditPurchase }) {
                       >
                         Details
                       </button>
-                      {!purchase.is_posted && onEditPurchase && (
+                      {onEditPurchase && (
                         <button
                           onClick={() => onEditPurchase(purchase)}
                           className="btn-edit"
@@ -236,6 +237,10 @@ function PurchaseList({ onEditPurchase }) {
                   <label>Total Amount:</label>
                   <span className="amount-highlight">PKR {parseFloat(selectedPurchase.total_amount).toFixed(2)}</span>
                 </div>
+                <div className="info-item">
+                  <label>Total Quantity:</label>
+                  <span>{purchaseItems.reduce((sum, item) => sum + parseInt(item.quantity || 0), 0)}</span>
+                </div>
                 {selectedPurchase.notes && (
                   <div className="info-item full-width">
                     <label>Notes:</label>
@@ -249,6 +254,7 @@ function PurchaseList({ onEditPurchase }) {
                 <table className="items-table">
                   <thead>
                     <tr>
+                      <th style={{ width: '40px' }}>#</th>
                       <th>Item No</th>
                       <th>Description</th>
                       <th className="center-text">Quantity</th>
@@ -257,8 +263,9 @@ function PurchaseList({ onEditPurchase }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {purchaseItems.map((item) => (
+                    {purchaseItems.map((item, index) => (
                       <tr key={item.id}>
+                        <td style={{ fontWeight: 'bold' }}>{index + 1}</td>
                         <td className="item-no-cell">{item.item_code || item.item_no || '-'}</td>
                         <td>{item.item_description}</td>
                         <td className="center-text">{item.quantity}</td>

@@ -4,7 +4,7 @@ import PaymentModal from './PaymentModal';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit, currentUser }) {
+function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit, currentUser, isActive }) {
   // Check permissions
   const canEditRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('modify_sale_rate');
   const canViewStock = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_stock');
@@ -114,6 +114,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           const lastItem = enriched[enriched.length - 1];
           setLastItemImage(lastItem.image || null);
         }
+
+        // Mark edit load as complete so isDirty only triggers on real user changes
+        setTimeout(() => setEditLoadComplete(true), 300);
       });
 
       // Parse payments
@@ -176,15 +179,15 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   }, [items.length]); // Only run when item count changes (added/removed)
 
   // Track if changes were made for "unsaved changes" warning
+  const [editLoadComplete, setEditLoadComplete] = React.useState(false);
   const isDirty = useMemo(() => {
     if (!saleToEdit) {
       return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0;
     }
-    // For edit mode, we could compare with original, 
-    // but for simplicity, any interaction after load makes it dirty or just check items length change
-    // Let's use a simpler approach: if items were touched or customer changed
-    return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0;
-  }, [items, customerName, customerPhone, discount, saleToEdit]);
+    // In edit mode, only flag as dirty once the original sale has been loaded
+    if (!editLoadComplete) return false;
+    return true; // If user explicitly modifies anything after initial load
+  }, [items, customerName, customerPhone, discount, saleToEdit, editLoadComplete]);
 
   const handleExit = () => {
     if (isDirty) {
@@ -196,54 +199,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     }
   };
 
-  // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+X listener
-  useEffect(() => {
-    const handleGlobalKeyDown = (e) => {
-      // ESC key to exit (or close modals if open)
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        // Close modals first if any are open, otherwise exit
-        if (paymentModalOpen) {
-          setPaymentModalOpen(false);
-        } else if (showImageModal) {
-          setShowImageModal(false);
-        } else if (showReceiptPreview) {
-          setShowReceiptPreview(false);
-        } else if (showSuggestions) {
-          setShowSuggestions(false);
-        } else {
-          handleExit();
-        }
-        return;
-      }
-
-      if (e.ctrlKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        onSave();
-      }
-      if (e.ctrlKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        onPrint();
-      }
-      if (e.ctrlKey && e.key.toLowerCase() === 'l') {
-        e.preventDefault();
-        onViewSalesList();
-      }
-      if (e.ctrlKey && e.key.toLowerCase() === 'x') {
-        // Only prevent if we are NOT cutting text
-        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
-        const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
-        
-        if (!hasSelection) {
-          e.preventDefault();
-          handleExit();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit, paymentModalOpen, showImageModal, showReceiptPreview, showSuggestions, isDirty]); 
 
   const totals = useMemo(() => {
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
@@ -984,6 +939,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body {
             font-family: 'Courier New', Courier, monospace;
+            font-weight: 800 !important;
             width: 63.5mm;
             max-width: 100%;
             padding: 5mm;
@@ -992,6 +948,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             line-height: 1.4;
             background: white;
             overflow-x: hidden;
+            color: #000;
           }
           .center { text-align: center; }
           .bold { font-weight: bold; }
@@ -1002,7 +959,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           .row { display: flex; justify-content: space-between; margin: 2px 0; }
           .item-row { margin-bottom: 5px; }
           .item-code { font-weight: bold; font-size: 11px; }
-          .item-desc { font-size: 10px; color: #333; }
+          .item-desc { font-size: 11px; color: #060505ff; }
           .item-calc { font-size: 11px; margin-top: 2px; }
           .total-row { font-size: 14px; font-weight: bold; margin-top: 5px; }
           .footer { margin-top: 10px; font-size: 11px; }
@@ -1139,6 +1096,63 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     }
   };
 
+  // Global Ctrl+S, Ctrl+P, Ctrl+L, and Ctrl+X listener
+  useEffect(() => {
+    const handleGlobalKeyDown = (e) => {
+      if (!isActive) return;
+
+      // ESC key to exit (or close modals if open)
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        // Close modals first if any are open, otherwise exit
+        if (paymentModalOpen) {
+          setPaymentModalOpen(false);
+        } else if (showImageModal) {
+          setShowImageModal(false);
+        } else if (showReceiptPreview) {
+          setShowReceiptPreview(false);
+        } else if (showSuggestions) {
+          setShowSuggestions(false);
+        } else {
+          handleExit();
+        }
+        return;
+      }
+
+      if (e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onSave();
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onPrint();
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        if (onViewSalesList) onViewSalesList();
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 'x') {
+        // Only prevent if we are NOT cutting text
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
+        const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
+
+        if (!hasSelection) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation(); // Forcefully stop other listeners on window
+          handleExit();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [items, invoiceNo, customerName, saleDate, receivedPayments, saleToEdit, paymentModalOpen, showImageModal, showReceiptPreview, showSuggestions, isDirty, isPrintMode, isActive, discount, currentUser, onViewSalesList, onNewSale, onExit, onSave, onPrint]);
+
   return (
     <div className="sale-page">
       <div className="sale-topbar">
@@ -1158,7 +1172,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           <span className="topbar-title">New Sale</span>
         </div>
         <div className="topbar-right">
-          {onNewSale && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab">+ New Sale</button>}
+          {onNewSale && !saleToEdit && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab">+ New Sale</button>}
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
           {/*<button 
             type="button" 

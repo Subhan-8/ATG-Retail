@@ -3,7 +3,7 @@ import './NewPurchase.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit }) {
+function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit, isActive }) {
   // Format date as DD/MM/YYYY
   const getTodayDate = () => {
     const today = new Date();
@@ -117,17 +117,6 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
     }
   }, [purchaseToEdit]);
 
-  // Keyboard shortcut for Save (Ctrl+S)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSubmit();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [date, supplier, notes, items]); // Dependencies for closure to have latest state
 
   const loadProducts = async () => {
     const allProducts = await ipcRenderer.invoke('get-all-products');
@@ -282,41 +271,103 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
     }
   };
 
+  // Color palette for item groups - distinct, soft colors
+  const GROUP_COLORS = [
+    '#3b82f6', // blue
+    '#10b981', // emerald
+    '#f59e0b', // amber
+    '#8b5cf6', // violet
+    '#ef4444', // red
+    '#06b6d4', // cyan
+    '#f97316', // orange
+    '#84cc16', // lime
+    '#ec4899', // pink
+    '#14b8a6', // teal
+  ];
+
+  // Get color for a given productId — assigns deterministically by order first seen
+  const getGroupColor = (productId, allItems) => {
+    if (!productId) return null;
+    const seen = [];
+    for (const item of allItems) {
+      if (item.productId && !seen.includes(item.productId)) {
+        seen.push(item.productId);
+      }
+    }
+    const idx = seen.indexOf(productId);
+    return GROUP_COLORS[idx % GROUP_COLORS.length] || null;
+  };
+
   const handleItemNoBlur = async (id, value) => {
     if (!value) return;
 
-    // Normalize input (handle "ITEM0001" or "1")
-    const cleanValue = value.replace(/[^0-9]/g, '');
-    const product = products.find(p => p.item_no.replace(/[^0-9]/g, '') === cleanValue);
-
-    // Prevent re-processing if this item is already set to this product
     const currentItem = items.find(i => i.id === id);
-    if (currentItem && product && currentItem.productId === product.id) {
-      return;
-    }
 
-    if (product) {
-      // Fetch variants
-      const variants = await ipcRenderer.invoke('get-product-variants', product.id);
+    // ── Step 1: Try exact item_code lookup (single-variant entry) ──
+    // If the user typed something like "446A" or "446A0208", look it up directly
+    const upperValue = value.trim().toUpperCase();
+    try {
+      const exactMatch = await ipcRenderer.invoke('find-item-by-code', upperValue);
+      if (exactMatch && exactMatch.found) {
+        // Prevent re-processing same variant
+        if (currentItem && currentItem.variantItemCode === upperValue) return;
 
-      let nextRowId = null;
-
-      if (variants && variants.length > 0) {
-        // Expand to multiple rows
         setItems(prevItems => {
           const newItems = [...prevItems];
           const index = newItems.findIndex(item => item.id === id);
           if (index === -1) return prevItems;
 
-          // Create variant rows
-          const variantRows = variants.map((v, idx) => {
-            // Generate Alias Letter: 0=A, 1=B, etc.
-            const letter = String.fromCharCode(65 + (v.position || idx));
+          const singleRow = {
+            id,
+            itemNo: upperValue,
+            productId: exactMatch.productId,
+            variantItemCode: upperValue,
+            description: exactMatch.description || exactMatch.value,
+            quantity: '1',
+            rate: exactMatch.purchaseRate || exactMatch.purchase_rate || '',
+            amount: parseFloat(exactMatch.purchaseRate || exactMatch.purchase_rate || 0)
+          };
 
+          newItems.splice(index, 1, singleRow);
+
+          // Ensure empty row at bottom
+          const lastItem = newItems[newItems.length - 1];
+          if (lastItem.description || lastItem.itemNo) {
+            const newId = Math.max(...newItems.map(i => i.id), id) + 1000;
+            newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+          }
+          return newItems;
+        });
+        return; // Done — single variant found, don't expand all variants
+      }
+    } catch (e) {
+      // Ignore lookup errors, fall through to numeric search
+    }
+
+    // ── Step 2: Fall back to numeric product search (add all variants) ──
+    const cleanValue = value.replace(/[^0-9]/g, '');
+    if (!cleanValue) return;
+    const product = products.find(p => p.item_no.replace(/[^0-9]/g, '') === cleanValue);
+
+    // Prevent re-processing if already set to this product
+    if (currentItem && product && currentItem.productId === product.id) return;
+
+    if (product) {
+      const variants = await ipcRenderer.invoke('get-product-variants', product.id);
+
+      if (variants && variants.length > 0) {
+        setItems(prevItems => {
+          const newItems = [...prevItems];
+          const index = newItems.findIndex(item => item.id === id);
+          if (index === -1) return prevItems;
+
+          const variantRows = variants.map((v, idx) => {
+            const letter = String.fromCharCode(65 + (v.position || idx));
             return {
-              id: index === 0 && idx === 0 ? id : Date.now() + idx, // Keep current ID for first one
-              itemNo: `${product.item_no}${letter}`,
+              id: index === 0 && idx === 0 ? id : Date.now() + idx,
+              itemNo: v.item_code || `${product.item_no}${letter}`,
               productId: product.id,
+              variantItemCode: v.item_code || `${product.item_no}${letter}`,
               description: v.value || `${product.description} (${v.size})`,
               quantity: '1',
               rate: product.purchase_rate,
@@ -324,20 +375,17 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
             };
           });
 
-          // Replace current row with variant rows
           newItems.splice(index, 1, ...variantRows);
 
-          // Ensure there is always one empty row at the bottom
           const lastItem = newItems[newItems.length - 1];
           if (lastItem.description || lastItem.itemNo) {
-            const newId = Math.max(...newItems.map(i => i.id), id) + 1000 + Math.random(); // Unique
+            const newId = Math.max(...newItems.map(i => i.id), id) + 1000 + Math.random();
             newItems.push({ id: newId, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
           }
 
           return newItems;
         });
       } else {
-        // Single product (no variants)
         setItems(prevItems => {
           const newItems = prevItems.map(item => {
             if (item.id === id) {
@@ -353,7 +401,6 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
             return item;
           });
 
-          // Ensure there is always one empty row at the bottom
           const lastItem = newItems[newItems.length - 1];
           if (lastItem.description || lastItem.itemNo) {
             const newId = Math.max(...newItems.map(i => i.id)) + 1;
@@ -536,6 +583,19 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
     }
   };
 
+  // Keyboard shortcut for Save (Ctrl+S)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (!isActive) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSubmit();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [date, supplier, notes, items, isActive, handleSubmit]); // Dependencies for closure to have latest state
+
   return (
     <div className="new-purchase-page">
       <header className="page-header">
@@ -620,6 +680,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
             <table>
               <thead>
                 <tr>
+                  <th style={{ width: '30px', textAlign: 'center', color: '#b5b5c3' }}>#</th>
                   <th style={{ width: '15%' }}>No. / Alias</th>
                   <th style={{ width: '40%' }}>Item Name</th>
                   <th style={{ width: '10%' }}>Qty</th>
@@ -629,8 +690,17 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, index) => (
-                  <tr key={item.id}>
+              {items.map((item, index) => {
+                  const groupColor = getGroupColor(item.productId, items);
+                  const rowStyle = groupColor ? {
+                    border: `4px solid ${groupColor}`,
+                    backgroundColor: `${groupColor}18`,
+                  } : {};
+                  return (
+                  <tr key={item.id} style={rowStyle}>
+                    <td style={{ textAlign: 'center', color: '#1e1e2d', fontWeight: '700', fontSize: '1rem' }}>
+                      {item.description || item.itemNo ? index + 1 : ''}
+                    </td>
                     <td>
                       <input
                         ref={(el) => (itemNoRefs.current[item.id] = el)}
@@ -642,6 +712,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                         placeholder="Scan/Type"
                         className="form-input center-text fast-entry"
                         autoFocus={index > 0 && !item.description}
+                        style={groupColor ? { color: groupColor, fontWeight: '800' } : {}}
                       />
                     </td>
                     <td>
@@ -697,7 +768,9 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit 
                       ) : null}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
+
               </tbody>
               <tfoot>
                 <tr>

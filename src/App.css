@@ -17,6 +17,33 @@ body {
   /* Prevent body scroll */
 }
 
+/* === Global Scrollbar Styling (Universal) === */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #000;
+  border-radius: 5px;
+  border: 1px solid #000; /* Matching border for maximum width */
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #000; /* Keep it black on hover too */
+}
+
+/* For Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #000 #f1f1f1;
+}
+
 /* Main Layout Grid */
 .app-container {
   display: flex;
@@ -451,7 +478,7 @@ body {
 
 .window-content-wrapper {
   flex: 1;
-  overflow-y: auto;
+  overflow: clip; /* Prevent double scrollbars; children should scroll if needed */
   position: relative;
   /* Tighter global padding */
   padding: 10px 15px 15px 15px; 

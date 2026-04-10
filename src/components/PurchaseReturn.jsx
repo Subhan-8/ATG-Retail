@@ -3,7 +3,7 @@ import './PurchaseReturn.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit }) {
+function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit, isActive }) {
   const editReturnId = returnToEdit?.id;
 
   // Format date as DD/MM/YYYY
@@ -594,6 +594,7 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
   // Keyboard shortcut for Save (Ctrl+S)
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (!isActive) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSubmitRef.current();
@@ -601,7 +602,7 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isActive]);
 
   const handleCancelBox = () => {
     if (editReturnId && onCancelEdit) {

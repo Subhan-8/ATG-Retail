@@ -3,7 +3,7 @@ import './NewItemForm.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewItemForm({ editItemData, onClearEdit }) {
+function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const PACKING_OPTIONS = [4, 6, 8];
   const SIZE_CONFIG = {
     'Boy': {
@@ -807,6 +807,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
   // Add Keyboard Shortcut: Ctrl+S to save
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (!isActive) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (showProfitSheet) {
@@ -821,7 +822,7 @@ function NewItemForm({ editItemData, onClearEdit }) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSubmit, showProfitSheet]);
+  }, [handleSubmit, showProfitSheet, isActive]);
 
   return (
     <div className="new-item-dashboard">

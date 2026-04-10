@@ -4,6 +4,8 @@
   height: 100%;
   width: 100%;
   overflow: hidden;
+  padding: 0 40px 10px 15px; /* Increased padding-right to 40px to ensure scrollbar is fully visible */
+  box-sizing: border-box;
 }
 
 /* Header with Search */
@@ -20,12 +22,14 @@
   font-weight: 700;
   color: #1e1e2d;
   margin: 0;
+  white-space: nowrap;
 }
 
 .header-actions {
   display: flex;
-  gap: 15px;
+  gap: 10px;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .search-box {
@@ -67,11 +71,40 @@
   overflow-x: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   min-height: 0;
+  position: relative;
+  scrollbar-gutter: stable; /* Reserve space for scrollbar so it doesn't jump or hide */
+}
+
+/* Custom scrollbar — prominent and draggable */
+.table-wrapper::-webkit-scrollbar {
+  width: 16px; /* Wider for easier clicking and visibility */
+}
+
+.table-wrapper::-webkit-scrollbar-track {
+  background: #e4e6ef; /* Darker track for better slot visibility */
+  border-radius: 0 6px 6px 0;
+}
+
+.table-wrapper::-webkit-scrollbar-thumb {
+  background: #000; /* Pure black for maximum contrast */
+  border-radius: 8px;
+  border: 1px solid #000; /* Match border to thumb for widest possible scrollbar */
+}
+
+.table-wrapper::-webkit-scrollbar-thumb:hover {
+  background: #888;
+}
+
+/* Ensure standard scrollbar properties for cross-browser */
+.table-wrapper {
+  scrollbar-width: auto;
+  scrollbar-color: #000 #f1f1f1;
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed; /* Help with layout stability */
 }
 
 .data-table thead th {

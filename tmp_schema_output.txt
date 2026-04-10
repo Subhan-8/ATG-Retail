@@ -1,0 +1,2 @@
+PRODUCTS: id, item_no, sku, description, purchase_rate, sale_rate, sizing, packing_quantity, created_at, category, size_range, photo_path, updated_at
+PURCHASE_ITEMS: id, purchase_id, product_id, item_code, item_description, quantity, rate, amount
