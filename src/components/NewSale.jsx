@@ -282,14 +282,15 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
 
       // If no stock remaining (considering items already added in this sale)
       if (effectiveRemaining !== null && effectiveRemaining <= 0) {
-        setStockWarningItem({ found, cleaned, availableStock, inSessionQty });
-        setMessage(`⚠️ ${cleaned}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
-        setDraftCode('');
-        return;
+        setMessage(`⚠️ ${cleaned}: 0 stock item added`);
+        setTimeout(() => setMessage(''), 3000); // Clear message after 3 seconds
+      } else {
+        setMessage(''); // Clear previous messages if stock is okay
       }
+    } else {
+      setMessage(''); // Clear previous messages for placeholder items
     }
 
-    setMessage('');
     addItemToList(found, cleaned);
   };
 
