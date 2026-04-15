@@ -10,6 +10,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
     return saved ? JSON.parse(saved) : [];
   });
   const [addingNewAcc, setAddingNewAcc] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const inputRef = useRef({});
 
   const total = Math.round(grandTotal) || 0;
@@ -28,6 +29,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
 
   useEffect(() => {
     if (open) {
+      setIsSubmitting(false);
       const roundedTotal = Math.round(grandTotal);
       if (existingPayments && Object.keys(existingPayments).length > 0) {
         const paymentsArray = Object.entries(existingPayments).map(([key, val], i) => {
@@ -62,6 +64,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
   useEffect(() => {
     const handleKey = (e) => {
       if (!open) return;
+      if (isSubmitting) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onCancel();
@@ -69,10 +72,12 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onCancel]);
+  }, [open, onCancel, isSubmitting]);
 
-  const handleConfirm = () => {
-    if (!canConfirm) return;
+  const handleConfirm = async () => {
+    if (!canConfirm || isSubmitting) return;
+    setIsSubmitting(true);
+
     const validPayments = lines
       .filter(line => (parseFloat(line.amount) || 0) > 0)
       .map(line => {
@@ -84,7 +89,12 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
           amount: parseFloat(line.amount) || 0
         };
       });
-    onConfirm({ payments: validPayments, totalReceived, change });
+
+    try {
+      await Promise.resolve(onConfirm({ payments: validPayments, totalReceived, change }));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const updateLine = (index, field, value) => {
@@ -107,11 +117,11 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
   if (!open) return null;
 
   return (
-    <div className="payment-modal-overlay" onClick={onCancel}>
+    <div className="payment-modal-overlay" onClick={() => { if (!isSubmitting) onCancel(); }}>
       <div className="payment-modal" onClick={(e) => e.stopPropagation()}>
         <div className="payment-modal-header">
           <h3>Payment</h3>
-          <button type="button" className="payment-modal-close" onClick={onCancel} aria-label="Close">&times;</button>
+          <button type="button" className="payment-modal-close" onClick={onCancel} aria-label="Close" disabled={isSubmitting}>&times;</button>
         </div>
         <div className="payment-modal-body">
           <div className="payment-row payment-grand">
@@ -197,7 +207,10 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                 value={line.amount}
                 onChange={(e) => updateLine(index, 'amount', e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleConfirm();
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleConfirm();
+                  }
                   if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     const prevIndex = Math.max(0, index - 1);
@@ -221,6 +234,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
               <button
                 type="button"
                 onClick={addLine}
+                disabled={isSubmitting}
                 style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 'bold' }}
               >
                 + Add split payment
@@ -234,9 +248,9 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
           </div>
         </div>
         <div className="payment-modal-footer">
-          <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn primary" onClick={handleConfirm} disabled={!canConfirm}>
-            Confirm
+          <button type="button" className="btn ghost" onClick={onCancel} disabled={isSubmitting}>Cancel</button>
+          <button type="button" className="btn primary" onClick={handleConfirm} disabled={!canConfirm || isSubmitting}>
+            {isSubmitting ? 'Saving...' : 'Confirm'}
           </button>
         </div>
       </div>

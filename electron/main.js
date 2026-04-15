@@ -2280,6 +2280,29 @@ ipcMain.handle('save-sale', async (event, saleData) => {
       return { success: false, error: 'No items to save' };
     }
 
+    const normalizedInvoiceNo = String(invoiceNo || '').trim();
+
+    if (normalizedInvoiceNo) {
+      const existingSaleStmt = db.prepare('SELECT id FROM sales WHERE TRIM(invoice_no) = $invoiceNo LIMIT 1');
+      existingSaleStmt.bind({ $invoiceNo: normalizedInvoiceNo });
+
+      let existingSaleId = null;
+      if (existingSaleStmt.step()) {
+        const existingSale = existingSaleStmt.getAsObject();
+        existingSaleId = existingSale.id;
+      }
+      existingSaleStmt.free();
+
+      if (existingSaleId) {
+        return {
+          success: false,
+          duplicate: true,
+          saleId: existingSaleId,
+          error: `Invoice ${normalizedInvoiceNo} is already saved`
+        };
+      }
+    }
+
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
     const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
     const discountAmount = parseFloat(discount) || 0;
@@ -2287,7 +2310,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     db.run(`
       INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, user_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    `, [saleDate || new Date().toISOString().slice(0, 10), invoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, userId || null]);
+    `, [saleDate || new Date().toISOString().slice(0, 10), normalizedInvoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, userId || null]);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -2344,7 +2367,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
 
     // Send email asynchronously (don't wait for it)
     sendInvoiceEmail(saleId, {
-      invoiceNo,
+      invoiceNo: normalizedInvoiceNo,
       saleDate: saleDate || new Date().toISOString().slice(0, 10),
       customerName,
       customerPhone,
@@ -2356,7 +2379,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
 
     // Send whatsapp asynchronously
     sendInvoiceWhatsapp(saleId, {
-      invoiceNo,
+      invoiceNo: normalizedInvoiceNo,
       saleDate: saleDate || new Date().toISOString().slice(0, 10),
       customerName,
       customerPhone,
@@ -2369,6 +2392,69 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     return { success: true, saleId };
   } catch (error) {
     console.error('Error saving sale:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('delete-sale', async (event, payload) => {
+  try {
+    const saleId = payload?.id;
+    if (!saleId) {
+      return { success: false, error: 'Missing sale ID' };
+    }
+
+    const saleStmt = db.prepare('SELECT id, TRIM(COALESCE(invoice_no, \"\")) AS invoice_no FROM sales WHERE id = ? LIMIT 1');
+    saleStmt.bind([saleId]);
+    let sale = null;
+    if (saleStmt.step()) {
+      sale = saleStmt.getAsObject();
+    }
+    saleStmt.free();
+
+    if (!sale) {
+      return { success: false, error: 'Sale not found' };
+    }
+
+    const normalizedInvoiceNo = String(sale.invoice_no || '').trim();
+
+    // Safety: if this invoice already has a posted return and this is the only sale row
+    // for that invoice number, prevent deletion to avoid stock/report mismatches.
+    if (normalizedInvoiceNo) {
+      const countSalesStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
+      countSalesStmt.bind([normalizedInvoiceNo]);
+      let sameInvoiceSalesCount = 0;
+      if (countSalesStmt.step()) {
+        sameInvoiceSalesCount = parseInt(countSalesStmt.getAsObject().cnt || 0);
+      }
+      countSalesStmt.free();
+
+      const countReturnsStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales_returns WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
+      countReturnsStmt.bind([normalizedInvoiceNo]);
+      let linkedReturnsCount = 0;
+      if (countReturnsStmt.step()) {
+        linkedReturnsCount = parseInt(countReturnsStmt.getAsObject().cnt || 0);
+      }
+      countReturnsStmt.free();
+
+      if (linkedReturnsCount > 0 && sameInvoiceSalesCount <= 1) {
+        return {
+          success: false,
+          error: `Cannot delete invoice ${normalizedInvoiceNo} because sales return records exist. Delete linked return entries first.`
+        };
+      }
+    }
+
+    db.run('DELETE FROM sale_items WHERE sale_id = ?', [saleId]);
+    db.run('DELETE FROM sales WHERE id = ?', [saleId]);
+    saveDatabase();
+
+    return {
+      success: true,
+      saleId,
+      invoiceNo: normalizedInvoiceNo
+    };
+  } catch (error) {
+    console.error('Error deleting sale:', error);
     return { success: false, error: error.message };
   }
 });

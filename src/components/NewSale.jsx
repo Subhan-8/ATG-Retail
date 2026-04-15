@@ -10,6 +10,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const canViewStock = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_stock');
   const canViewPurchaseRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_purchase_rate'); // or just admin
   const canPreview = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_print_preview');
+  const canDeleteRecords = currentUser?.role === 'admin' || currentUser?.permissions?.includes('delete_records');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
@@ -22,6 +23,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [paymentInvoiceNo, setPaymentInvoiceNo] = useState('');
   const [paymentGrandTotal, setPaymentGrandTotal] = useState(0);
   const [isPrintMode, setIsPrintMode] = useState(false);
+  const [isDeletingInvoice, setIsDeletingInvoice] = useState(false);
 
   // Image Modal State
   const [showImageModal, setShowImageModal] = useState(false);
@@ -61,6 +63,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const qtyRefs = useRef({});
   const rateRefs = useRef({});
   const editingOriginal = useRef({});
+  const paymentSubmitInProgress = useRef(false);
 
   // Load companies for autocomplete
   useEffect(() => {
@@ -842,7 +845,45 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     setPaymentModalOpen(true);
   };
 
+  const handleDeleteInvoice = async () => {
+    if (!saleToEdit?.id || isDeletingInvoice) return;
+
+    if (!canDeleteRecords) {
+      setMessage('You do not have permission to delete invoices');
+      return;
+    }
+
+    const invoiceLabel = saleToEdit.invoice_no || invoiceNo || `ID ${saleToEdit.id}`;
+    const confirmed = window.confirm(
+      `Delete invoice ${invoiceLabel}? This will permanently remove this sale and its line items.`
+    );
+    if (!confirmed) return;
+
+    setIsDeletingInvoice(true);
+    try {
+      const result = await ipcRenderer.invoke('delete-sale', { id: saleToEdit.id });
+      if (result?.success) {
+        setMessage(`Invoice ${invoiceLabel} deleted successfully`);
+        setTimeout(() => {
+          if (onExit) onExit();
+          if (onViewSalesList) onViewSalesList();
+        }, 150);
+      } else {
+        setMessage(result?.error || 'Failed to delete invoice');
+      }
+    } catch (error) {
+      console.error('Delete invoice failed:', error);
+      setMessage('Failed to delete invoice');
+    } finally {
+      setIsDeletingInvoice(false);
+    }
+  };
+
   const handlePaymentConfirm = async (paymentData) => {
+    if (paymentSubmitInProgress.current) return;
+    paymentSubmitInProgress.current = true;
+
+    try {
     // Construct payment string
     const paymentMethodStr = paymentData.payments.map(p => {
       const accStr = p.accNo ? ` (${p.accNo})` : '';
@@ -913,6 +954,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         setMessage(res?.error || 'Failed to save');
         setPaymentModalOpen(false);
       }
+    }
+    } catch (error) {
+      console.error('Payment confirmation failed:', error);
+      setMessage('Failed to save sale');
+      setPaymentModalOpen(false);
+    } finally {
+      paymentSubmitInProgress.current = false;
     }
   };
 
@@ -1181,6 +1229,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             {saleToEdit ? 'Cancel' : 'Reset'}
           </button>*/}
           <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={handleExit}>Exit</button>
+          {saleToEdit && canDeleteRecords && (
+            <button
+              type="button"
+              className="topbar-btn topbar-btn-danger"
+              onClick={handleDeleteInvoice}
+              disabled={isDeletingInvoice}
+            >
+              {isDeletingInvoice ? 'Deleting...' : 'Delete Invoice'}
+            </button>
+          )}
           {canPreview && <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>}
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onPrint}>🖨️ Print</button>
