@@ -1017,8 +1017,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       const result = await ipcRenderer.invoke('print-receipt', receiptHTML);
       if (result.mode === 'window') {
         setMessage('✓ Print dialog opened');
-      } else {
-        setMessage('✓ Receipt sent to thermal printer');
       }
     } catch (error) {
       console.error('Print error:', error);

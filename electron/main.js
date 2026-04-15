@@ -2165,7 +2165,6 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     });
     
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
-    await new Promise(resolve => setTimeout(resolve, 1000));
     
     // Print two copies for thermal printer
     for (let i = 0; i < 2; i++) {
@@ -2179,8 +2178,6 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
             resolve(success);
           });
         });
-        // small delay between copies
-        if (i === 0) await new Promise(r => setTimeout(r, 500));
     }
     
     setTimeout(() => {
