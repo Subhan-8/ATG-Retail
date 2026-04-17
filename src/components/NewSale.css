@@ -34,7 +34,7 @@
   font-size: 1rem;
   font-weight: 700;
   color: #111827;
-  display:flex;
+  display: flex;
   align-items: flex-end;
   justify-content: flex-end;
 }
@@ -603,8 +603,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.9rem;
-  color: #6b7280;
+  font-size: 1rem;
+  color: #000000;
 }
 
 .discount-input {
@@ -628,7 +628,8 @@
 }
 
 .discount-input::placeholder {
-  color: #d1d5db;
+  color: #000000;
+  font-size: 1rem;
 }
 
 /* Separate boxes: Stock and Purchase */

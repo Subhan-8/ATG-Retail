@@ -77,6 +77,16 @@ function Reports({ currentUser }) {
         } catch { return dt; }
     };
 
+    const reformatDateDisplay = (dateStr) => {
+        if (!dateStr || typeof dateStr !== 'string' || !dateStr.includes('-')) return dateStr;
+        const parts = dateStr.split('-');
+        if (parts.length === 3 && parts[0].length === 4) {
+            // It's YYYY-MM-DD, convert to DD-MM-YYYY
+            return `${parts[2]}-${parts[1]}-${parts[0]}`;
+        }
+        return dateStr;
+    };
+
     const handlePrint = () => {
         const content = printRef.current?.innerHTML;
         if (!content) return;
@@ -216,7 +226,7 @@ function Reports({ currentUser }) {
                         <div className="header" style={{ textAlign: 'center', marginBottom: '16px', borderBottom: '2px solid #1e40af', paddingBottom: '10px' }}>
                             <h1 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e40af' }}>Al-Touheed Garments</h1>
                             <div style={{ color: '#374151', marginTop: '4px' }}>
-                                Daily Report: <strong>{startDate === endDate ? startDate : `${startDate} to ${endDate}`}</strong>
+                                Daily Report: <strong>{startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</strong>
                             </div>
                         </div>
 
@@ -365,7 +375,7 @@ function Reports({ currentUser }) {
                                         {sale.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{sale.customer_name}</span>}
                                     </div>
                                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                        <span style={{ fontSize: '12px', color: '#6b7280' }}>{sale.sale_date} {fmtTime(sale.created_at)}</span>
+                                        <span style={{ fontSize: '12px', color: '#6b7280' }}>{reformatDateDisplay(sale.sale_date)} {fmtTime(sale.created_at)}</span>
                                         <span style={{
                                             padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
                                             background: (sale.payment_method && (
@@ -412,11 +422,12 @@ function Reports({ currentUser }) {
                                         <tr style={{ background: '#eff6ff', borderTop: '2px solid #bfdbfe' }}>
                                             <td colSpan="2" style={{ padding: '6px 10px', fontWeight: 'bold' }}>
                                                 Totals — {sale.total_quantity} items
+                                                {sale.misc_charges > 0 && <span style={{ color: '#059669', marginLeft: '8px' }}> — Misc: {fmt(sale.misc_charges)}</span>}
                                                 {sale.discount > 0 && <span style={{ color: '#ef4444', marginLeft: '8px' }}> — Discount: {fmt(sale.discount)}</span>}
                                             </td>
                                             <td></td>
                                             <td></td>
-                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#1e40af' }}>{fmt(sale.total_amount - (sale.discount || 0))}</td>
+                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#1e40af' }}>{fmt(sale.total_amount + (sale.misc_charges || 0) - (sale.discount || 0))}</td>
                                             <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#10b981' }}>{fmt(sale.profit)}</td>
                                         </tr>
                                     </tbody>
@@ -437,7 +448,7 @@ function Reports({ currentUser }) {
                                                 <strong style={{ fontSize: '14px', color: '#991b1b' }}>Return — Inv #{ret.invoice_no || ret.id}</strong>
                                                 {ret.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{ret.customer_name}</span>}
                                             </div>
-                                            <span style={{ fontSize: '12px', color: '#6b7280' }}>{ret.return_date} {fmtTime(ret.created_at)}</span>
+                                            <span style={{ fontSize: '12px', color: '#6b7280' }}>{reformatDateDisplay(ret.return_date)} {fmtTime(ret.created_at)}</span>
                                         </div>
                                         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                                             <thead>
@@ -502,7 +513,7 @@ function Reports({ currentUser }) {
                     <div ref={printRef} style={{ padding: '20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
                         <div className="header" style={{ textAlign: 'center', marginBottom: '20px', borderBottom: '2px solid #ccc', paddingBottom: '10px' }}>
                             <h2 style={{ fontSize: '18px', margin: '0 0 5px 0' }}>Invoice Summary</h2>
-                            <div style={{ color: '#555' }}>Date: {startDate === endDate ? startDate : `${startDate} to ${endDate}`}</div>
+                            <div style={{ color: '#555' }}>Date: {startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</div>
                         </div>
 
                         <div style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '15px', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -564,7 +575,7 @@ function Reports({ currentUser }) {
                             <tbody>
                                 {(salesReport.daily || []).map((day, idx) => (
                                     <tr key={idx}>
-                                        <td>{day.sale_date}</td>
+                                        <td>{reformatDateDisplay(day.sale_date)}</td>
                                         <td>{day.invoices}</td>
                                         <td>{fmt(day.sales)}</td>
                                         <td>{fmt(day.sales / day.invoices)}</td>
@@ -675,7 +686,7 @@ function Reports({ currentUser }) {
                     <div ref={dateSummaryPrintRef}>
                         <h1 style={{ fontSize: '20px', fontWeight: 800, marginBottom: 2 }}>Al-Touheed Garments</h1>
                         <div className="subtitle" style={{ color: '#6b7280', marginBottom: 16, fontSize: '13px' }}>
-                            Date Summary Report &mdash; {startDate} to {endDate}
+                            Date Summary Report &mdash; {reformatDateDisplay(startDate)} to {reformatDateDisplay(endDate)}
                         </div>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
                             <thead>
@@ -691,7 +702,7 @@ function Reports({ currentUser }) {
                             <tbody>
                                 {dateSummary.rows.map((row, i) => (
                                     <tr key={row.day} style={{ background: i % 2 === 0 ? '#fff' : '#f8fafc' }}>
-                                        <td style={{ padding: '8px 14px', fontWeight: 600 }}>{row.day}</td>
+                                        <td style={{ padding: '8px 14px', fontWeight: 600 }}>{reformatDateDisplay(row.day)}</td>
                                         <td style={{ padding: '8px 14px', textAlign: 'right', color: '#15803d', fontWeight: 700 }}>{fmt(row.totalSales)}</td>
                                         <td style={{ padding: '8px 14px', textAlign: 'right', color: row.returnAmount > 0 ? '#dc2626' : '#9ca3af', fontWeight: 600 }}>
                                             {row.returnAmount > 0 ? fmt(row.returnAmount) : '—'}

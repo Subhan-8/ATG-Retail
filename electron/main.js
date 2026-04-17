@@ -179,6 +179,16 @@ async function initDatabase() {
     db.run('ALTER TABLE purchases ADD COLUMN is_posted INTEGER DEFAULT 0;');
   }
 
+  // Add discount and misc_charges columns to purchases if missing
+  const purchaseHasDiscount = Array.isArray(purchaseColumns) && purchaseColumns.length > 0 && purchaseColumns[0].values.some((row) => row[1] === 'discount');
+  if (!purchaseHasDiscount) {
+    db.run('ALTER TABLE purchases ADD COLUMN discount REAL DEFAULT 0;');
+  }
+  const purchaseHasMisc = Array.isArray(purchaseColumns) && purchaseColumns.length > 0 && purchaseColumns[0].values.some((row) => row[1] === 'misc_charges');
+  if (!purchaseHasMisc) {
+    db.run('ALTER TABLE purchases ADD COLUMN misc_charges REAL DEFAULT 0;');
+  }
+
   // Create purchase_items table
   db.run(`
     CREATE TABLE IF NOT EXISTS purchase_items (
@@ -357,6 +367,12 @@ async function initDatabase() {
   const salesHasDiscount = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'discount');
   if (!salesHasDiscount) {
     db.run('ALTER TABLE sales ADD COLUMN discount REAL DEFAULT 0;');
+  }
+
+  // Add misc_charges column to sales if missing
+  const salesHasMisc = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'misc_charges');
+  if (!salesHasMisc) {
+    db.run('ALTER TABLE sales ADD COLUMN misc_charges REAL DEFAULT 0;');
   }
 
   // Add customer_phone column to sales if missing
@@ -1144,10 +1160,13 @@ ipcMain.handle('get-product-photo', async (event, productId) => {
 // Purchase Handlers
 ipcMain.handle('save-purchase', async (event, purchaseData) => {
   try {
-    const { id, date, invoiceNo, supplier, items, notes } = purchaseData;
+    const { id, date, invoiceNo, supplier, items, notes, discount, miscCharges } = purchaseData;
 
     // Calculate total
-    const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
+    const itemsTotal = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
+    const parsedDiscount = parseFloat(discount) || 0;
+    const parsedMisc = parseFloat(miscCharges) || 0;
+    const totalAmount = itemsTotal + parsedMisc - parsedDiscount;
 
     let purchaseId = id;
 
@@ -1155,18 +1174,18 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
       // Update existing purchase
       db.run(`
         UPDATE purchases 
-        SET purchase_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?
+        SET purchase_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?, discount = ?, misc_charges = ?
         WHERE id = ?
-      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', purchaseId]);
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', parsedDiscount, parsedMisc, purchaseId]);
 
       // Remove old items
       db.run('DELETE FROM purchase_items WHERE purchase_id = ?', [purchaseId]);
     } else {
       // Insert new purchase
       db.run(`
-        INSERT INTO purchases (purchase_date, invoice_no, supplier_name, total_amount, notes, created_at)
-        VALUES (?, ?, ?, ?, ?, datetime('now'))
-      `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+        INSERT INTO purchases (purchase_date, invoice_no, supplier_name, total_amount, notes, created_at, discount, misc_charges)
+        VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?)
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', parsedDiscount, parsedMisc]);
 
       // Get the last inserted ID
       const idResult = db.exec('SELECT last_insert_rowid() as id');
@@ -2275,7 +2294,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
       db.exec("ALTER TABLE sales ADD COLUMN user_id INTEGER");
     } catch (e) { /* Column likely exists */ }
 
-    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, userId } = saleData;
+    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges, userId } = saleData;
     if (!Array.isArray(items) || items.length === 0) {
       return { success: false, error: 'No items to save' };
     }
@@ -2306,11 +2325,12 @@ ipcMain.handle('save-sale', async (event, saleData) => {
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
     const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
     const discountAmount = parseFloat(discount) || 0;
+    const miscAmount = parseFloat(miscCharges) || 0;
 
     db.run(`
-      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, user_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    `, [saleDate || new Date().toISOString().slice(0, 10), normalizedInvoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, userId || null]);
+      INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, misc_charges, user_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    `, [saleDate || new Date().toISOString().slice(0, 10), normalizedInvoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, miscAmount, userId || null]);
 
     const idRes = db.exec('SELECT last_insert_rowid() as id');
     const saleId = idRes[0].values[0][0];
@@ -2554,7 +2574,7 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
 
 ipcMain.handle('update-sale', async (event, saleData) => {
   try {
-    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount } = saleData;
+    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges } = saleData;
 
     if (!id) return { success: false, error: 'Missing sale ID' };
     if (!Array.isArray(items) || items.length === 0) {
@@ -2564,13 +2584,14 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
     const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
     const discountAmount = parseFloat(discount) || 0;
+    const miscAmount = parseFloat(miscCharges) || 0;
 
     // Update sale record
     db.run(`
       UPDATE sales 
-      SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, total_quantity = ?, payment_method = ?, notes = ?, discount = ?, updated_at = datetime('now', 'localtime')
+      SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, total_quantity = ?, payment_method = ?, notes = ?, discount = ?, misc_charges = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
-      `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, id]);
+      `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, miscAmount, id]);
 
     // Delete existing items
     db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
@@ -3077,7 +3098,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
 
     // Fetch all sales in range
     const salesStmt = db.prepare(`
-      SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount
+      SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount, misc_charges
       FROM sales
       WHERE date(sale_date) BETWEEN ? AND ?
       ORDER BY sale_date ASC, created_at ASC
@@ -3121,7 +3142,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
       // Fallback: old plain-text format with no amounts
       if (digital === 0 && sale.payment_method) {
         const pm = sale.payment_method.toLowerCase();
-        const netAmt = (sale.total_amount || 0) - (sale.discount || 0);
+        const netAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
         if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
             digital = netAmt;
             breakdown[sale.payment_method] = netAmt;
@@ -3129,10 +3150,10 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
       }
 
       // Cash retained = what the customer owed minus what was paid digitally
-      const billAmt = (sale.total_amount || 0) - (sale.discount || 0);
+      const billAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
       const cash = Math.max(0, billAmt - digital);
 
-      const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0);
+      const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0) + (sale.misc_charges || 0) - (sale.discount || 0);
       return { ...sale, items, cash, digital, profit: totalProfit, breakdown };
     });
 
@@ -3172,7 +3193,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
     });
 
     // Summary totals
-    const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) - (i.discount || 0)), 0);
+    const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) + (i.misc_charges || 0) - (i.discount || 0)), 0);
     const totalSoldItems = enrichedSales.reduce((s, i) => s + (i.total_quantity || 0), 0);
     const totalReturns = enrichedReturns.reduce((s, i) => s + (i.total_amount || 0), 0);
     const totalReturnedItems = enrichedReturns.reduce((s, i) => s + (i.items.reduce((sum, item) => sum + (item.quantity || 0), 0)), 0);
@@ -3231,7 +3252,8 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
             COUNT(id) as total_invoices,
             SUM(total_amount) as total_sales,
             SUM(total_quantity) as total_items,
-            SUM(discount) as total_discount
+            SUM(discount) as total_discount,
+            SUM(misc_charges) as total_misc_charges
         FROM sales 
         WHERE date(sale_date) BETWEEN ? AND ?
     `);
@@ -3258,7 +3280,8 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
             sale_date,
             COUNT(id) as invoices,
             SUM(total_amount) as sales,
-            SUM(discount) as discount
+            SUM(discount) as discount,
+            SUM(misc_charges) as misc_charges
         FROM sales
         WHERE date(sale_date) BETWEEN ? AND ?
         GROUP BY sale_date
@@ -3273,8 +3296,11 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
 
     return {
       ...totals,
-      total_profit: profitRes?.total_profit || 0,
-      daily
+      total_profit: (profitRes?.total_profit || 0) + (totals.total_misc_charges || 0) - (totals.total_discount || 0),
+      daily: daily.map(d => ({
+        ...d,
+        net_profit: (d.profit || 0) + (d.misc_charges || 0) - (d.discount || 0) // Optional: if we want to add net_profit to daily breakdown
+      }))
     };
   } catch (err) {
     console.error('Error getting sales report:', err);
@@ -3397,7 +3423,7 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
             SELECT 
                 COUNT(id) as invoice_count,
                 SUM(total_quantity) as item_count,
-                SUM(total_amount) as total_sales
+                SUM(total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as total_sales
             FROM sales
             WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
         `);
@@ -3428,6 +3454,7 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
                 total_quantity, 
                 total_amount,
                 discount,
+                misc_charges,
                 payment_method
             FROM sales 
             WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
@@ -3514,11 +3541,12 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
     // Fetch all sales in range grouped by date
     const salesStmt = db.prepare(`
       SELECT date(sale_date) as day,
-             SUM(total_amount - COALESCE(discount,0)) as total_sales,
+             SUM(total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as total_sales,
              SUM(total_quantity) as total_items,
              payment_method,
              total_amount,
-             discount
+             discount,
+             misc_charges
       FROM sales
       WHERE date(sale_date) BETWEEN ? AND ?
       GROUP BY date(sale_date), id
@@ -3585,7 +3613,7 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
         // Fallback old format
         if (digital === 0) {
           const pm = s.payment_method.toLowerCase();
-          const bill = (parseFloat(s.total_amount) || 0) - (parseFloat(s.discount) || 0);
+          const bill = (parseFloat(s.total_amount) || 0) + (parseFloat(s.misc_charges) || 0) - (parseFloat(s.discount) || 0);
           if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
             digital = bill;
           }

@@ -10,19 +10,22 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
     const d = String(today.getDate()).padStart(2, '0');
     const m = String(today.getMonth() + 1).padStart(2, '0');
     const y = today.getFullYear();
-    return `${d}/${m}/${y}`;
+    return `${d}-${m}-${y}`;
   };
 
   const [date, setDate] = useState(getTodayDate());
   const [invoiceNo, setInvoiceNo] = useState('');
   const [supplier, setSupplier] = useState('');
   const [notes, setNotes] = useState('');
+  const [discount, setDiscount] = useState('');
+  const [miscCharges, setMiscCharges] = useState('');
   const [items, setItems] = useState([
     { id: 1, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }
   ]);
   const [products, setProducts] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [isAdjustmentsOpen, setIsAdjustmentsOpen] = useState(false);
 
   // Password Modal State
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -55,6 +58,8 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
       setSupplier(purchaseToEdit.supplier || purchaseToEdit.supplier_name);
       setInvoiceNo(purchaseToEdit.invoice_no || '');
       setNotes(purchaseToEdit.notes || '');
+      setDiscount(purchaseToEdit.discount || '');
+      setMiscCharges(purchaseToEdit.misc_charges || '');
 
       const loadItems = async () => {
         try {
@@ -153,7 +158,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
     }
   };
 
-  // Date slash formatting
+  // Date hyphen formatting
   const handleDateChange = (e) => {
     let val = e.target.value;
     // Allow user to delete back
@@ -162,11 +167,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
       return;
     }
 
-    // Auto-insert slash
-    val = val.replace(/[^0-9/]/g, '');
-    if (val.length === 2 && !val.includes('/')) val += '/';
-    if (val.length === 5 && val.split('/').length === 2) val += '/';
-    // Limit length to DD/MM/YYYY (10 chars)
+    // Auto-insert hyphen
+    val = val.replace(/[^0-9-]/g, '');
+    if (val.length === 2 && !val.includes('-')) val += '-';
+    if (val.length === 5 && val.split('-').length === 2) val += '-';
+    // Limit length to DD-MM-YYYY (10 chars)
     if (val.length <= 10) setDate(val);
   };
 
@@ -519,10 +524,11 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
         parseFloat(item.rate) > 0
       );
 
-      // Convert Date from DD/MM/YYYY to YYYY-MM-DD
+      // Convert Date from DD-MM-YYYY to YYYY-MM-DD
       let formattedDate = date;
-      if (date && date.includes('/')) {
-        const [d, m, y] = date.split('/');
+      if (date && (date.includes('-') || date.includes('/'))) {
+        const separator = date.includes('-') ? '-' : '/';
+        const [d, m, y] = date.split(separator);
         formattedDate = `${y}-${m}-${d}`;
       }
 
@@ -538,7 +544,9 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
           description: item.description.trim(),
           quantity: parseFloat(item.quantity),
           rate: parseFloat(item.rate)
-        }))
+        })),
+        discount: parseFloat(discount) || 0,
+        miscCharges: parseFloat(miscCharges) || 0
       };
 
       const result = await ipcRenderer.invoke('save-purchase', purchaseData);
@@ -569,6 +577,8 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
     setInvoiceNo('');
     setSupplier('');
     setNotes('');
+    setDiscount('');
+    setMiscCharges('');
     setItems([{ id: 1, itemNo: '', description: '', quantity: '', rate: '', amount: 0 }]);
   };
 
@@ -625,7 +635,7 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
                 value={date}
                 onChange={handleDateChange}
                 onKeyDown={(e) => handleHeaderKeyDown(e, 'date')}
-                placeholder="DD/MM/YYYY"
+                placeholder="DD-MM-YYYY"
                 className="form-input center-text"
                 required
               />
@@ -690,98 +700,201 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
                 </tr>
               </thead>
               <tbody>
-              {items.map((item, index) => {
+                {items.map((item, index) => {
                   const groupColor = getGroupColor(item.productId, items);
                   const rowStyle = groupColor ? {
                     border: `4px solid ${groupColor}`,
                     backgroundColor: `${groupColor}18`,
                   } : {};
                   return (
-                  <tr key={item.id} style={rowStyle}>
-                    <td style={{ textAlign: 'center', color: '#1e1e2d', fontWeight: '700', fontSize: '1rem' }}>
-                      {item.description || item.itemNo ? index + 1 : ''}
-                    </td>
-                    <td>
-                      <input
-                        ref={(el) => (itemNoRefs.current[item.id] = el)}
-                        type="text"
-                        value={item.itemNo || ''}
-                        onChange={(e) => updateItem(item.id, 'itemNo', e.target.value)}
-                        onBlur={(e) => handleItemNoBlur(item.id, e.target.value)}
-                        onKeyDown={(e) => handleItemKeyDown(e, index)}
-                        placeholder="Scan/Type"
-                        className="form-input center-text fast-entry"
-                        autoFocus={index > 0 && !item.description}
-                        style={groupColor ? { color: groupColor, fontWeight: '800' } : {}}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        value={item.description}
-                        onChange={(e) => updateItem(item.id, 'description', e.target.value)}
-                        placeholder="Item Name"
-                        className="form-input"
-                        tabIndex="-1"
-                      />
-                    </td>
-                    <td>
-                      <input
-                        ref={(el) => (quantityRefs.current[item.id] = el)}
-                        type="text"
-                        inputMode="numeric"
-                        value={item.quantity}
-                        onChange={(e) => updateItem(item.id, 'quantity', e.target.value.replace(/[^\d.]/g, ''))}
-                        onKeyDown={(e) => handleItemKeyDown(e, index)}
-                        onWheel={(e) => e.target.blur()}
-                        placeholder="1"
-                        className="form-input center-text"
-                      />
-                    </td>
-                    <td>
-                      <input
-                        ref={(el) => (rateRefs.current[item.id] = el)}
-                        type="text"
-                        inputMode="numeric"
-                        value={item.rate}
-                        onChange={(e) => updateItem(item.id, 'rate', e.target.value.replace(/[^\d.]/g, ''))}
-                        onKeyDown={(e) => handleItemKeyDown(e, index)}
-                        onWheel={(e) => e.target.blur()}
-                        placeholder="0"
-                        className="form-input center-text highlight-rate"
-                      />
-                    </td>
-                    <td className="amount-cell">
-                      {item.amount > 0 ? item.amount.toFixed(2) : '-'}
-                    </td>
-                    <td className="action-cell">
-                      {item.description || item.itemNo ? (
-                        <button
-                          type="button"
-                          onClick={() => removeItem(item.id)}
-                          className="btn-remove"
-                          disabled={items.length === 1}
-                          title="Remove"
-                        >
-                          ✕
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
+                    <tr key={item.id} style={rowStyle}>
+                      <td style={{ textAlign: 'center', color: '#1e1e2d', fontWeight: '700', fontSize: '1rem' }}>
+                        {item.description || item.itemNo ? index + 1 : ''}
+                      </td>
+                      <td>
+                        <input
+                          ref={(el) => (itemNoRefs.current[item.id] = el)}
+                          type="text"
+                          value={item.itemNo || ''}
+                          onChange={(e) => updateItem(item.id, 'itemNo', e.target.value)}
+                          onBlur={(e) => handleItemNoBlur(item.id, e.target.value)}
+                          onKeyDown={(e) => handleItemKeyDown(e, index)}
+                          placeholder="Scan/Type"
+                          className="form-input center-text fast-entry"
+                          autoFocus={index > 0 && !item.description}
+                          style={groupColor ? { color: groupColor, fontWeight: '800' } : {}}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          value={item.description}
+                          onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                          placeholder="Item Name"
+                          className="form-input"
+                          tabIndex="-1"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          ref={(el) => (quantityRefs.current[item.id] = el)}
+                          type="text"
+                          inputMode="numeric"
+                          value={item.quantity}
+                          onChange={(e) => updateItem(item.id, 'quantity', e.target.value.replace(/[^\d.]/g, ''))}
+                          onKeyDown={(e) => handleItemKeyDown(e, index)}
+                          onWheel={(e) => e.target.blur()}
+                          placeholder="1"
+                          className="form-input center-text"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          ref={(el) => (rateRefs.current[item.id] = el)}
+                          type="text"
+                          inputMode="numeric"
+                          value={item.rate}
+                          onChange={(e) => updateItem(item.id, 'rate', e.target.value.replace(/[^\d.]/g, ''))}
+                          onKeyDown={(e) => handleItemKeyDown(e, index)}
+                          onWheel={(e) => e.target.blur()}
+                          placeholder="0"
+                          className="form-input center-text highlight-rate"
+                        />
+                      </td>
+                      <td className="amount-cell">
+                        {item.amount > 0 ? item.amount.toFixed(2) : '-'}
+                      </td>
+                      <td className="action-cell">
+                        {item.description || item.itemNo ? (
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            className="btn-remove"
+                            disabled={items.length === 1}
+                            title="Remove"
+                          >
+                            ✕
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
                   );
                 })}
 
               </tbody>
               <tfoot>
-                <tr>
-                  <td colSpan="2" className="total-label">Total:</td>
+                <tr className="subtotal-row">
+                  <td colSpan="2" className="total-label">Total Qty:</td>
                   <td className="center-text" style={{ fontWeight: 'bold' }}>{calculateTotalQty()}</td>
-                  <td className="total-label">Amount:</td>
+                  <td className="total-label">Subtotal:</td>
                   <td className="total-amount">{calculateTotal().toFixed(2)}</td>
                   <td></td>
                 </tr>
               </tfoot>
             </table>
+
+            {/* Compact Professional Summary Section on Right */}
+            <div className="purchase-summary-container" style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              marginTop: '10px'
+            }}>
+              <div style={{
+                width: '260px',
+                background: '#f8fafc',
+                padding: '12px',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+              }}>
+                {/* Toggle Adjustments Button */}
+                <button
+                  onClick={() => setIsAdjustmentsOpen(!isAdjustmentsOpen)}
+                  style={{
+                    width: '100%',
+                    background: 'none',
+                    border: 'none',
+                    color: '#64748b',
+                    fontSize: '0.8rem',
+                    textAlign: 'left',
+                    padding: '0 0 8px 0',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <span style={{ fontWeight: '600' }}>
+                    Additional Adjustments {isAdjustmentsOpen ? '▼' : '▶'}
+                  </span>
+                  {(parseFloat(miscCharges) || parseFloat(discount)) ? (
+                    <span style={{
+                      fontSize: '0.7rem',
+                      background: '#dcfce7',
+                      color: '#000000ff',
+                      padding: '1px 6px',
+                      borderRadius: '10px'
+                    }}>Active</span>
+                  ) : null}
+                </button>
+
+                {isAdjustmentsOpen && (
+                  <div style={{ paddingBottom: '10px', animation: 'fadeIn 0.2s ease-in' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <span style={{ fontSize: '1rem', color: '#000000ff' }}>Misc Charges (+):</span>
+                      <input
+                        type="number"
+                        value={miscCharges}
+                        onChange={(e) => setMiscCharges(e.target.value)}
+                        placeholder="0"
+                        style={{
+                          width: '90px',
+                          textAlign: 'right',
+                          padding: '4px 8px',
+                          borderRadius: '4px',
+                          border: '1px solid #cbd5e1',
+                          fontWeight: '600',
+                          fontSize: '1rem',
+                          color: '#059669'
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '1rem', color: '#000000ff' }}>Discount (-):</span>
+                      <input
+                        type="number"
+                        value={discount}
+                        onChange={(e) => setDiscount(e.target.value)}
+                        placeholder="0"
+                        style={{
+                          width: '90px',
+                          textAlign: 'right',
+                          padding: '4px 8px',
+                          borderRadius: '4px',
+                          border: '1px solid #cbd5e1',
+                          fontWeight: '600',
+                          fontSize: '1rem',
+                          color: '#ef4444'
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingTop: isAdjustmentsOpen ? '8px' : '0',
+                  borderTop: isAdjustmentsOpen ? '1px solid #cbd5e1' : 'none'
+                }}>
+                  <strong style={{ fontSize: '0.95rem', color: '#1e293b' }}>Grand Total:</strong>
+                  <strong style={{ fontSize: '1.2rem', color: '#0f172a' }}>
+                    PKR {((calculateTotal() + (parseFloat(miscCharges) || 0)) - (parseFloat(discount) || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </div>

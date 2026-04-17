@@ -98,8 +98,8 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
             <tbody>
               {filtered.map((s, idx) => {
                 const totalQty = s.total_quantity || 0;
-                // Show updated_at if exists (edited), otherwise created_at (original)
-                const displayDateTime = s.updated_at || s.created_at || s.sale_date;
+                // Show created_at (original) to correctly sort and display invoices based on when they were actually created
+                const displayDateTime = s.created_at || s.sale_date;
                 const saleDateTime = new Date(displayDateTime);
                 return (
                   <tr
@@ -110,15 +110,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
                   >
                     <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
                     <td>
-                      {saleDateTime.toLocaleString('en-GB', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                        hour12: true
-                      }).toUpperCase()}
+                      {`${String(saleDateTime.getDate()).padStart(2, '0')}-${String(saleDateTime.getMonth() + 1).padStart(2, '0')}-${saleDateTime.getFullYear()}, ${saleDateTime.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase()}`}
                     </td>
                     <td className="center-text">{totalQty}</td>
                     <td className="right-text">PKR {Math.round(s.total_amount || 0).toLocaleString()}</td>

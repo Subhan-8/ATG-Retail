@@ -51,6 +51,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [resetKey, setResetKey] = useState(0); // Key to force input recreation
   const [lastItemImage, setLastItemImage] = useState(null); // Track last item's image for display
   const [discount, setDiscount] = useState(0); // Discount in rupees
+  const [miscCharges, setMiscCharges] = useState(0); // Misc charges
   const [isEditMode, setIsEditMode] = useState(false); // Track if currently in edit mode
   const [companies, setCompanies] = useState([]); // Available companies for autocomplete
   const [showSuggestions, setShowSuggestions] = useState(false); // Show/hide autocomplete dropdown
@@ -74,8 +75,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     if (saleToEdit) {
       setIsEditMode(true);
       setInvoiceNo(saleToEdit.invoice_no);
-      // Show updated_at if exists (edited), otherwise created_at (original)
-      const displayDate = saleToEdit.updated_at || saleToEdit.created_at || saleToEdit.sale_date;
+      // Show created_at (original) to ensure the invoice retains its exact timestamp instead of shifting to today upon printing/saving
+      const displayDate = saleToEdit.created_at || saleToEdit.sale_date;
       setSaleDate(new Date(displayDate));
       setCustomerName(saleToEdit.customer_name || '');
       setCustomerPhone(saleToEdit.customer_phone || '');
@@ -138,9 +139,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         setReceivedPayments(payments);
       }
 
-      // Load discount if exists
+      // Load discount and misc charges if exists
       if (saleToEdit.discount !== undefined && saleToEdit.discount !== null) {
         setDiscount(saleToEdit.discount);
+      }
+      if (saleToEdit.misc_charges !== undefined && saleToEdit.misc_charges !== null) {
+        setMiscCharges(saleToEdit.misc_charges);
       }
     } else {
       const loadInvoice = async () => {
@@ -185,12 +189,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [editLoadComplete, setEditLoadComplete] = React.useState(false);
   const isDirty = useMemo(() => {
     if (!saleToEdit) {
-      return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0;
+      return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0 || parseFloat(miscCharges) !== 0;
     }
     // In edit mode, only flag as dirty once the original sale has been loaded
     if (!editLoadComplete) return false;
     return true; // If user explicitly modifies anything after initial load
-  }, [items, customerName, customerPhone, discount, saleToEdit, editLoadComplete]);
+  }, [items, customerName, customerPhone, discount, miscCharges, saleToEdit, editLoadComplete]);
 
   const handleExit = () => {
     if (isDirty) {
@@ -207,9 +211,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     const sub = items.reduce((s, it) => s + it.quantity * it.sale_rate, 0);
     const totalQty = items.reduce((s, it) => s + it.quantity, 0);
     const discountAmount = parseFloat(discount) || 0;
-    const grand = Math.max(0, sub - discountAmount); // Ensure grand total doesn't go negative
-    return { subTotal: sub, grandTotal: grand, totalQty, discount: discountAmount };
-  }, [items, discount]);
+    const miscAmount = parseFloat(miscCharges) || 0;
+    const grand = Math.max(0, sub + miscAmount - discountAmount); // Ensure grand total doesn't go negative
+    return { subTotal: sub, grandTotal: grand, totalQty, discount: discountAmount, miscCharges: miscAmount };
+  }, [items, discount, miscCharges]);
 
 
   // Count how many of a given item_code are already in the current sale session
@@ -884,77 +889,80 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     paymentSubmitInProgress.current = true;
 
     try {
-    // Construct payment string
-    const paymentMethodStr = paymentData.payments.map(p => {
-      const accStr = p.accNo ? ` (${p.accNo})` : '';
-      return `${p.method}${accStr}: ${p.amount}`;
-    }).join(', ');
+      // Construct payment string
+      const paymentMethodStr = paymentData.payments.map(p => {
+        const accStr = p.accNo ? ` (${p.accNo})` : '';
+        return `${p.method}${accStr}: ${p.amount}`;
+      }).join(', ');
 
-    // Use LOCAL date to avoid UTC off-by-one at midnight (e.g. 00:20 PKT = 19:20 UTC prev day)
-    const localSaleDate = new Date(saleDate.getTime() - saleDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      // Use LOCAL date to avoid UTC off-by-one at midnight (e.g. 00:20 PKT = 19:20 UTC prev day)
+      const localSaleDate = new Date(saleDate.getTime() - saleDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-    const payload = {
-      saleDate: localSaleDate,
-      invoiceNo,
-      customerName,
-      customerPhone,
-      items,
-      paymentMethod: paymentMethodStr,
-      discount: parseFloat(discount) || 0,
-      userId: currentUser?.id // Track who made the sale
-    };
+      const payload = {
+        saleDate: localSaleDate,
+        invoiceNo,
+        customerName,
+        customerPhone,
+        items,
+        paymentMethod: paymentMethodStr,
+        discount: parseFloat(discount) || 0,
+        miscCharges: parseFloat(miscCharges) || 0,
+        userId: currentUser?.id // Track who made the sale
+      };
 
-    // Check if editing or creating new
-    if (isEditMode && saleToEdit) {
-      payload.id = saleToEdit.id;
-      const res = await ipcRenderer.invoke('update-sale', payload);
-      if (res?.success !== false) {
-        setPaymentModalOpen(false);
-        if (isPrintMode) {
-          // Print after save
-          printReceipt(paymentData);
-        }
-        setMessage('Sale updated successfully!');
-        // Go to new sale after saving edit
-        setIsEditMode(false);
-        setTimeout(() => {
-          resetFormState();
-        }, 500);
-      } else {
-        setMessage(res?.error || 'Failed to update sale');
-        setPaymentModalOpen(false);
-      }
-    } else {
-      const res = await ipcRenderer.invoke('save-sale', payload);
-      if (res?.success) {
-        setPaymentModalOpen(false);
-        if (isPrintMode) {
-          // Print after save
-          printReceipt(paymentData);
-          // Reset form after print
+      // Check if editing or creating new
+      if (isEditMode && saleToEdit) {
+        payload.id = saleToEdit.id;
+        const res = await ipcRenderer.invoke('update-sale', payload);
+        if (res?.success !== false) {
+          setPaymentModalOpen(false);
+          if (isPrintMode) {
+            // Print after save
+            printReceipt(paymentData);
+          }
+          setMessage('Sale updated successfully!');
+          // Go to new sale after saving edit
+          setIsEditMode(false);
           setTimeout(() => {
+            resetFormState();
+          }, 500);
+        } else {
+          setMessage(res?.error || 'Failed to update sale');
+          setPaymentModalOpen(false);
+        }
+      } else {
+        const res = await ipcRenderer.invoke('save-sale', payload);
+        if (res?.success) {
+          setPaymentModalOpen(false);
+          if (isPrintMode) {
+            // Print after save
+            printReceipt(paymentData);
+            // Reset form after print
+            setTimeout(() => {
+              setItems([]);
+              setCustomerName('');
+              setCustomerPhone('');
+              setLastItemImage(null);
+              setDiscount(0);
+              setMiscCharges(0);
+            }, 500);
+          } else {
+            setMessage('Sale saved successfully');
             setItems([]);
             setCustomerName('');
             setCustomerPhone('');
             setLastItemImage(null);
             setDiscount(0);
-          }, 500);
+            setMiscCharges(0);
+          }
+          const next = await ipcRenderer.invoke('get-next-sale-invoice');
+          setInvoiceNo(next);
+          inputRef.current?.focus();
         } else {
-          setMessage('Sale saved successfully');
-          setItems([]);
-          setCustomerName('');
-          setCustomerPhone('');
-          setLastItemImage(null);
-          setDiscount(0);
+          setMessage(res?.error || 'Failed to save');
+          setPaymentModalOpen(false);
         }
-        const next = await ipcRenderer.invoke('get-next-sale-invoice');
-        setInvoiceNo(next);
-        inputRef.current?.focus();
-      } else {
-        setMessage(res?.error || 'Failed to save');
-        setPaymentModalOpen(false);
       }
-    }
     } catch (error) {
       console.error('Payment confirmation failed:', error);
       setMessage('Failed to save sale');
@@ -1095,6 +1103,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     setCustomerDetailsOpen(false);
     setLastItemImage(null);
     setDiscount(0);
+    setMiscCharges(0);
     editingOriginal.current = {};
 
     // Increment reset key to force input recreation
@@ -1206,16 +1215,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         <div className="topbar-left">
           <span className="topbar-inv">Invoice: <strong>{invoiceNo}</strong></span>
           <span className="topbar-dt">
-            {saleDate.toLocaleString('en-GB', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
+            {`${String(saleDate.getDate()).padStart(2, '0')}-${String(saleDate.getMonth() + 1).padStart(2, '0')}-${saleDate.getFullYear()}, ${saleDate.toLocaleString('en-GB', {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
               hour12: true
-            }).toUpperCase()}
+            }).toUpperCase()}`}
           </span>
+          {saleToEdit?.updated_at && saleToEdit.updated_at !== saleToEdit.created_at && (
+            <span className="topbar-dt" style={{ marginLeft: '15px', color: '#dc2626', fontWeight: 'bold' }}>
+              (Updated: {`${String(new Date(saleToEdit.updated_at).getDate()).padStart(2, '0')}-${String(new Date(saleToEdit.updated_at).getMonth() + 1).padStart(2, '0')}-${new Date(saleToEdit.updated_at).getFullYear()}, ${new Date(saleToEdit.updated_at).toLocaleString('en-GB', {
+                hour: '2-digit', minute: '2-digit', hour12: true
+              }).toUpperCase()}`})
+            </span>
+          )}
           <span className="topbar-title">New Sale</span>
         </div>
         <div className="topbar-right">
@@ -1519,14 +1532,24 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           <span>{Math.round(totals.subTotal).toLocaleString()}</span>
         </div>
         <div className="footer-discount">
-          <span>Discount</span>
+          <span>Misc (+)</span>
+          <input
+            type="number"
+            className="discount-input"
+            value={miscCharges}
+            onChange={(e) => setMiscCharges(e.target.value)}
+            placeholder="+"
+            style={{ color: '#059669', borderBottomColor: '#059669' }}
+          />
+        </div>
+        <div className="footer-discount">
+          <span>Discount (-)</span>
           <input
             type="number"
             className="discount-input"
             value={discount}
             onChange={(e) => setDiscount(e.target.value)}
-            placeholder="0"
-            min="0"
+            placeholder="-"
           />
         </div>
         <div className="footer-total-qty">
