@@ -4,7 +4,8 @@ import './NewSale.css'; // Reusing NewSale styling for consistency
 const { ipcRenderer } = window.require('electron');
 
 function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentUser, isOpenReturn, isActive }) {
-    const [returnId, setReturnId] = useState(''); // Generated ID
+    const [returnId, setReturnId] = useState(''); // Database ID
+    const [returnNo, setReturnNo] = useState(''); // Sequential Number
     const [returnDate, setReturnDate] = useState(new Date());
     const [originalInvoiceNo, setOriginalInvoiceNo] = useState(''); // Original Invoice Ref
     const [customerName, setCustomerName] = useState('');
@@ -27,6 +28,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
     useEffect(() => {
         if (returnToEdit) {
             setReturnId(returnToEdit.id);
+            setReturnNo(returnToEdit.return_no || returnToEdit.id);
             setReturnDate(new Date(returnToEdit.return_date));
             setOriginalInvoiceNo(returnToEdit.invoice_no || '');
             setCustomerName(returnToEdit.customer_name || '');
@@ -36,6 +38,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                     setReturnDate(new Date(data.return_date));
                     setOriginalInvoiceNo(data.invoice_no || '');
                     setCustomerName(data.customer_name || '');
+                    setReturnNo(data.return_no || data.id);
 
                     if (data.items) {
                         const enriched = await Promise.all(data.items.map(async (item) => {
@@ -58,7 +61,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                 }
             });
         } else {
-            setReturnId('New'); // Placeholder, ID generated on save
+            setReturnId('New');
+            ipcRenderer.invoke('get-next-sales-return-no').then(setReturnNo);
             setReturnDate(new Date());
         }
     }, [returnToEdit]);
@@ -190,6 +194,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
 
         const payload = {
             id: returnToEdit ? returnToEdit.id : null,
+            returnNo: returnNo,
             date: new Date(returnDate.getTime() - returnDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
             invoiceNo: originalInvoiceNo, // Ref Original Invoice
             customerName,
@@ -214,6 +219,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                 setCustomerName('');
                 setOriginalInvoiceNo('');
                 setReturnId('New');
+                ipcRenderer.invoke('get-next-sales-return-no').then(setReturnNo);
             }
         } else {
             setMessage('Error saving return: ' + res.error);
@@ -263,7 +269,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
             <div className="sale-topbar">
                 <div className="topbar-left">
                     <span className="topbar-title">{isOpenReturn ? 'Open Sales Return' : 'Sales Return'}</span>
-                    <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span className="topbar-inv" style={{ marginLeft: '10px' }}>Return #: <strong>{returnNo}</strong></span>
+                    <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px', marginLeft: '15px' }}>
                         <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice:</label>
                         <input
                             value={originalInvoiceNo}
@@ -273,7 +280,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                         />
                     </div>
                     <span className="topbar-dt">
-                        {returnDate.toLocaleString('en-GB', {
+                        {returnDate.toLocaleString('en-US', {
                             day: '2-digit',
                             month: '2-digit',
                             year: 'numeric',

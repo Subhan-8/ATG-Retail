@@ -110,6 +110,7 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
             r.supplier_name.toLowerCase().includes(term) ||
             r.return_date.includes(term) ||
             (r.notes && r.notes.toLowerCase().includes(term)) ||
+            (r.return_no && r.return_no.toString().includes(term)) ||
             r.id.toString().includes(term)
         );
         setFilteredReturns(filtered);
@@ -177,7 +178,7 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
                     <table className="purchases-table">
                         <thead>
                             <tr>
-                                <th>ID</th>
+                                <th>Return #</th>
                                 <th>Date</th>
                                 <th>Inv#</th>
                                 <th>Supplier</th>
@@ -197,7 +198,7 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
                             ) : (
                                 filteredReturns.map((ret) => (
                                     <tr key={ret.id}>
-                                        <td className="id-cell">#{ret.id}</td>
+                                        <td className="id-cell">#{ret.return_no || ret.id}</td>
                                         <td>{formatDate(ret.return_date)}</td>
                                         <td>{ret.invoice_no || '-'}</td>
                                         <td className="supplier-cell">{ret.supplier_name}</td>
@@ -239,7 +240,7 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
                 <div className="modal-overlay" onClick={closeDetails}>
                     <div className="modal-content" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3>Return Details - #{selectedReturn.id}</h3>
+                            <h3>Return Details - #{selectedReturn.return_no || selectedReturn.id}</h3>
                             <button onClick={closeDetails} className="btn-close">✕</button>
                         </div>
 

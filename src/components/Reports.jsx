@@ -28,6 +28,7 @@ function Reports({ currentUser }) {
     const [loading, setLoading] = useState(false);
     const [showProfit, setShowProfit] = useState(false);
     const [filterMethod, setFilterMethod] = useState(null);
+    const [printSummaryOnly, setPrintSummaryOnly] = useState(false);
     const printRef = useRef(null);
 
     const fetchReport = async () => {
@@ -96,16 +97,17 @@ function Reports({ currentUser }) {
             <head>
                 <title>Report - ${startDate} to ${endDate}</title>
                 <style>
-                    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; font-size: 11px; }
-                    body { padding: 20px; color: #000; }
+                    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Courier New', Courier, monospace; font-size: 13px; font-weight: 800; }
+                    @page { size: 76mm auto; margin: 0; }
+                    body { width: 100%; padding: 4mm 2mm; color: #000; background: #fff; }
                     h1 { font-size: 16px; margin-bottom: 4px; }
                     h2 { font-size: 14px; margin: 12px 0 6px; border-bottom: 2px solid #333; padding-bottom: 4px; }
                     h3 { font-size: 12px; margin: 8px 0 4px; color: #1a1a1a; }
-                    .header { text-align: center; margin-bottom: 16px; border-bottom: 2px solid #000; padding-bottom: 10px; }
-                    .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
-                    .summary-card { border: 1px solid #ccc; padding: 8px; border-radius: 4px; }
-                    .summary-card .label { color: #555; font-size: 10px; }
-                    .summary-card .value { font-size: 13px; font-weight: bold; margin-top: 2px; }
+                    .header { text-align: center; margin-bottom: 12px; border-bottom: 2px solid #000; padding-bottom: 8px; }
+                    .summary-grid { display: block; margin-bottom: 16px; }
+                    .summary-card { border: 2px solid #000; padding: 10px; border-radius: 4px; margin-bottom: 8px; page-break-inside: avoid; }
+                    .summary-card .label { color: #000; font-size: 11px; font-weight: bold; text-transform: uppercase; }
+                    .summary-card .value { font-size: 18px; font-weight: 800; margin-top: 4px; }
                     table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
                     th { background: #222; color: #fff; padding: 5px 4px; text-align: left; }
                     td { padding: 4px; border-bottom: 1px solid #eee; }
@@ -120,6 +122,10 @@ function Reports({ currentUser }) {
                     .badge-digital { background:#dbeafe; color:#1e40af; }
                     .badge-return { background:#fee2e2; color:#991b1b; }
                     .total-row td { font-weight: bold; background: #f0f4ff !important; }
+                    ${printSummaryOnly ? `
+                        .invoice-block, .return-block, h2, .detailed-list, table { display: none !important; }
+                        h2:first-of-type, .header p:last-of-type { display: none !important; }
+                    ` : ''}
                     @media print {
                         body { padding: 10px; }
                         .no-print { display: none; }
@@ -172,13 +178,24 @@ function Reports({ currentUser }) {
                         {loading ? 'Loading...' : '🔄 Refresh'}
                     </button>
                     {activeTab === 'daily' && (
-                        <button
-                            className="btn btn-secondary"
-                            onClick={() => setShowProfit(p => !p)}
-                            style={{ background: showProfit ? '#f0fdf4' : undefined, border: showProfit ? '1px solid #10b981' : undefined, color: showProfit ? '#059669' : undefined }}
-                        >
-                            {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
-                        </button>
+                        <>
+                            <button
+                                className="btn btn-secondary"
+                                onClick={() => setShowProfit(p => !p)}
+                                style={{ background: showProfit ? '#f0fdf4' : undefined, border: showProfit ? '1px solid #10b981' : undefined, color: showProfit ? '#059669' : undefined }}
+                            >
+                                {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
+                            </button>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '13px', cursor: 'pointer', userSelect: 'none' }}>
+                                <input 
+                                    type="checkbox" 
+                                    checked={printSummaryOnly} 
+                                    onChange={e => setPrintSummaryOnly(e.target.checked)}
+                                    style={{ width: '16px', height: '16px' }} 
+                                /> 
+                                Print Summary Only
+                            </label>
+                        </>
                     )}
                     {(activeTab === 'daily' || activeTab === 'invoices') && (
                         <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
@@ -445,7 +462,8 @@ function Reports({ currentUser }) {
                                     <div key={idx} style={{ marginBottom: '14px', border: '1px solid #fecaca', borderRadius: '8px', overflow: 'hidden' }}>
                                         <div style={{ background: '#fff0f0', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #fecaca' }}>
                                             <div>
-                                                <strong style={{ fontSize: '14px', color: '#991b1b' }}>Return — Inv #{ret.invoice_no || ret.id}</strong>
+                                                <strong style={{ fontSize: '14px', color: '#991b1b' }}>Return #{ret.return_no || ret.id}</strong>
+                                                <span style={{ fontSize: '11px', color: '#6b7280', display: 'block', marginTop: '2px' }}>Against Inv #{ret.invoice_no}</span>
                                                 {ret.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{ret.customer_name}</span>}
                                             </div>
                                             <span style={{ fontSize: '12px', color: '#6b7280' }}>{reformatDateDisplay(ret.return_date)} {fmtTime(ret.created_at)}</span>
@@ -483,7 +501,7 @@ function Reports({ currentUser }) {
 
                         {/* Print Footer */}
                         <div style={{ marginTop: '20px', padding: '12px', background: '#f9fafb', borderRadius: '8px', borderTop: '2px solid #e5e7eb' }}>
-                            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                            <table className="summary-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
                                 <tbody>
                                     <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Sales</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#10b981', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalSales)}</td></tr>
                                     <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Returns</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#ef4444', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalReturns)}</td></tr>
@@ -695,8 +713,8 @@ function Reports({ currentUser }) {
                                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Total Sales</th>
                                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Return Amt</th>
                                     <th style={{ padding: '10px 14px', textAlign: 'right' }}>Return Items</th>
-                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Cash</th>
-                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>JazzCash / EP</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Net Cash</th>
+                                    <th style={{ padding: '10px 14px', textAlign: 'right' }}>Digital</th>
                                 </tr>
                             </thead>
                             <tbody>

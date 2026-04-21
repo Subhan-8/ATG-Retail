@@ -889,11 +889,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     paymentSubmitInProgress.current = true;
 
     try {
-      // Construct payment string
+      // Construct payment string and structured object for state
+      const paymentsObj = {};
       const paymentMethodStr = paymentData.payments.map(p => {
         const accStr = p.accNo ? ` (${p.accNo})` : '';
-        return `${p.method}${accStr}: ${p.amount}`;
+        const methodKey = `${p.method}${accStr}`;
+        paymentsObj[methodKey] = p.amount;
+        return `${methodKey}: ${p.amount}`;
       }).join(', ');
+
+      setReceivedPayments(paymentsObj);
 
       // Use LOCAL date to avoid UTC off-by-one at midnight (e.g. 00:20 PKT = 19:20 UTC prev day)
       const localSaleDate = new Date(saleDate.getTime() - saleDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -975,13 +980,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const showPreview = () => {
     if (items.length === 0) { setMessage('Add at least one item'); return; }
 
-    // Show preview with mock payment data
-    const mockPaymentData = {
-      payments: [{ method: 'Cash Received', amount: totals.grandTotal }],
-      totalReceived: totals.grandTotal,
-      change: 0
+    const actualPayments = receivedPayments ? Object.entries(receivedPayments).map(([method, amount]) => ({ method, amount })) : (previewPaymentData?.payments || []);
+    const actualTotalReceived = receivedPayments ? Object.values(receivedPayments).reduce((a, b) => a + b, 0) : (previewPaymentData?.totalReceived || totals.grandTotal);
+    const actualChange = receivedPayments ? Math.max(0, actualTotalReceived - Math.round(totals.grandTotal)) : (previewPaymentData?.change || 0);
+
+    const previewData = {
+      payments: actualPayments.length > 0 ? actualPayments : [{ method: 'Cash (Mock)', amount: totals.grandTotal }],
+      totalReceived: actualTotalReceived,
+      change: actualChange
     };
-    setPreviewPaymentData(mockPaymentData);
+    setPreviewPaymentData(previewData);
     setShowReceiptPreview(true);
   };
 
@@ -992,17 +1000,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       <head>
         <meta charset="UTF-8">
         <style>
-          @page { margin: 0; size: 80mm auto; }
+          @page { margin: 0; size: 76mm auto; }
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body {
             font-family: 'Courier New', Courier, monospace;
             font-weight: 800 !important;
-            width: 63.5mm;
-            max-width: 100%;
-            padding: 5mm;
-            margin: 0 auto;
-            font-size: 12px;
-            line-height: 1.4;
+            width: 100%;
+            padding: 2mm;
+            margin: 0;
+            font-size: 14px;
+            line-height: 1.2;
             background: white;
             overflow-x: hidden;
             color: #000;
@@ -1010,55 +1017,54 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           .center { text-align: center; }
           .bold { font-weight: bold; }
           .header { font-size: 16px; margin-bottom: 4px; font-weight: bold; }
-          .subheader { font-size: 10px; margin-bottom: 2px; }
+          .subheader { font-size: 14px; margin-bottom: 2px; }
           .line { border-top: 1px dashed #000; margin: 5px 0; }
           .line-solid { border-top: 2px solid #000; margin: 5px 0; }
           .row { display: flex; justify-content: space-between; margin: 2px 0; }
-          .item-row { margin-bottom: 5px; }
-          .item-code { font-weight: bold; font-size: 11px; }
-          .item-desc { font-size: 11px; color: #060505ff; }
-          .item-calc { font-size: 11px; margin-top: 2px; }
-          .total-row { font-size: 14px; font-weight: bold; margin-top: 5px; }
-          .footer { margin-top: 10px; font-size: 11px; }
-          .payment-section { margin-top: 5px; }
+          .item-row { display: flex; align-items: flex-start; gap: 1px; }
+          .item-desc-col { flex: 1; font-size: 14px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+          .qty-col { width: 40px; text-align: center; font-size: 16px; }
+          .amt-col { width: 80px; text-align: right; font-size: 16px; }
+          .total-row { font-size: 16px; font-weight: bold; margin-top: 10px; border-top: 2px solid #000; padding-top: 5px; }
+          .total-items-row { font-size: 16px; font-weight: bold; margin-top: 5px; }
+          .footer { margin-top: 10px; font-size: 15px; }
+          .payment-section { margin-top: 5px; font-size: 16px; font-weight: bold; }
         </style>
       </head>
       <body>
         <div class="center header">${receiptSettings.businessName}</div>
         <div class="center subheader">${receiptSettings.address}</div>
         <div class="center subheader">${receiptSettings.phone}</div>
-        <div class="center" style="margin-top: 5px; font-style: italic; font-size: 10px;">Thank You For Shopping</div>
+        <div class="center" style="margin-top: 5px; font-style: italic; font-size: 12px;">Thank You For Shopping</div>
         <div class="line"></div>
-        <div class="row"><span>Invoice:</span><span class="bold">${invoiceNo}</span></div>
-        <div class="row"><span>Date:</span><span>${saleDate.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
-        ${customerName ? `<div class="row"><span>Customer:</span><span>${customerName}</span></div>` : ''}
-        ${customerPhone ? `<div class="row"><span>Phone:</span><span>${customerPhone}</span></div>` : ''}
+        <div class="row" style="justify-content: flex-start; gap: 10px;"><span>Invoice:</span><span style="font-size: 20px;" class="bold">${invoiceNo}</span></div>
+        <div class="row" style="justify-content: flex-start; gap: 10px;"><span>Date:</span><span>${saleDate.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
+        ${customerName ? `<div class="row" style="justify-content: flex-start; gap: 10px;"><span>Customer:</span><span>${customerName}</span></div>` : ''}
+        ${customerPhone ? `<div class="row" style="justify-content: flex-start; gap: 10px;"><span>Phone:</span><span>${customerPhone}</span></div>` : ''}
         <div class="line-solid"></div>
-        <div class="row bold"><span>Item</span><span>Amount</span></div>
-        <div class="line"></div>
+        <div class="row bold" style="border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 4px;">
+          <span style="flex: 1;">Item</span>
+          <span class="qty-col">Qty</span>
+          <span class="amt-col">Amount</span>
+        </div>
         ${items.map(it => `
           <div class="item-row">
-            <div class="item-code">${it.item_code}</div>
-            <div class="item-desc">${it.item_description}</div>
-            <div class="row item-calc">
-              <span>${it.quantity} x ${it.sale_rate}</span>
-              <span class="bold">PKR ${(it.quantity * it.sale_rate).toLocaleString()}</span>
-            </div>
+            <span class="item-desc-col">${it.item_code} ${it.item_description}</span>
+            <span class="qty-col">${it.quantity}</span>
+            <span class="amt-col bold">${(it.quantity * it.sale_rate).toLocaleString()}</span>
           </div>
         `).join('')}
-        <div class="line-solid"></div>
-        <div class="row total-row"><span>TOTAL:</span><span>PKR ${Math.round(totals.grandTotal).toLocaleString()}</span></div>
-        <div class="row"><span>Total Items:</span><span>${totals.totalQty}</span></div>
+        <div class="row total-row"><span>Total:</span><span style="font-size: 22px;">${Math.round(totals.grandTotal).toLocaleString()}</span></div>
+        <div class="row" style="justify-content: flex-start; gap: 10px; font-weight: bold; font-size: 16px;"><span>Total Items:</span><span style="font-size: 22px;">${totals.totalQty}</span></div>
         <div class="line"></div>
         <div class="payment-section">
           <div class="bold center" style="margin-bottom: 5px;">Payment Details</div>
-          ${paymentData.payments.map(p => `<div class="row"><span>${p.method}:</span><span>PKR ${p.amount.toLocaleString()}</span></div>`).join('')}
+          ${paymentData.payments.map(p => `<div class="row"><span>${p.method}:</span><span style="font-size: 22px;">${p.amount.toLocaleString()}</span></div>`).join('')}
           <div class="line"></div>
-          <div class="row bold"><span>Total Paid:</span><span>PKR ${paymentData.totalReceived.toLocaleString()}</span></div>
-          ${paymentData.change > 0 ? `<div class="row bold"><span>Change:</span><span>PKR ${paymentData.change.toLocaleString()}</span></div>` : ''}
+          <div class="row bold"><span>Change:</span><span style="font-size: 22px;">${paymentData.change.toLocaleString()}</span></div>
         </div>
         <div class="line"></div>
-        <div class="center footer">${receiptSettings.footerText}</div>
+        <div style="font-size:20px;" class="center footer">${receiptSettings.footerText}</div>
       </body>
       </html>
     `;
@@ -1215,7 +1221,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         <div className="topbar-left">
           <span className="topbar-inv">Invoice: <strong>{invoiceNo}</strong></span>
           <span className="topbar-dt">
-            {`${String(saleDate.getDate()).padStart(2, '0')}-${String(saleDate.getMonth() + 1).padStart(2, '0')}-${saleDate.getFullYear()}, ${saleDate.toLocaleString('en-GB', {
+            {`${String(saleDate.getDate()).padStart(2, '0')}-${String(saleDate.getMonth() + 1).padStart(2, '0')}-${saleDate.getFullYear()}, ${saleDate.toLocaleString('en-US', {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
@@ -1570,6 +1576,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         existingPayments={isEditMode && receivedPayments ? receivedPayments : null}
         onConfirm={handlePaymentConfirm}
         onCancel={handlePaymentCancel}
+        onChange={(data) => {
+          setPreviewPaymentData(data);
+        }}
       />
 
       {/* Image Preview Modal */}

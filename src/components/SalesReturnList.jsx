@@ -33,6 +33,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
         return returns.filter(r => {
             const s = searchTerm.toLowerCase();
             return (
+                (r.return_no && r.return_no.toString().includes(s)) ||
                 r.id.toString().includes(s) ||
                 (r.customer_name && r.customer_name.toLowerCase().includes(s)) ||
                 (r.invoice_no && r.invoice_no.toLowerCase().includes(s)) ||
@@ -124,7 +125,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                     <table className="purchases-table">
                         <thead>
                             <tr>
-                                <th>ID</th>
+                                <th>Return #</th>
                                 <th>Date</th>
                                 <th>Ref Inv#</th>
                                 <th>Customer</th>
@@ -139,7 +140,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                             ) : (
                                 filteredReturns.map(ret => (
                                     <tr key={ret.id}>
-                                        <td className="id-cell">#{ret.id}</td>
+                                        <td className="id-cell">#{ret.return_no || ret.id}</td>
                                         <td>{ret.return_date}</td>
                                         <td>{ret.invoice_no || '-'}</td>
                                         <td className="supplier-cell">{ret.customer_name || 'Walk-in'}</td>

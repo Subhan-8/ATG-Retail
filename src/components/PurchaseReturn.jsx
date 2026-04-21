@@ -16,6 +16,7 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
   };
 
   const [date, setDate] = useState(getTodayDate());
+  const [returnNo, setReturnNo] = useState(''); // Sequential Number
   const [invoiceNo, setInvoiceNo] = useState('');
   const [supplier, setSupplier] = useState('');
   const [notes, setNotes] = useState('');
@@ -68,6 +69,11 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
     }
   }, []);
 
+  const fetchNextReturnNo = async () => {
+    const nextNo = await ipcRenderer.invoke('get-next-purchase-return-no');
+    setReturnNo(nextNo);
+  };
+
   const loadReturnData = async (returnId) => {
     try {
       const returnData = await ipcRenderer.invoke('get-purchase-return', returnId);
@@ -78,6 +84,7 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
         const formattedDate = `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}`;
 
         setDate(formattedDate);
+        setReturnNo(returnData.return_no || returnData.id);
         setInvoiceNo(returnData.invoice_no || '');
         setSupplier(returnData.supplier_name);
         setNotes(returnData.notes || '');
@@ -541,6 +548,7 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
 
       const purchaseData = {
         id: editReturnId || null,
+        returnNo: returnNo,
         invoiceNo: invoiceNo.trim(),
         date: formattedDate,
         supplier: supplier.trim(),
@@ -579,6 +587,8 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
 
   const resetFormState = () => {
     setDate(getTodayDate());
+    setReturnNo('');
+    fetchNextReturnNo();
     setInvoiceNo('');
     setSupplier('');
     setNotes('');
@@ -618,7 +628,12 @@ function PurchaseReturn({ currentUser, returnToEdit, onSaveSuccess, onCancelEdit
   return (
     <div className="purchase-return-page">
       <div className="page-header">
-        <h2 className="title">{editReturnId ? `Edit Return #${editReturnId}` : 'Purchase Return'}</h2>
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <h2 className="title">{editReturnId ? 'Edit Purchase Return' : 'Purchase Return'}</h2>
+          <span style={{ fontSize: '0.9rem', color: '#666', marginTop: '-10px', marginBottom: '10px' }}>
+            Return #: <strong>{returnNo}</strong> {editReturnId ? `(ID: ${editReturnId})` : ''}
+          </span>
+        </div>
         <div className="header-actions">
           <button onClick={handleCancelBox} className="btn btn-secondary">
             {editReturnId ? 'Cancel Edit' : 'Reset'}

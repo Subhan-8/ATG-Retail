@@ -214,9 +214,28 @@ async function initDatabase() {
       supplier_name TEXT NOT NULL,
       total_amount REAL NOT NULL,
       notes TEXT,
+      return_no TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  // Migration for return_no in purchase_returns
+  const prCols = db.exec("PRAGMA table_info(purchase_returns);");
+  if (!prCols[0].values.some(r => r[1] === 'return_no')) {
+    db.run('ALTER TABLE purchase_returns ADD COLUMN return_no TEXT;');
+  }
+  
+  // Re-numbering logic for purchase_returns if they have big numbers
+  const prBig = db.exec("SELECT COUNT(*) FROM purchase_returns WHERE CAST(return_no AS INTEGER) > 1000000 OR return_no IS NULL");
+  if (prBig[0].values[0][0] > 0) {
+    const allPR = db.exec("SELECT id FROM purchase_returns ORDER BY id ASC");
+    if (allPR.length > 0 && allPR[0].values) {
+      allPR[0].values.forEach((row, index) => {
+        db.run("UPDATE purchase_returns SET return_no = ? WHERE id = ?", [String(index + 1), row[0]]);
+      });
+      console.log(`[MIGRATION] Re-numbered ${allPR[0].values.length} purchase returns`);
+    }
+  }
 
   // Add is_posted column to purchase_returns if missing
   const returnColumns = db.exec("PRAGMA table_info(purchase_returns);");
@@ -235,9 +254,28 @@ async function initDatabase() {
       customer_name TEXT,
       total_amount REAL,
       notes TEXT,
+      return_no TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // Migration for return_no in sales_returns
+  const srCols = db.exec("PRAGMA table_info(sales_returns);");
+  if (!srCols[0].values.some(r => r[1] === 'return_no')) {
+    db.run('ALTER TABLE sales_returns ADD COLUMN return_no TEXT;');
+  }
+
+  // Re-numbering logic for sales_returns if they have big numbers
+  const srBig = db.exec("SELECT COUNT(*) FROM sales_returns WHERE CAST(return_no AS INTEGER) > 1000000 OR return_no IS NULL");
+  if (srBig[0].values[0][0] > 0) {
+    const allSR = db.exec("SELECT id FROM sales_returns ORDER BY id ASC");
+    if (allSR.length > 0 && allSR[0].values) {
+      allSR[0].values.forEach((row, index) => {
+        db.run("UPDATE sales_returns SET return_no = ? WHERE id = ?", [String(index + 1), row[0]]);
+      });
+      console.log(`[MIGRATION] Re-numbered ${allSR[0].values.length} sales returns`);
+    }
+  }
 
   db.run(`
     CREATE TABLE IF NOT EXISTS sales_return_items (
@@ -1212,7 +1250,7 @@ ipcMain.handle('save-purchase', async (event, purchaseData) => {
 
 ipcMain.handle('save-purchase-return', async (event, returnData) => {
   try {
-    const { id, date, invoiceNo, supplier, items, notes } = returnData;
+    const { id, date, invoiceNo, supplier, items, notes, returnNo } = returnData;
 
     // Calculate total
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.rate), 0);
@@ -1228,18 +1266,18 @@ ipcMain.handle('save-purchase-return', async (event, returnData) => {
 
       db.run(`
         UPDATE purchase_returns 
-        SET return_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?
+        SET return_date = ?, invoice_no = ?, supplier_name = ?, total_amount = ?, notes = ?, return_no = ?
         WHERE id = ?
-      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', returnId]);
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', returnNo || null, returnId]);
 
       // Remove old items
       db.run('DELETE FROM purchase_return_items WHERE return_id = ?', [returnId]);
     } else {
       // Insert new return
       db.run(`
-        INSERT INTO purchase_returns (return_date, invoice_no, supplier_name, total_amount, notes, is_posted, created_at)
-        VALUES (?, ?, ?, ?, ?, 0, datetime('now'))
-      `, [date, invoiceNo || '', supplier, totalAmount, notes || '']);
+        INSERT INTO purchase_returns (return_date, invoice_no, supplier_name, total_amount, notes, is_posted, return_no, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, datetime('now'))
+      `, [date, invoiceNo || '', supplier, totalAmount, notes || '', returnNo || null]);
 
       // Get the last inserted ID
       const idResult = db.exec('SELECT last_insert_rowid() as id');
@@ -1297,6 +1335,7 @@ ipcMain.handle('get-purchase-returns', async () => {
         total_amount,
         notes,
         is_posted,
+        return_no,
         created_at
       FROM purchase_returns 
       ORDER BY return_date DESC, id DESC
@@ -1455,17 +1494,17 @@ ipcMain.handle('save-sales-return', async (event, returnData) => {
       db.exec("ALTER TABLE sales_returns ADD COLUMN user_id INTEGER");
     } catch (e) { /* Column likely exists */ }
 
-    const { id, date, invoiceNo, customerName, items, notes, userId } = returnData;
+    const { id, date, invoiceNo, customerName, items, notes, userId, returnNo } = returnData;
     let returnId = id;
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
 
     if (returnId) {
-      db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ? WHERE id = ?',
-        [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnId]);
+      db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ?, return_no = ? WHERE id = ?',
+        [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null, returnId]);
       db.run('DELETE FROM sales_return_items WHERE return_id = ?', [returnId]);
     } else {
-      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, datetime("now", "localtime"))',
-        [date, invoiceNo, customerName, totalAmount, notes, userId || null]);
+      db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id, return_no, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, datetime("now", "localtime"))',
+        [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null]);
       const idRes = db.exec('SELECT last_insert_rowid() as id');
       returnId = idRes[0].values[0][0];
     }
@@ -2124,6 +2163,44 @@ ipcMain.handle('get-next-sale-invoice', async () => {
     } catch (e) {
       return '1';
     }
+  }
+});
+
+ipcMain.handle('get-next-sales-return-no', async () => {
+  try {
+    const result = db.exec(`
+      SELECT MAX(CAST(return_no AS INTEGER)) as max_no 
+      FROM sales_returns 
+      WHERE return_no GLOB '[0-9]*' AND CAST(return_no AS INTEGER) < 1000000
+    `);
+
+    let maxNo = 0;
+    if (result.length > 0 && result[0].values.length > 0 && result[0].values[0][0] !== null) {
+      maxNo = result[0].values[0][0];
+    }
+    return String(maxNo + 1);
+  } catch (error) {
+    console.error('Error generating sales return no:', error);
+    return '1';
+  }
+});
+
+ipcMain.handle('get-next-purchase-return-no', async () => {
+  try {
+    const result = db.exec(`
+      SELECT MAX(CAST(return_no AS INTEGER)) as max_no 
+      FROM purchase_returns 
+      WHERE return_no GLOB '[0-9]*' AND CAST(return_no AS INTEGER) < 1000000
+    `);
+
+    let maxNo = 0;
+    if (result.length > 0 && result[0].values.length > 0 && result[0].values[0][0] !== null) {
+      maxNo = result[0].values[0][0];
+    }
+    return String(maxNo + 1);
+  } catch (error) {
+    console.error('Error generating purchase return no:', error);
+    return '1';
   }
 });
 
@@ -3159,7 +3236,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
 
     // Fetch all sales returns in range
     const returnsStmt = db.prepare(`
-      SELECT id, invoice_no, return_date, created_at, customer_name, total_amount
+      SELECT id, return_no, invoice_no, return_date, created_at, customer_name, total_amount
       FROM sales_returns
       WHERE date(return_date) BETWEEN ? AND ?
       ORDER BY return_date ASC, created_at ASC
@@ -3543,13 +3620,10 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
       SELECT date(sale_date) as day,
              SUM(total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as total_sales,
              SUM(total_quantity) as total_items,
-             payment_method,
-             total_amount,
-             discount,
-             misc_charges
+             GROUP_CONCAT(payment_method || ':' || (total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0))) as payment_breakdown
       FROM sales
       WHERE date(sale_date) BETWEEN ? AND ?
-      GROUP BY date(sale_date), id
+      GROUP BY date(sale_date)
       ORDER BY day ASC
     `);
     salesStmt.bind([startDate, endDate]);
@@ -3597,37 +3671,54 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
       dayMap[s.day].totalSales += netAmt;
       dayMap[s.day].totalItems += parseInt(s.total_items) || 0;
 
-      // Parse payment breakdown
-      let digital = 0;
-      if (s.payment_method) {
-        const parts = s.payment_method.split(',');
-        for (const part of parts) {
-          const colonIdx = part.lastIndexOf(':');
-          if (colonIdx === -1) continue;
-          const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
-          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
-            digital += amt;
-          }
-        }
-        // Fallback old format
-        if (digital === 0) {
-          const pm = s.payment_method.toLowerCase();
-          const bill = (parseFloat(s.total_amount) || 0) + (parseFloat(s.misc_charges) || 0) - (parseFloat(s.discount) || 0);
-          if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
-            digital = bill;
-          }
-        }
-      }
-      const cash = Math.max(0, netAmt - digital);
-      dayMap[s.day].totalCash += cash;
-      dayMap[s.day].totalDigital += digital;
+      // Parse payment breakdown from grouped string if needed, 
+      // but since we grouped by day, we need to handle the concat or iterate sales differently.
+      // Better: let's re-run a detailed fetch for payments or handle it in the day loop.
     });
+
+    // Actually, it's easier to fetch all individual sales and aggregate in JS for payments 
+    // to keep the complex logic for multi-method payments correct.
+    const detailedSalesStmt = db.prepare(`
+      SELECT date(sale_date) as day, payment_method, (total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as bill_amt
+      FROM sales
+      WHERE date(sale_date) BETWEEN ? AND ?
+    `);
+    detailedSalesStmt.bind([startDate, endDate]);
+    while (detailedSalesStmt.step()) {
+        const s = detailedSalesStmt.getAsObject();
+        if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+        
+        let digital = 0;
+        if (s.payment_method) {
+            const parts = s.payment_method.split(',');
+            for (const part of parts) {
+                const colonIdx = part.lastIndexOf(':');
+                if (colonIdx === -1) continue;
+                const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
+                const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+                if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
+                    digital += amt;
+                }
+            }
+            if (digital === 0) {
+                const pm = s.payment_method.toLowerCase();
+                if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
+                    digital = s.bill_amt;
+                }
+            }
+        }
+        dayMap[s.day].totalDigital += digital;
+        dayMap[s.day].totalCash += Math.max(0, s.bill_amt - digital);
+    }
+    detailedSalesStmt.free();
 
     rawReturns.forEach(r => {
       if (!dayMap[r.day]) dayMap[r.day] = { day: r.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
-      dayMap[r.day].returnAmount += parseFloat(r.total_returns) || 0;
+      const retAmt = parseFloat(r.total_returns) || 0;
+      dayMap[r.day].returnAmount += retAmt;
       dayMap[r.day].returnItems += returnItemMap[r.return_id] || 0;
+      // Subtract returns from cash to show "Net Cash" in the cash column
+      dayMap[r.day].totalCash -= retAmt;
     });
 
     const rows = Object.values(dayMap).sort((a, b) => a.day.localeCompare(b.day));

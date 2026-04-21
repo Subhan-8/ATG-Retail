@@ -3,7 +3,7 @@ import './PaymentModal.css';
 
 const PRESET_METHODS = ['Cash Received', 'JazzCash', 'EasyPaisa', 'Raast', 'Bank Transfer'];
 
-function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel }) {
+function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel, onChange }) {
   const [lines, setLines] = useState([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
   const [savedAccounts, setSavedAccounts] = useState(() => {
     const saved = localStorage.getItem('savedAccountNumbers');
@@ -96,6 +96,19 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
       setIsSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    if (open && onChange) {
+      const validPayments = lines
+        .filter(line => (parseFloat(line.amount) || 0) > 0)
+        .map(line => ({
+          method: line.method || 'Cash Received',
+          accNo: line.accNo || '',
+          amount: parseFloat(line.amount) || 0
+        }));
+      onChange({ payments: validPayments, totalReceived, change });
+    }
+  }, [lines, totalReceived, change, open, onChange]);
 
   const updateLine = (index, field, value) => {
     setLines(prev => {
