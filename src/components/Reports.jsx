@@ -69,7 +69,7 @@ function Reports({ currentUser }) {
         return () => window.removeEventListener('focus', onFocus);
     }, [activeTab, startDate, endDate]);
 
-    const fmt = (amount) => 'PKR ' + Math.round(amount || 0).toLocaleString();
+    const fmt = (amount) => Math.round(amount || 0).toLocaleString();
 
     const fmtTime = (dt) => {
         if (!dt) return '-';
@@ -88,7 +88,127 @@ function Reports({ currentUser }) {
         return dateStr;
     };
 
-    const handlePrint = () => {
+    const handlePrint = async () => {
+        if (printSummaryOnly && activeTab === 'daily' && dailyReport && !dailyReport.error) {
+            const receiptSettings = (() => {
+                try { return JSON.parse(localStorage.getItem('receiptSettings')) || {}; } catch { return {}; }
+            })();
+            const subtitle = startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`;
+
+            const printHtml = `
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="UTF-8">
+              <style>
+                @page { margin: 0; size: 76mm auto; }
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                body { font-family: 'Courier New', Courier, monospace; font-weight: 800 !important; width: 100%; padding: 2mm; font-size: 14px; background: white; color: #000; }
+                .center { text-align: center; }
+                .header { font-size: 20px; font-weight: bold; margin-bottom: 4px; }
+                .date-header { font-size: 18px; margin-bottom: 8px; font-weight: bold; }
+                .line-solid { border-top: 2px solid #000; margin: 6px 0; }
+                .line-dashed { border-top: 1px dashed #000; margin: 6px 0; }
+                .row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 4px; }
+                .title-col { font-size: 18px; font-weight: bold; }
+                .meta-col { font-size: 16px; font-weight: bold; margin-left: 8px; }
+                .amt-col { font-size: 22px; font-weight: bold; white-space: nowrap; }
+                .amt-col-main { font-size: 25px; font-weight: bold; white-space: nowrap; border-bottom: 4px double #000; display: inline-block; }
+              </style>
+            </head>
+            <body>
+              <div class="center header">Al-Touheed Garments</div>
+              <div class="center date-header">Daily Report: ${subtitle}</div>
+              <div class="line-solid"></div>
+              
+              <div class="row">
+                <div>
+                  <span class="title-col">Net Sales</span>
+                  <span class="meta-col">(${dailyReport.sales.length} Invs, ${dailyReport.summary.totalSoldItems || 0} Items)</span>
+                </div>
+                <span class="amt-col-main">${fmt(dailyReport.summary.netSales)}</span>
+              </div>
+              <div class="line-solid"></div>
+
+              <div class="row">
+                <div><span class="title-col">Net Cash in Hand</span></div>
+                <span class="amt-col-main">${fmt(dailyReport.summary.netCash)}</span>
+              </div>
+              <div class="row">
+                <div>
+                  <span class="title-col">Returns</span>
+                  <span class="meta-col">(${dailyReport.summary.totalReturnedItems || 0} Items)</span>
+                </div>
+                <span class="amt-col-main">${fmt(dailyReport.summary.totalReturns)}</span>
+              </div>
+              <div class="line-solid"></div>
+
+              ${Object.keys(dailyReport.summary.digitalBreakdown || {}).length === 1 ? '' : `
+              <div class="row" style="margin-bottom: 8px;">
+                <span class="title-col">Total Digital</span>
+                <span class="amt-col-main">${fmt(dailyReport.summary.totalDigital)}</span>
+              </div>
+              <div class="line-dashed"></div>
+              `}
+
+              ${Object.entries(dailyReport.summary.digitalBreakdown || {}).map(([method, data]) => {
+                const matchingSales = dailyReport.sales.filter(sale => sale.breakdown && sale.breakdown[method]);
+
+                if (matchingSales.length === 1) {
+                    const sale = matchingSales[0];
+                    return `
+                        <div class="row" style="align-items: flex-start; margin-bottom: 8px;">
+                          <div style="flex: 1; padding-right: 10px;">
+                            <span class="title-col">${method.toUpperCase()} (1)</span>
+                            <span class="meta-col">Inv #${sale.invoice_no || sale.id}</span>
+                          </div>
+                          <span class="amt-col-main">${fmt(data.amount)}</span>
+                        </div>
+                      `;
+                } else {
+                    const salesRows = matchingSales.map(sale => {
+                        const amt = typeof sale.breakdown[method] === 'object' ? sale.breakdown[method].amount : sale.breakdown[method];
+                        return `
+                            <div class="row" style="align-items: flex-start; padding-left: 14px; margin-bottom: 4px;">
+                              <div style="flex: 1; padding-right: 10px;">
+                                <span class="meta-col">Inv #${sale.invoice_no || sale.id}</span>
+                              </div>
+                              <span class="amt-col">${fmt(amt)}</span>
+                            </div>
+                          `;
+                    }).join('');
+
+                    return `
+                        <div style="margin-bottom: 8px;">
+                          <div class="row" style="align-items: flex-start; margin-bottom: 4px;">
+                            <div style="flex: 1; padding-right: 10px;">
+                              <span class="title-col">${method.toUpperCase()} (${data.count})</span>
+                            </div>
+                            <span class="amt-col-main">${fmt(data.amount)}</span>
+                          </div>
+                          ${salesRows}
+                        </div>
+                      `;
+                }
+            }).join('')}
+              <div class="line-solid"></div>
+            </body>
+            </html>
+            `;
+
+            try {
+                await ipcRenderer.invoke('print-receipt', {
+                    html: printHtml,
+                    copies: 1,
+                    printer: receiptSettings.printer
+                });
+            } catch (err) {
+                console.error("Print Error:", err);
+                alert("Failed to print directly: " + err.message);
+            }
+            return;
+        }
+
         const content = printRef.current?.innerHTML;
         if (!content) return;
         const win = window.open('', '_blank');
@@ -122,10 +242,6 @@ function Reports({ currentUser }) {
                     .badge-digital { background:#dbeafe; color:#1e40af; }
                     .badge-return { background:#fee2e2; color:#991b1b; }
                     .total-row td { font-weight: bold; background: #f0f4ff !important; }
-                    ${printSummaryOnly ? `
-                        .invoice-block, .return-block, h2, .detailed-list, table { display: none !important; }
-                        h2:first-of-type, .header p:last-of-type { display: none !important; }
-                    ` : ''}
                     @media print {
                         body { padding: 10px; }
                         .no-print { display: none; }
@@ -187,12 +303,12 @@ function Reports({ currentUser }) {
                                 {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
                             </button>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '13px', cursor: 'pointer', userSelect: 'none' }}>
-                                <input 
-                                    type="checkbox" 
-                                    checked={printSummaryOnly} 
+                                <input
+                                    type="checkbox"
+                                    checked={printSummaryOnly}
                                     onChange={e => setPrintSummaryOnly(e.target.checked)}
-                                    style={{ width: '16px', height: '16px' }} 
-                                /> 
+                                    style={{ width: '16px', height: '16px' }}
+                                />
                                 Print Summary Only
                             </label>
                         </>
@@ -247,8 +363,10 @@ function Reports({ currentUser }) {
                             </div>
                         </div>
 
-                        {/* Summary Cards */}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
+
+
+                        {/* Summary Cards (Screen View) */}
+                        <div className="summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
                             {/* Row 1: Total Sales (full width) */}
                             <div className="summary-card" style={{ gridColumn: '1 / -1', padding: '16px 20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', borderLeft: '4px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <div>
@@ -278,15 +396,15 @@ function Reports({ currentUser }) {
 
                             {/* Digital Breakdown Cards */}
                             {Object.entries(dailyReport.summary.digitalBreakdown || {}).map(([method, data], i) => (
-                                <div 
-                                    key={`dig-${i}`} 
-                                    className="summary-card" 
+                                <div
+                                    key={`dig-${i}`}
+                                    className="summary-card"
                                     onClick={() => setFilterMethod(filterMethod === method ? null : method)}
-                                    style={{ 
-                                        padding: '14px', 
-                                        background: filterMethod === method ? '#ddd6fe' : 'white', 
-                                        borderRadius: '8px', 
-                                        boxShadow: '0 1px 4px rgba(0,0,0,0.08)', 
+                                    style={{
+                                        padding: '14px',
+                                        background: filterMethod === method ? '#ddd6fe' : 'white',
+                                        borderRadius: '8px',
+                                        boxShadow: '0 1px 4px rgba(0,0,0,0.08)',
                                         borderLeft: '4px solid #8b5cf6',
                                         cursor: 'pointer',
                                         transition: 'all 0.2s'
@@ -325,14 +443,14 @@ function Reports({ currentUser }) {
                             )}
                         </div>
 
-                        {/* Individual Payment List (Visible when Filtering) */}
+                        {/* Individual Payment List (Visible when Filtering on Screen) */}
                         {filterMethod && (
-                            <div style={{ marginBottom: '20px', padding: '15px', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '8px' }}>
+                            <div className="digital-detail-panel" style={{ marginBottom: '20px', padding: '15px', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '8px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                                     <h3 style={{ fontSize: '14px', margin: 0, color: '#7c3aed', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         <span>📊 Transaction breakdown: {filterMethod}</span>
                                     </h3>
-                                    <button 
+                                    <button
                                         onClick={() => setFilterMethod(null)}
                                         style={{ fontSize: '11px', color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
                                     >
@@ -366,7 +484,7 @@ function Reports({ currentUser }) {
                                 })
                             </h2>
                             {filterMethod && (
-                                <button 
+                                <button
                                     onClick={() => setFilterMethod(null)}
                                     style={{ padding: '4px 10px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
                                 >
@@ -385,72 +503,72 @@ function Reports({ currentUser }) {
                         {dailyReport.sales
                             .filter(sale => !filterMethod || (sale.payment_method && sale.payment_method.toLowerCase().includes(filterMethod.toLowerCase())))
                             .map((sale, idx) => (
-                            <div key={idx} className="invoice-block" style={{ marginBottom: '14px', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'hidden' }}>
-                                <div style={{ background: '#eff6ff', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #bfdbfe' }}>
-                                    <div>
-                                        <strong style={{ fontSize: '14px', color: '#1e40af' }}>Invoice #{sale.invoice_no || sale.id}</strong>
-                                        {sale.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{sale.customer_name}</span>}
+                                <div key={idx} className="invoice-block" style={{ marginBottom: '14px', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'hidden' }}>
+                                    <div style={{ background: '#eff6ff', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #bfdbfe' }}>
+                                        <div>
+                                            <strong style={{ fontSize: '14px', color: '#1e40af' }}>Invoice #{sale.invoice_no || sale.id}</strong>
+                                            {sale.customer_name && <span style={{ marginLeft: '10px', color: '#374151' }}>{sale.customer_name}</span>}
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                            <span style={{ fontSize: '12px', color: '#6b7280' }}>{reformatDateDisplay(sale.sale_date)} {fmtTime(sale.created_at)}</span>
+                                            <span style={{
+                                                padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
+                                                background: (sale.payment_method && (
+                                                    sale.payment_method.toLowerCase().includes('jazzcash') ||
+                                                    sale.payment_method.toLowerCase().includes('easypais') ||
+                                                    sale.payment_method.toLowerCase().includes('raast') ||
+                                                    sale.payment_method.toLowerCase().includes('bank') ||
+                                                    sale.payment_method.toLowerCase().includes('transfer')
+                                                )) ? '#dbeafe' : '#d1fae5',
+                                                color: (sale.payment_method && (
+                                                    sale.payment_method.toLowerCase().includes('jazzcash') ||
+                                                    sale.payment_method.toLowerCase().includes('easypais') ||
+                                                    sale.payment_method.toLowerCase().includes('raast') ||
+                                                    sale.payment_method.toLowerCase().includes('bank') ||
+                                                    sale.payment_method.toLowerCase().includes('transfer')
+                                                )) ? '#1e40af' : '#065f46'
+                                            }}>
+                                                {sale.payment_method || 'Cash'}
+                                            </span>
+                                        </div>
                                     </div>
-                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                        <span style={{ fontSize: '12px', color: '#6b7280' }}>{reformatDateDisplay(sale.sale_date)} {fmtTime(sale.created_at)}</span>
-                                        <span style={{
-                                            padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold',
-                                            background: (sale.payment_method && (
-                                                sale.payment_method.toLowerCase().includes('jazzcash') ||
-                                                sale.payment_method.toLowerCase().includes('easypais') ||
-                                                sale.payment_method.toLowerCase().includes('raast') ||
-                                                sale.payment_method.toLowerCase().includes('bank') ||
-                                                sale.payment_method.toLowerCase().includes('transfer')
-                                            )) ? '#dbeafe' : '#d1fae5',
-                                            color: (sale.payment_method && (
-                                                sale.payment_method.toLowerCase().includes('jazzcash') ||
-                                                sale.payment_method.toLowerCase().includes('easypais') ||
-                                                sale.payment_method.toLowerCase().includes('raast') ||
-                                                sale.payment_method.toLowerCase().includes('bank') ||
-                                                sale.payment_method.toLowerCase().includes('transfer')
-                                            )) ? '#1e40af' : '#065f46'
-                                        }}>
-                                            {sale.payment_method || 'Cash'}
-                                        </span>
-                                    </div>
-                                </div>
-                                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                                    <thead>
-                                        <tr style={{ background: '#f3f4f6' }}>
-                                            <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Item Code</th>
-                                            <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Description</th>
-                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Qty</th>
-                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Rate</th>
-                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Amount</th>
-                                            <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Profit</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {sale.items.map((item, i) => (
-                                            <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                                                <td style={{ padding: '5px 10px', fontFamily: 'monospace', fontSize: '12px', fontWeight: 'bold' }}>{item.item_code}</td>
-                                                <td style={{ padding: '5px 10px', color: '#374151' }}>{item.item_description}</td>
-                                                <td style={{ padding: '5px 10px', textAlign: 'right' }}>{item.quantity}</td>
-                                                <td style={{ padding: '5px 10px', textAlign: 'right' }}>{fmt(item.sale_rate)}</td>
-                                                <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 'bold' }}>{fmt(item.amount)}</td>
-                                                <td style={{ padding: '5px 10px', textAlign: 'right', color: '#10b981' }}>{fmt(item.profit)}</td>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                        <thead>
+                                            <tr style={{ background: '#f3f4f6' }}>
+                                                <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Item Code</th>
+                                                <th style={{ padding: '6px 10px', textAlign: 'left', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Description</th>
+                                                <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Qty</th>
+                                                <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Rate</th>
+                                                <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Amount</th>
+                                                <th style={{ padding: '6px 10px', textAlign: 'right', fontSize: '11px', color: '#374151', fontWeight: '600' }}>Profit</th>
                                             </tr>
-                                        ))}
-                                        <tr style={{ background: '#eff6ff', borderTop: '2px solid #bfdbfe' }}>
-                                            <td colSpan="2" style={{ padding: '6px 10px', fontWeight: 'bold' }}>
-                                                Totals — {sale.total_quantity} items
-                                                {sale.misc_charges > 0 && <span style={{ color: '#059669', marginLeft: '8px' }}> — Misc: {fmt(sale.misc_charges)}</span>}
-                                                {sale.discount > 0 && <span style={{ color: '#ef4444', marginLeft: '8px' }}> — Discount: {fmt(sale.discount)}</span>}
-                                            </td>
-                                            <td></td>
-                                            <td></td>
-                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#1e40af' }}>{fmt(sale.total_amount + (sale.misc_charges || 0) - (sale.discount || 0))}</td>
-                                            <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#10b981' }}>{fmt(sale.profit)}</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        ))}
+                                        </thead>
+                                        <tbody>
+                                            {sale.items.map((item, i) => (
+                                                <tr key={i} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                                                    <td style={{ padding: '5px 10px', fontFamily: 'monospace', fontSize: '12px', fontWeight: 'bold' }}>{item.item_code}</td>
+                                                    <td style={{ padding: '5px 10px', color: '#374151' }}>{item.item_description}</td>
+                                                    <td style={{ padding: '5px 10px', textAlign: 'right' }}>{item.quantity}</td>
+                                                    <td style={{ padding: '5px 10px', textAlign: 'right' }}>{fmt(item.sale_rate)}</td>
+                                                    <td style={{ padding: '5px 10px', textAlign: 'right', fontWeight: 'bold' }}>{fmt(item.amount)}</td>
+                                                    <td style={{ padding: '5px 10px', textAlign: 'right', color: '#10b981' }}>{fmt(item.profit)}</td>
+                                                </tr>
+                                            ))}
+                                            <tr style={{ background: '#eff6ff', borderTop: '2px solid #bfdbfe' }}>
+                                                <td colSpan="2" style={{ padding: '6px 10px', fontWeight: 'bold' }}>
+                                                    Totals — {sale.total_quantity} items
+                                                    {sale.misc_charges > 0 && <span style={{ color: '#059669', marginLeft: '8px' }}> — Misc: {fmt(sale.misc_charges)}</span>}
+                                                    {sale.discount > 0 && <span style={{ color: '#ef4444', marginLeft: '8px' }}> — Discount: {fmt(sale.discount)}</span>}
+                                                </td>
+                                                <td></td>
+                                                <td></td>
+                                                <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#1e40af' }}>{fmt(sale.total_amount + (sale.misc_charges || 0) - (sale.discount || 0))}</td>
+                                                <td style={{ padding: '6px 10px', textAlign: 'right', fontWeight: 'bold', color: '#10b981' }}>{fmt(sale.profit)}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ))}
 
                         {/* Returns Section */}
                         {dailyReport.returns.length > 0 && (
@@ -459,7 +577,7 @@ function Reports({ currentUser }) {
                                     ↩️ Sales Returns ({dailyReport.returns.length})
                                 </h2>
                                 {dailyReport.returns.map((ret, idx) => (
-                                    <div key={idx} style={{ marginBottom: '14px', border: '1px solid #fecaca', borderRadius: '8px', overflow: 'hidden' }}>
+                                    <div key={idx} className="return-block" style={{ marginBottom: '14px', border: '1px solid #fecaca', borderRadius: '8px', overflow: 'hidden' }}>
                                         <div style={{ background: '#fff0f0', padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #fecaca' }}>
                                             <div>
                                                 <strong style={{ fontSize: '14px', color: '#991b1b' }}>Return #{ret.return_no || ret.id}</strong>
@@ -500,7 +618,7 @@ function Reports({ currentUser }) {
                         )}
 
                         {/* Print Footer */}
-                        <div style={{ marginTop: '20px', padding: '12px', background: '#f9fafb', borderRadius: '8px', borderTop: '2px solid #e5e7eb' }}>
+                        <div className="print-footer" style={{ marginTop: '20px', padding: '12px', background: '#f9fafb', borderRadius: '8px', borderTop: '2px solid #e5e7eb' }}>
                             <table className="summary-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
                                 <tbody>
                                     <tr><td style={{ padding: '4px 8px', fontWeight: 'bold' }}>Total Sales</td><td style={{ padding: '4px 8px', textAlign: 'right', color: '#10b981', fontWeight: 'bold' }}>{fmt(dailyReport.summary.totalSales)}</td></tr>

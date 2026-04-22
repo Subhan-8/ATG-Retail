@@ -2206,52 +2206,18 @@ ipcMain.handle('get-next-purchase-return-no', async () => {
 
 // Print receipt directly to thermal printer
 // Print receipt - Testing mode: Window with print dialog | Production mode: Silent thermal print
-ipcMain.handle('print-receipt', async (event, htmlContent) => {
+ipcMain.handle('print-receipt', async (event, payload) => {
   try {
-    // ===== TESTING MODE: Open receipt in visible window with print dialog =====
-    /*
-    const receiptWindow = new BrowserWindow({
-      width: 400,
-      height: 800,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true
-      },
-      title: 'Receipt',
-      autoHideMenuBar: true
-    });
-
-    // Load the HTML content
-    await receiptWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
-
-    // Show the window
-    receiptWindow.show();
-
-    // Wait a bit then trigger print dialog
-    setTimeout(() => {
-      receiptWindow.webContents.print({
-        silent: false,
-        printBackground: true,
-        margins: { marginType: 'none' },
-        pageSize: {
-          width: 63500, // 63.5mm
-          height: 297000
-        }
-      }, (success, errorType) => {
-        if (success) {
-          // Close window after successful print
-          setTimeout(() => receiptWindow.close(), 500);
-        } else {
-          console.error('Print failed:', errorType);
-        }
-      });
-    }, 1000);
-
-    return { success: true, mode: 'window' };
-    */
+    let htmlContent = payload;
+    let copies = 2; // Default to 2 for NewSale as requested previously
+    
+    // If sent as an object (e.g. from Reports)
+    if (payload && typeof payload === 'object' && payload.html) {
+        htmlContent = payload.html;
+        if (payload.copies) copies = payload.copies;
+    }
 
     // ===== PRODUCTION MODE: Silent print to thermal printer =====
-    // Uncomment below and comment out above section for deployment
     const win = new BrowserWindow({ 
       show: false, 
       webPreferences: { 
@@ -2262,8 +2228,8 @@ ipcMain.handle('print-receipt', async (event, htmlContent) => {
     
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
     
-    // Print two copies for thermal printer
-    for (let i = 0; i < 2; i++) {
+    // Print configured copies for thermal printer
+    for (let i = 0; i < copies; i++) {
         await new Promise((resolve) => {
           win.webContents.print({
             silent: true,
@@ -3228,7 +3194,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
 
       // Cash retained = what the customer owed minus what was paid digitally
       const billAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
-      const cash = Math.max(0, billAmt - digital);
+      const cash = billAmt - digital;
 
       const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0) + (sale.misc_charges || 0) - (sale.discount || 0);
       return { ...sale, items, cash, digital, profit: totalProfit, breakdown };
@@ -3295,7 +3261,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
     });
 
     // Net cash = cash collected from sales minus cash refunded for returns
-    const netCash = Math.max(0, totalCash - totalReturns);
+    const netCash = totalCash - totalReturns;
 
     return {
       sales: enrichedSales,
@@ -3708,7 +3674,7 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
             }
         }
         dayMap[s.day].totalDigital += digital;
-        dayMap[s.day].totalCash += Math.max(0, s.bill_amt - digital);
+        dayMap[s.day].totalCash += (s.bill_amt - digital);
     }
     detailedSalesStmt.free();
 
