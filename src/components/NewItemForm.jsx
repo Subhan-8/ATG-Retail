@@ -62,6 +62,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
   const [saleRates, setSaleRates] = useState({});
+  const [variantOverrideRates, setVariantOverrideRates] = useState({});
   const [marginPercentages, setMarginPercentages] = useState({});
   const [showMarginPanel, setShowMarginPanel] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -275,10 +276,15 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         if (details.variants && details.variants.length > 0) {
           // Populate Sale Rates map
           const map = {};
+          const overrides = {};
           details.variants.forEach(v => {
             map[v.size] = String(v.sale_rate || '');
+            if (v.item_no_suffix || v.label) {
+              overrides[v.item_no_suffix || v.label] = String(v.sale_rate || '');
+            }
           });
           setSaleRates(map);
+          setVariantOverrideRates(overrides);
 
           // Detect Legacy status
           if (details.variants.length === 1 && (details.variants[0].item_code === editItemData.item_no || !details.variants[0].label)) {
@@ -549,6 +555,16 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       ...prev,
       [size]: value
     }));
+
+    // Clear overrides for any variant belonging to this size so they sync up
+    const variantsInSize = getGeneratedVariants().filter(v => v.size === size);
+    setVariantOverrideRates(prev => {
+      const copy = { ...prev };
+      variantsInSize.forEach(v => {
+        delete copy[v.letter];
+      });
+      return copy;
+    });
   };
 
   // Handle margin percentage change
@@ -658,7 +674,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       size: g.size,
       label: g.letter,
       value: g.value,
-      saleRate: saleRates[g.size],
+      saleRate: variantOverrideRates[g.letter] !== undefined ? variantOverrideRates[g.letter] : saleRates[g.size],
       itemCode: g.itemCode // Passed for Legacy Mode
     }));
 
@@ -758,6 +774,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     // Keep selectedCompany as is - don't reset it
     setPurchaseRate('');
     setSaleRates({});
+    setVariantOverrideRates({});
     setPhotoFile(null);
     setPhotoPreview(null);
     setShowProfitSheet(false); // Close profit sheet on reset
@@ -1273,7 +1290,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                           className="right-text"
                           style={{ backgroundColor: bg }}
                         >
-                          {saleRates[variant.size] ? `${saleRates[variant.size]}` : '-'}
+                          {variantOverrideRates[variant.letter] !== undefined 
+                            ? `${variantOverrideRates[variant.letter]}` 
+                            : (saleRates[variant.size] ? `${saleRates[variant.size]}` : '-')}
                         </td>
                       </tr>
                     );

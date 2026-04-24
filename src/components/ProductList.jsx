@@ -187,4 +187,4 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
   );
 }
 
-export default ProductList;
+export default React.memo(ProductList, (prev, next) => prev.isActive === next.isActive && prev.currentUser === next.currentUser);

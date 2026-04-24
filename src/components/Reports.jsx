@@ -62,12 +62,8 @@ function Reports({ currentUser }) {
         fetchReport();
     }, [activeTab, startDate, endDate]);
 
-    // Also refresh when the window regains focus (user returns from New Sale screen)
-    useEffect(() => {
-        const onFocus = () => fetchReport();
-        window.addEventListener('focus', onFocus);
-        return () => window.removeEventListener('focus', onFocus);
-    }, [activeTab, startDate, endDate]);
+    // Explicitly removed: Refreshing heavy Reports on window focus freezes the app due to synchronous DB queries.
+    // The user should explicitly click "Refresh" when they return to Reports to see new data.
 
     const fmt = (amount) => Math.round(amount || 0).toLocaleString();
 
@@ -118,22 +114,18 @@ function Reports({ currentUser }) {
             </head>
             <body>
               <div class="center header">Al-Touheed Garments</div>
-              <div class="center date-header">Daily Report: ${subtitle}</div>
+              <div class="center date-header" style="font-size: 22px;">${subtitle}</div>
               <div class="line-solid"></div>
               
               <div class="row">
                 <div>
-                  <span class="title-col">Net Sales</span>
+                  <span class="title-col">Total Sales</span>
                   <span class="meta-col">(${dailyReport.sales.length} Invs, ${dailyReport.summary.totalSoldItems || 0} Items)</span>
                 </div>
-                <span class="amt-col-main">${fmt(dailyReport.summary.netSales)}</span>
+                <span class="amt-col-main">${fmt(dailyReport.summary.totalSales)}</span>
               </div>
               <div class="line-solid"></div>
 
-              <div class="row">
-                <div><span class="title-col">Net Cash in Hand</span></div>
-                <span class="amt-col-main">${fmt(dailyReport.summary.netCash)}</span>
-              </div>
               <div class="row">
                 <div>
                   <span class="title-col">Returns</span>
@@ -191,6 +183,11 @@ function Reports({ currentUser }) {
                       `;
                 }
             }).join('')}
+              <div class="line-solid"></div>
+              <div class="row" style="margin-top: 8px;">
+                <div><span class="title-col">Net Cash in Hand</span></div>
+                <span class="amt-col-main">${fmt(dailyReport.summary.netCash)}</span>
+              </div>
               <div class="line-solid"></div>
             </body>
             </html>
@@ -889,4 +886,4 @@ function Reports({ currentUser }) {
     );
 }
 
-export default Reports;
+export default React.memo(Reports, (prev, next) => prev.currentUser === next.currentUser);

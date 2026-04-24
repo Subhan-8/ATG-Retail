@@ -389,4 +389,4 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
     );
 }
 
-export default PurchaseReturnList;
+export default React.memo(PurchaseReturnList, (prev, next) => prev.isActive === next.isActive && prev.currentUser === next.currentUser);

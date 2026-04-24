@@ -252,4 +252,4 @@ function SalesReturnList({ onEditReturn, currentUser }) {
     );
 }
 
-export default SalesReturnList;
+export default React.memo(SalesReturnList, (prev, next) => prev.isActive === next.isActive && prev.currentUser === next.currentUser);

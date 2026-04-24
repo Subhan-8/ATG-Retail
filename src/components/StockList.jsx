@@ -11,6 +11,16 @@ function StockList() {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('All'); // All, In Stock, Low Stock, Out of Stock
 
+  // Stock Adjustment State
+  const [editingStockItem, setEditingStockItem] = useState(null);
+  const [editingStockValue, setEditingStockValue] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+
+  // Rate Editing State
+  const [editingRateItem, setEditingRateItem] = useState(null);
+  const [editingRateValue, setEditingRateValue] = useState('');
+  const [savingRate, setSavingRate] = useState(false);
+
   useEffect(() => {
     loadStock();
   }, []);
@@ -71,6 +81,74 @@ function StockList() {
     if (stock <= 0) return 'badge-danger';
     if (stock <= 5) return 'badge-warning';
     return 'badge-success';
+  };
+
+  const handleSaveStock = async () => {
+    if (!editingStockItem) return;
+    const qtyNum = parseInt(editingStockValue);
+    if (isNaN(qtyNum)) {
+      alert("Please enter a valid quantity amount");
+      return;
+    }
+    
+    // Difference between what user wants as totals vs current stock
+    const diff = qtyNum - editingStockItem.available_stock;
+    if (diff === 0) {
+      setEditingStockItem(null);
+      return; 
+    }
+
+    setAdjusting(true);
+    try {
+      const res = await ipcRenderer.invoke('adjust-stock', { 
+        item_code: editingStockItem.item_code, 
+        adjustment_qty: diff, 
+        notes: 'Inline stock edit from inventory' 
+      });
+
+      if (res.success) {
+        setEditingStockItem(null);
+        loadStock(); // Refresh data
+      } else {
+        alert("Error: " + res.error);
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error saving adjustment");
+    } finally {
+      setAdjusting(false);
+    }
+  };
+
+  const handleSaveRate = async () => {
+    if (!editingRateItem) return;
+    const newRate = parseFloat(editingRateValue);
+    if (isNaN(newRate)) return;
+
+    const pRate = parseFloat(editingRateItem.p_purchase_rate || 0);
+    if (newRate < pRate) {
+      alert(`Sale rate (${newRate}) cannot be less than Purchase rate (${pRate})`);
+      return;
+    }
+
+    setSavingRate(true);
+    try {
+      const res = await ipcRenderer.invoke('update-variant-sale-rate', {
+        item_code: editingRateItem.item_code,
+        new_rate: newRate
+      });
+      if (res.success) {
+        setEditingRateItem(null);
+        loadStock(); // Refresh data
+      } else {
+        alert("Error updating rate: " + res.error);
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Error saving rate");
+    } finally {
+      setSavingRate(false);
+    }
   };
 
   return (
@@ -146,7 +224,8 @@ function StockList() {
                 <th>Variant</th>
 
                 <th className="center-text">Available</th>
-                <th className="right-text">Sale Rate</th>
+                <th className="right-text" style={{ minWidth: '90px' }}>Purchase</th>
+                <th className="right-text" style={{ minWidth: '130px' }}>Sale Rate</th>
 
               </tr>
             </thead>
@@ -160,12 +239,78 @@ function StockList() {
                   <td>{item.variant_name}</td>
 
                   <td className="center-text">
-                    <span className={`stock-badge ${getStockBadgeClass(item.available_stock)}`}>
-                      {item.available_stock}
-                    </span>
+                    {editingStockItem?.item_code === item.item_code ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                        <input 
+                          type="number"
+                          value={editingStockValue}
+                          onChange={(e) => setEditingStockValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveStock();
+                            if (e.key === 'Escape') setEditingStockItem(null);
+                          }}
+                          autoFocus
+                          disabled={adjusting}
+                          className="inline-rate-edit"
+                          style={{ width: '70px', padding: '4px', textAlign: 'center' }}
+                        />
+                        <button className="btn-icon" onClick={handleSaveStock} disabled={adjusting} style={{ transform: 'scale(1.2)' }}>✅</button>
+                        <button className="btn-icon" onClick={() => setEditingStockItem(null)} disabled={adjusting} style={{ transform: 'scale(1.2)' }}>✖️</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                        <span className={`stock-badge ${getStockBadgeClass(item.available_stock)}`}>
+                          {item.available_stock}
+                        </span>
+                        <button 
+                          className="btn-icon" 
+                          title="Adjust Stock"
+                          onClick={() => {
+                            setEditingStockItem(item);
+                            setEditingStockValue(String(item.available_stock));
+                          }}
+                        >
+                          ✏️
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td className="right-text">
-                    <span className="rate-green">{item.sale_rate}</span>
+                    <span className="rate-purchase">{Math.round(item.p_purchase_rate || 0)}</span>
+                  </td>
+                  <td className="right-text">
+                    {editingRateItem?.item_code === item.item_code ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                        <input 
+                          type="number"
+                          value={editingRateValue}
+                          onChange={(e) => setEditingRateValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveRate();
+                            if (e.key === 'Escape') setEditingRateItem(null);
+                          }}
+                          autoFocus
+                          disabled={savingRate}
+                          className="inline-rate-edit"
+                        />
+                        <button className="btn-icon" onClick={handleSaveRate} disabled={savingRate} style={{ transform: 'scale(1.2)' }}>✅</button>
+                        <button className="btn-icon" onClick={() => setEditingRateItem(null)} disabled={savingRate} style={{ transform: 'scale(1.2)' }}>✖️</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '4px' }}>
+                        <span className="rate-green">{item.sale_rate}</span>
+                        <button 
+                          className="btn-icon" 
+                          title="Edit Sale Rate"
+                          onClick={() => {
+                            setEditingRateItem(item);
+                            setEditingRateValue(item.sale_rate || '');
+                          }}
+                        >
+                          ✏️
+                        </button>
+                      </div>
+                    )}
                   </td>
 
                 </tr>
@@ -178,4 +323,4 @@ function StockList() {
   );
 }
 
-export default StockList;
+export default React.memo(StockList);

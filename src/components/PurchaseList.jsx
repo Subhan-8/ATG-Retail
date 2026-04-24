@@ -345,4 +345,4 @@ function PurchaseList({ onEditPurchase, isActive }) {
   );
 }
 
-export default PurchaseList;
+export default React.memo(PurchaseList, (prev, next) => prev.isActive === next.isActive);

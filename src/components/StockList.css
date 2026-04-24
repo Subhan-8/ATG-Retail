@@ -172,22 +172,27 @@
 
 /* Description */
 .data-table th:nth-child(2) {
-  width: 28%;
+  width: 20%;
 }
 
 /* Variant */
 .data-table th:nth-child(3) {
-  width: 28%;
+  width: 22%;
 }
 
 /* Available */
 .data-table th:nth-child(4) {
-  width: 10%;
+  width: 16%;
+}
+
+/* Purchase Rate */
+.data-table th:nth-child(5) {
+  width: 12%;
 }
 
 /* Sale Rate */
-.data-table th:nth-child(5) {
-  width: 24%;
+.data-table th:nth-child(6) {
+  width: 20%;
 }
 
 .data-table thead th {
@@ -231,8 +236,8 @@
 /* Extra padding for last column to avoid scrollbar overlap */
 .data-table th:last-child,
 .data-table td:last-child,
-.data-table th:nth-child(5),
-.data-table td:nth-child(5) {
+.data-table th:nth-child(6),
+.data-table td:nth-child(6) {
   padding-right: 30px !important;
 }
 
@@ -254,6 +259,52 @@
   color: #667eea;
   font-family: 'Consolas', monospace;
   font-size: 1rem;
+}
+
+.rate-green, .rate-purchase {
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-weight: 900;
+  font-size: 1.05rem;
+  letter-spacing: 0.3px;
+  display: inline-block;
+  min-width: 60px;
+  text-align: center;
+  transition: all 0.2s;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+.rate-green {
+  background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+  color: #065f46;
+  box-shadow: 0 2px 4px rgba(5, 150, 105, 0.2);
+  border: 1px solid #a7f3d0;
+}
+
+.rate-purchase {
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  color: #1e40af;
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);
+  border: 1px solid #dbeafe;
+}
+
+.inline-rate-edit {
+  width: 90px;
+  padding: 6px 10px;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: right;
+  border: 2px solid #3b82f6;
+  border-radius: 6px;
+  outline: none;
+  background-color: #f8fafc;
+  color: #0f172a;
+  transition: all 0.2s;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.inline-rate-edit:focus {
+  background-color: white;
 }
 
 .badge-gray {
@@ -305,20 +356,6 @@
 
 }
 
-.rate-green {
-  color: #065f46;
-  background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
-  font-weight: 900;
-  font-size: 1.05rem;
-  padding: 8px 14px;
-  border-radius: 8px;
-  display: inline-block;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  letter-spacing: 0.3px;
-  box-shadow: 0 2px 4px rgba(5, 150, 105, 0.15);
-  border: 1px solid #a7f3d0;
-}
-
 /* Button Styles */
 .btn-primary {
   background: linear-gradient(135deg, #00d4ff 0%, #0099cc 100%);
@@ -356,4 +393,137 @@
 .empty-state p {
   font-size: 1.1rem;
   color: #999;
+}
+
+/* Stock Edit Modal */
+.modal-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-content.stock-adj-modal {
+  background: white;
+  min-width: 400px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+}
+
+.modal-header {
+  background: #f8f9fa;
+  padding: 15px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #ebedf3;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: #1e1e2d;
+}
+
+.close-btn {
+  background: none;
+  border: none;
+  font-size: 1.2rem;
+  color: #7e8299;
+  cursor: pointer;
+  padding: 0;
+}
+
+.modal-body {
+  padding: 20px;
+}
+
+.item-info-banner {
+  background: #f3f6f9;
+  padding: 10px 15px;
+  border-radius: 6px;
+  margin-bottom: 20px;
+  font-size: 0.9rem;
+  color: #3f4254;
+}
+
+.form-group {
+  margin-bottom: 15px;
+}
+
+.form-group.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.form-group label {
+  font-weight: 600;
+  color: #3f4254;
+  font-size: 0.9rem;
+  margin-bottom: 5px;
+  display: block;
+}
+
+.current-stock-val {
+  font-size: 1.1rem;
+  font-weight: bold;
+  color: #1e1e2d;
+}
+
+.form-control {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #e4e6ef;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  box-sizing: border-box;
+}
+
+.form-control.text-right {
+  text-align: right;
+}
+
+.form-group.row .form-control {
+  width: 120px;
+}
+
+.modal-footer {
+  padding: 15px 20px;
+  background: #f8f9fa;
+  border-top: 1px solid #ebedf3;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.btn-secondary {
+  background: #e4e6ef;
+  color: #3f4254;
+  border: none;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 1.1rem;
+  padding: 4px;
+  border-radius: 4px;
+  transition: all 0.2s;
+  opacity: 0.7;
+}
+
+.btn-icon:hover {
+  background: #f3f6f9;
+  opacity: 1;
 }

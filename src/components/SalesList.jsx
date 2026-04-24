@@ -130,4 +130,4 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   );
 }
 
-export default SalesList;
+export default React.memo(SalesList, (prev, next) => prev.isActive === next.isActive && prev.currentUser === next.currentUser);

@@ -9,9 +9,65 @@ const PDFDocument = require('pdfkit');
 const Store = require('electron-store');
 const FormData = require('form-data');
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
+const { exec } = require('child_process');
 
-// Initialize electron-store for email settings
-const store = new Store();
+// Points to C:\ProgramData\al-touheed-garments on Windows
+const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
+
+// Define userDataDir as a function to avoid calling app.getPath before ready
+const getUserDataDir = () => app.getPath('userData');
+
+// Ensure shared directory exists
+if (!fs.existsSync(sharedDataDir)) {
+  try {
+    fs.mkdirSync(sharedDataDir, { recursive: true });
+  } catch (err) {
+    console.error('Could not create shared directory:', err);
+  }
+}
+
+// MIGRATION LOGIC: If a user has existing local data in AppData, 
+// move it to ProgramData so it becomes shared across all Windows users.
+function migrateToSharedStorage() {
+  const filesToMigrate = ['altouheed.db', 'config.json'];
+  const userDataPath = getUserDataDir();
+  
+  filesToMigrate.forEach(fileName => {
+    const oldPath = path.join(userDataPath, fileName);
+    const newPath = path.join(sharedDataDir, fileName);
+    
+    if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) {
+      try {
+        fs.copyFileSync(oldPath, newPath);
+        console.log(`[MIGRATION] Migrated ${fileName} to shared storage`);
+      } catch (err) {
+        console.error(`[MIGRATION] Failed to migrate ${fileName}:`, err);
+      }
+    }
+  });
+}
+
+// Initialization will happen in app.whenReady()
+function initializeSharedEnvironment() {
+  if (process.platform === 'win32') {
+    migrateToSharedStorage();
+    grantSharedPermissions(sharedDataDir);
+  }
+}
+
+// Ensure "Users" group has full Modify access to the shared folder on Windows
+function grantSharedPermissions(dirPath) {
+  if (process.platform !== 'win32') return;
+  // (OI)(CI)M = Object Inherit, Container Inherit, Modify access
+  const cmd = `icacls "${dirPath}" /grant Users:(OI)(CI)M /T /C`;
+  exec(cmd, (err, stdout, stderr) => {
+    if (err) console.error(`[PERMISSIONS] Failed to grant access to ${dirPath}:`, err);
+    else console.log(`[PERMISSIONS] Successfully granted shared access to ${dirPath}`);
+  });
+}
+
+// Initialize electron-store in the shared directory
+const store = new Store({ cwd: sharedDataDir });
 
 // Enable Chromium print preview instead of system dialog
 app.commandLine.appendSwitch('enable-print-preview');
@@ -494,17 +550,29 @@ async function initDatabase() {
     );
   `);
 
+  // Create stock_adjustments table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS stock_adjustments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_code TEXT NOT NULL,
+      adjustment_qty INTEGER NOT NULL,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   // Create indexes for performance (crucial for quick stock calculation)
   db.run('CREATE INDEX IF NOT EXISTS idx_variant_item_code ON product_variants(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_item_code ON sale_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_item_code ON purchase_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_returns_item_code ON purchase_return_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_item_code ON sales_return_items(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_adjustments_item_code ON stock_adjustments(item_code);');
 }
 
 async function loadDatabaseFromFile() {
   const SQL = await initSqlJs();
-  const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
+  const dbPath = path.join(sharedDataDir, 'altouheed.db');
 
   if (fs.existsSync(dbPath)) {
     const buffer = fs.readFileSync(dbPath);
@@ -596,27 +664,15 @@ function findBackupDrive() {
     } catch (e) { /* continue search */ }
   }
 
-  // 2. Scan D: to Z:
-  const alphabet = 'DEFGHIJKLMNOPQRSTUVWXYZ';
-  for (const letter of alphabet) {
-    const driveRoot = `${letter}:\\`;
-    try {
-      const idFile = path.join(driveRoot, 'ATG_Backup', '.atg_system_id');
-      if (fs.existsSync(idFile)) {
-        const usbId = fs.readFileSync(idFile, 'utf8').trim();
-        if (usbId === systemId) {
-          console.log(`[BACKUP] Drive drift detected! Found paired drive at ${driveRoot} (was ${currentPath})`);
-          store.set('backupDrivePath', driveRoot);
-          return driveRoot;
-        }
-      }
-    } catch (e) { /* ignore unreachable drives */ }
-  }
+  // 2. Disabled D-Z synchronous scanning because it freezes the app upon every sale/transaction
+  // when an offline network drive is mapped in Windows (fs.existsSync blocks until network timeout).
+  // The system will only rely on currentPath. Drive drifts must be manually reconfigured in Settings.
   return null;
 }
 
+
 function saveDatabase() {
-  const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
+  const dbPath = path.join(sharedDataDir, 'altouheed.db');
   const data = db.export();
   const buffer = Buffer.from(data);
   fs.writeFileSync(dbPath, buffer);
@@ -729,7 +785,7 @@ ipcMain.handle('test-backup', async () => {
     return { success: false, error: 'No backup drive found. Please ensure it is plugged in.' };
   }
   try {
-    const dbPath = path.join(app.getPath('userData'), 'altouheed.db');
+    const dbPath = path.join(sharedDataDir, 'altouheed.db');
     const atgDir = path.join(backupRoot, 'ATG_Backup');
     fs.mkdirSync(atgDir, { recursive: true });
     
@@ -762,7 +818,7 @@ ipcMain.handle('restore-from-backup', async (event, specificFile) => {
     isRestoring = true; // PAUSE ALL AUTO-BACKUPS
     console.log('--- ENTERING RESTORE MODE ---');
 
-    const userDataPath = app.getPath('userData');
+    const userDataPath = sharedDataDir;
     const dbPath = path.join(userDataPath, 'altouheed.db');
 
     // 1. Create a safety copy of current DB locally
@@ -855,6 +911,7 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  initializeSharedEnvironment();
   await initDatabase();
   // Ensure existing backup drive is paired for dynamic discovery
   findBackupDrive();
@@ -1150,7 +1207,7 @@ ipcMain.handle('get-product-variants', async (event, productId) => {
 // Save product photo
 ipcMain.handle('save-product-photo', async (event, { productId, photoData }) => {
   try {
-    const photosDir = path.join(app.getPath('userData'), 'photos');
+    const photosDir = path.join(sharedDataDir, 'photos');
     if (!fs.existsSync(photosDir)) {
       fs.mkdirSync(photosDir, { recursive: true });
     }
@@ -2014,7 +2071,7 @@ ipcMain.handle('get-stock-levels', async () => {
   try {
     const pvQuery = `
       SELECT 
-        p.id as product_id, p.item_no, p.description, p.category, p.size_range,
+        p.id as product_id, p.item_no, p.description, p.category, p.size_range, p.purchase_rate as p_purchase_rate,
         pv.id as variant_id, pv.size, pv.label, pv.value as variant_name, pv.sale_rate, pv.item_code, pv.position
       FROM (SELECT * FROM product_variants GROUP BY item_code COLLATE NOCASE) pv
       INNER JOIN products p ON pv.product_id = p.id
@@ -2031,6 +2088,7 @@ ipcMain.handle('get-stock-levels', async () => {
       item.total_returned = 0;
       item.total_sold = 0;
       item.s_returned = 0;
+      item.total_adjustment = 0;
       return item;
     });
 
@@ -2051,20 +2109,67 @@ ipcMain.handle('get-stock-levels', async () => {
     const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code`);
     const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code`);
     const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code`);
+    const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code`);
 
     purchases.forEach(p => { if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty; });
     returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
     sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
     sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+    adjustments.forEach(a => { if (stockMap[a.itemCode]) stockMap[a.itemCode].total_adjustment += a.qty; });
 
     stockList.forEach(item => {
-      item.available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned;
+      item.available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned + item.total_adjustment;
     });
 
     return stockList;
   } catch (error) {
     console.error('Error fetching stock levels:', error);
     return [];
+  }
+});
+
+// Stock Adjustment
+ipcMain.handle('adjust-stock', async (event, { item_code, adjustment_qty, notes }) => {
+  try {
+    db.run(
+      'INSERT INTO stock_adjustments (item_code, adjustment_qty, notes, created_at) VALUES (?, ?, ?, datetime("now"))',
+      [item_code, adjustment_qty, notes || '']
+    );
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error adjusting stock:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Update Variant Sale Rate
+ipcMain.handle('update-variant-sale-rate', async (event, { item_code, new_rate }) => {
+  try {
+    const saleRate = Math.round(parseFloat(new_rate) || 0);
+
+    db.run(
+      'UPDATE product_variants SET sale_rate = ? WHERE item_code = ? COLLATE NOCASE',
+      [saleRate, item_code]
+    );
+
+    // Re-calculate the average sale rate for the parent product to keep base metadata in sync
+    const prodRes = db.exec('SELECT product_id FROM product_variants WHERE item_code = ? COLLATE NOCASE', [item_code]);
+    if (prodRes.length > 0 && prodRes[0].values.length > 0) {
+      const productId = prodRes[0].values[0][0];
+      
+      const avgRes = db.exec('SELECT AVG(sale_rate) FROM product_variants WHERE product_id = ?', [productId]);
+      if (avgRes.length > 0 && avgRes[0].values.length > 0) {
+        const avg = avgRes[0].values[0][0];
+        db.run('UPDATE products SET sale_rate = ? WHERE id = ?', [Math.round(avg), productId]);
+      }
+    }
+
+    saveDatabase();
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating sale rate:', error);
+    return { success: false, error: error.message };
   }
 });
 
@@ -2268,7 +2373,7 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         pv.label,
         pv.value as variant_name,
         COALESCE(pv.sale_rate, p.sale_rate) as sale_rate,
-        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) AS available_stock
+        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) + COALESCE(adj.total_adjustment, 0) AS available_stock
       FROM product_variants pv
       INNER JOIN products p ON pv.product_id = p.id
       LEFT JOIN (
@@ -2293,6 +2398,11 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
         FROM sales_return_items
         GROUP BY item_code
       ) s_ret ON s_ret.item_code = pv.item_code
+      LEFT JOIN (
+        SELECT item_code, SUM(adjustment_qty) as total_adjustment
+        FROM stock_adjustments
+        GROUP BY item_code
+      ) adj ON adj.item_code = pv.item_code
       WHERE pv.item_code = $code
       LIMIT 1
     `);
@@ -2551,7 +2661,7 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
         pv.value as current_variant_name,
         (
            SELECT 
-              COALESCE(purchases.total_purchased, 0) - COALESCE(sales.total_sold, 0) - COALESCE(returns.total_returned, 0) + COALESCE(s_returns.total_returned, 0)
+              COALESCE(purchases.total_purchased, 0) - COALESCE(sales.total_sold, 0) - COALESCE(returns.total_returned, 0) + COALESCE(s_returns.total_returned, 0) + COALESCE(adj.total_adjustment, 0)
            FROM product_variants pv_inner
            JOIN products p_inner ON pv_inner.product_id = p_inner.id
            LEFT JOIN (
@@ -2566,6 +2676,9 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
            LEFT JOIN (
              SELECT item_code, SUM(quantity) as total_returned FROM sales_return_items GROUP BY item_code
            ) s_returns ON s_returns.item_code = pv_inner.item_code
+           LEFT JOIN (
+             SELECT item_code, SUM(adjustment_qty) as total_adjustment FROM stock_adjustments GROUP BY item_code
+           ) adj ON adj.item_code = pv_inner.item_code
            WHERE pv_inner.product_id = si.product_id AND pv_inner.item_code = si.item_code
            LIMIT 1
         ) as current_stock
@@ -3371,6 +3484,7 @@ ipcMain.handle('get-stock-report', async () => {
       item.total_returned = 0;
       item.total_sold = 0;
       item.s_returned = 0;
+      item.total_adjustment = 0;
       return item;
     });
 
@@ -3391,6 +3505,7 @@ ipcMain.handle('get-stock-report', async () => {
     const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code COLLATE NOCASE`);
     const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code COLLATE NOCASE`);
     const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code COLLATE NOCASE`);
+    const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code COLLATE NOCASE`);
 
     let missingCodes = new Set();
     purchases.forEach(p => { 
@@ -3402,13 +3517,14 @@ ipcMain.handle('get-stock-report', async () => {
     returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
     sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
     sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+    adjustments.forEach(a => { if (stockMap[a.itemCode]) stockMap[a.itemCode].total_adjustment += a.qty; });
 
     let total_items_in_stock = 0;
     let total_purchase_value = 0;
     let total_sale_value = 0;
 
     stockList.forEach(item => {
-      const available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned;
+      const available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned + item.total_adjustment;
       total_items_in_stock += available_stock;
       total_purchase_value += available_stock * (item.p_purchase_rate || 0);
       total_sale_value += available_stock * (item.sale_rate || item.p_sale_rate || 0);
