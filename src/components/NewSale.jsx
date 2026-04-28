@@ -11,6 +11,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const canViewPurchaseRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_purchase_rate'); // or just admin
   const canPreview = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_print_preview');
   const canDeleteRecords = currentUser?.role === 'admin' || currentUser?.permissions?.includes('delete_records');
+  const canApplyDiscountMisc = currentUser?.role === 'admin' || currentUser?.permissions?.includes('apply_discount_misc');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
@@ -1235,10 +1236,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               }).toUpperCase()}`})
             </span>
           )}
-          <span className="topbar-title">New Sale</span>
+          {onNewSale && !saleToEdit && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab" style={{ marginLeft: '10px' }}>+ New Sale</button>}
+          <span className="topbar-title yellow">New Sale</span>
         </div>
         <div className="topbar-right">
-          {onNewSale && !saleToEdit && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab">+ New Sale</button>}
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
           {/*<button 
             type="button" 
@@ -1537,27 +1538,31 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           <span>Subtotal</span>
           <span>{Math.round(totals.subTotal).toLocaleString()}</span>
         </div>
-        <div className="footer-discount">
-          <span>Misc (+)</span>
-          <input
-            type="number"
-            className="discount-input"
-            value={miscCharges}
-            onChange={(e) => setMiscCharges(e.target.value)}
-            placeholder="+"
-            style={{ color: '#059669', borderBottomColor: '#059669' }}
-          />
-        </div>
-        <div className="footer-discount">
-          <span>Discount (-)</span>
-          <input
-            type="number"
-            className="discount-input"
-            value={discount}
-            onChange={(e) => setDiscount(e.target.value)}
-            placeholder="-"
-          />
-        </div>
+        {canApplyDiscountMisc && (
+          <>
+            <div className="footer-discount">
+              <span>Misc (+)</span>
+              <input
+                type="number"
+                className="discount-input"
+                value={miscCharges}
+                onChange={(e) => setMiscCharges(e.target.value)}
+                placeholder="+"
+                style={{ color: '#059669', borderBottomColor: '#059669' }}
+              />
+            </div>
+            <div className="footer-discount">
+              <span>Discount (-)</span>
+              <input
+                type="number"
+                className="discount-input"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+                placeholder="-"
+              />
+            </div>
+          </>
+        )}
         <div className="footer-total-qty">
           <span>Total Qty</span>
           <strong>{totals.totalQty}</strong>

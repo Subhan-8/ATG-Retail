@@ -129,12 +129,23 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       // Set margin percentages from profit sheet (or fallback to default)
       const defaultMargins = {};
       newSizes.forEach(size => {
+        // Determine profit sheet category to pull from
+        let sheetCategory = category;
+        if (category === 'Boy' && sizeRange === 'M-L-XL') {
+          sheetCategory = 'MLXL';
+        }
+
         // Pull from profit sheet if available
-        if (profitSheet[category] && profitSheet[category][size]) {
-          defaultMargins[size] = profitSheet[category][size].percent || 0;
+        if (profitSheet[sheetCategory] && profitSheet[sheetCategory][size]) {
+          defaultMargins[size] = profitSheet[sheetCategory][size].percent || 0;
         } else {
           // Fallback to hardcoded defaults if profit sheet not loaded yet
-          if (size === 'Zero' || size === '1' || size === 'S' || size === '18' || size === '24' || size === '30') {
+          if (sheetCategory === 'MLXL') {
+            if (size === 'M') defaultMargins[size] = 10;
+            else if (size === 'L') defaultMargins[size] = 20;
+            else if (size === 'XL') defaultMargins[size] = 30;
+            else defaultMargins[size] = 20;
+          } else if (size === 'Zero' || size === '1' || size === 'S' || size === '18' || size === '24' || size === '30') {
             defaultMargins[size] = 10;
           } else if (size === '2' || size === 'M' || size === '26' || size === '32') {
             defaultMargins[size] = 20;
@@ -381,16 +392,22 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const loadProfitSheet = async () => {
     try {
       const rows = await ipcRenderer.invoke('get-profit-sheet');
-      const map = { Boy: {}, Girl: {}, 'New Born': {}, Kurta: {} };
+      const map = { Boy: {}, Girl: {}, 'New Born': {}, Kurta: {}, MLXL: {} };
 
       // Load saved values
       rows.forEach(r => {
         if (!map[r.category]) map[r.category] = {};
+        // Skip XL in Boy as it's now handled by MLXL section
+        if (r.category === 'Boy' && r.size === 'XL') return;
         map[r.category][r.size] = { percent: r.percent, rs: r.rs };
       });
 
+      // Explicitly ensure Boy doesn't have XL if it somehow got there
+      if (map.Boy) delete map.Boy.XL;
+
       // Define all sizes and populate with defaults from current code logic
-      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', 'XL', '20', '22', '24'];
+      const boySizes = ['Zero', '1', '2', '3', 'S', 'M', 'L', '20', '22', '24'];
+      const mlxlSizes = ['M', 'L', 'XL'];
       const girlSizes = ['Zero', '1', '2', '3', '18', '20', '22', '24', '26', '28', '30', '32', '34'];
       const kurtaSizes = ['14', '16', '18', '20', '22', '24', '26', '28', '30', '32', '34', '36'];
       const newbornSizes = ['0'];
@@ -405,6 +422,16 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
           else if (size === '22') defaultPercent = 20;
           else if (size === '24') defaultPercent = 30;
           map.Boy[size] = { percent: defaultPercent, rs: 0 };
+        }
+      });
+
+      mlxlSizes.forEach(size => {
+        if (!map.MLXL[size]) {
+          let defaultPercent = 20;
+          if (size === 'M') defaultPercent = 10;
+          else if (size === 'L') defaultPercent = 20;
+          else if (size === 'XL') defaultPercent = 30;
+          map.MLXL[size] = { percent: defaultPercent, rs: 0 };
         }
       });
 
@@ -592,9 +619,14 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       const calculated = baseRate * (1 + margin / 100);
 
       // Add RS value from profit sheet if available
+      let sheetCategory = category;
+      if (category === 'Boy' && sizeRange === 'M-L-XL') {
+        sheetCategory = 'MLXL';
+      }
+
       let rsAddition = 0;
-      if (profitSheet[category] && profitSheet[category][size]) {
-        rsAddition = parseFloat(profitSheet[category][size].rs || 0);
+      if (profitSheet[sheetCategory] && profitSheet[sheetCategory][size]) {
+        rsAddition = parseFloat(profitSheet[sheetCategory][size].rs || 0);
       }
 
       // Round to nearest 10
@@ -1451,7 +1483,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.keys(profitSheet.Boy || {}).map(size => (
+                    {Object.keys(profitSheet.Boy || {})
+                      .filter(size => size !== 'XL') // Completely remove XL from Boy display
+                      .map(size => (
                       <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
                         <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
                         <td style={{ padding: '6px' }}>
@@ -1517,9 +1551,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                   </tbody>
                 </table>
 
-                {/* Kurta Sizes (New Section under Boys) */}
+                {/* Kurta Sizes */}
                 <h4 style={{ fontSize: '1rem', marginTop: '24px', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Kurta Sizes</h4>
-                <div style={{ maxHeight: '250px', overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: '4px' }}>
+                <div style={{ maxHeight: '180px', overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: '4px' }}>
                   <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd', position: 'sticky', top: 0, zIndex: 1 }}>
@@ -1538,25 +1572,6 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                               value={profitSheet.Kurta[size]?.percent ?? 0}
                               onChange={(e) => handleProfitSheetChange('Kurta', size, 'percent', e.target.value)}
                               onWheel={(e) => e.target.blur()}
-                              onKeyDown={(e) => {
-                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
-                                } else if (e.key === 'ArrowLeft') {
-                                  e.preventDefault();
-                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
-                                } else if (e.key === 'ArrowUp') {
-                                  e.preventDefault();
-                                  const currentRow = e.target.closest('tr');
-                                  const prevRow = currentRow?.previousElementSibling;
-                                  prevRow?.querySelector('td:nth-child(2) input')?.focus();
-                                } else if (e.key === 'ArrowDown') {
-                                  e.preventDefault();
-                                  const currentRow = e.target.closest('tr');
-                                  const nextRow = currentRow?.nextElementSibling;
-                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
-                                }
-                              }}
                               style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
                             />
                           </td>
@@ -1566,27 +1581,6 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                               value={profitSheet.Kurta[size]?.rs ?? 0}
                               onChange={(e) => handleProfitSheetChange('Kurta', size, 'rs', e.target.value)}
                               onWheel={(e) => e.target.blur()}
-                              onKeyDown={(e) => {
-                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
-                                  e.preventDefault();
-                                  const currentRow = e.target.closest('tr');
-                                  const nextRow = currentRow?.nextElementSibling;
-                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
-                                } else if (e.key === 'ArrowLeft') {
-                                  e.preventDefault();
-                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
-                                } else if (e.key === 'ArrowUp') {
-                                  e.preventDefault();
-                                  const currentRow = e.target.closest('tr');
-                                  const prevRow = currentRow?.previousElementSibling;
-                                  prevRow?.querySelector('td:nth-child(3) input')?.focus();
-                                } else if (e.key === 'ArrowDown') {
-                                  e.preventDefault();
-                                  const currentRow = e.target.closest('tr');
-                                  const nextRow = currentRow?.nextElementSibling;
-                                  nextRow?.querySelector('td:nth-child(3) input')?.focus();
-                                }
-                              }}
                               style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
                             />
                           </td>
@@ -1672,6 +1666,45 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                     ))}
                   </tbody>
                 </table>
+
+                {/* MLXL Sizes (New Section) */}
+                <h4 style={{ fontSize: '1rem', marginTop: '24px', marginBottom: '12px', color: '#333', fontWeight: '600' }}>Boy MLXL Sizes</h4>
+                <div style={{ border: '1px solid #e0e0e0', borderRadius: '4px' }}>
+                  <table style={{ width: '100%', fontSize: '0.9rem', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ background: '#f5f5f5', borderBottom: '2px solid #ddd' }}>
+                        <th style={{ padding: '10px', textAlign: 'left', fontWeight: '600' }}>Size</th>
+                        <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>% Margin</th>
+                        <th style={{ padding: '10px', textAlign: 'center', fontWeight: '600' }}>+ RS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.keys(profitSheet.MLXL || {}).map(size => (
+                        <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                          <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.MLXL[size]?.percent ?? 0}
+                              onChange={(e) => handleProfitSheetChange('MLXL', size, 'percent', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.MLXL[size]?.rs ?? 0}
+                              onChange={(e) => handleProfitSheetChange('MLXL', size, 'rs', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 

@@ -10,7 +10,11 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectedRowRef = useRef(null);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (isActive) {
+      load();
+    }
+  }, [isActive]);
 
   const load = async () => {
     setLoading(true);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 console.log('--- MAIN PROCESS STARTED ---');
 const path = require('path');
 const fs = require('fs');
@@ -8,8 +8,24 @@ const nodemailer = require('nodemailer');
 const PDFDocument = require('pdfkit');
 const Store = require('electron-store');
 const FormData = require('form-data');
-const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
+const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
+const { initWhatsApp, sendMessageDirect, sendPDFDirect } = require('./whatsapp-bridge');
 const { exec } = require('child_process');
+
+// Enforce Single Instance
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (event, commandLine, workingDirectory) => {
+    // Someone tried to run a second instance, we should focus our window.
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
 
 // Points to C:\ProgramData\al-touheed-garments on Windows
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -31,11 +47,11 @@ if (!fs.existsSync(sharedDataDir)) {
 function migrateToSharedStorage() {
   const filesToMigrate = ['altouheed.db', 'config.json'];
   const userDataPath = getUserDataDir();
-  
+
   filesToMigrate.forEach(fileName => {
     const oldPath = path.join(userDataPath, fileName);
     const newPath = path.join(sharedDataDir, fileName);
-    
+
     if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) {
       try {
         fs.copyFileSync(oldPath, newPath);
@@ -73,9 +89,12 @@ const store = new Store({ cwd: sharedDataDir });
 app.commandLine.appendSwitch('enable-print-preview');
 
 let mainWindow;
+let SQL;
 let db;
 let dbWasJustCreated = false; // Flag to prevent overwriting USB backup with a blank DB
 let isRestoring = false;      // Flag to completely pause auto-backup during restoration flow
+let lastDbLoadTime = 0;
+
 
 /**
  * Unique ID for this computer to prevent cross-system backup overwrites.
@@ -109,7 +128,7 @@ function checkSystemMismatch(backupPath) {
 // Initialize Database
 async function initDatabase() {
   await loadDatabaseFromFile();
-  
+
   // Create tables
   db.run(`
     CREATE TABLE IF NOT EXISTS products (
@@ -280,7 +299,7 @@ async function initDatabase() {
   if (!prCols[0].values.some(r => r[1] === 'return_no')) {
     db.run('ALTER TABLE purchase_returns ADD COLUMN return_no TEXT;');
   }
-  
+
   // Re-numbering logic for purchase_returns if they have big numbers
   const prBig = db.exec("SELECT COUNT(*) FROM purchase_returns WHERE CAST(return_no AS INTEGER) > 1000000 OR return_no IS NULL");
   if (prBig[0].values[0][0] > 0) {
@@ -568,23 +587,62 @@ async function initDatabase() {
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_returns_item_code ON purchase_return_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_item_code ON sales_return_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_stock_adjustments_item_code ON stock_adjustments(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase_id ON purchase_items(purchase_id);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_return_id ON sales_return_items(return_id);');
 }
 
 async function loadDatabaseFromFile() {
-  const SQL = await initSqlJs();
+  if (!SQL) {
+    SQL = await initSqlJs();
+  }
   const dbPath = path.join(sharedDataDir, 'altouheed.db');
 
   if (fs.existsSync(dbPath)) {
     const buffer = fs.readFileSync(dbPath);
     db = new SQL.Database(buffer);
     dbWasJustCreated = false;
+    const stats = fs.statSync(dbPath);
+    lastDbLoadTime = stats.mtimeMs;
     console.log(`Database successfully loaded into memory: ${dbPath} (${(buffer.length / 1024).toFixed(1)} KB)`);
   } else {
     db = new SQL.Database();
     dbWasJustCreated = true;
+    lastDbLoadTime = Date.now();
     console.log('No database file found on disk; initialized new blank in-memory database.');
   }
 }
+
+// -- HOT RELOAD FOR CONCURRENT RDC USERS --
+function syncDatabaseFromDisk() {
+  const dbPath = path.join(sharedDataDir, 'altouheed.db');
+  if (!fs.existsSync(dbPath) || !SQL || isRestoring) return;
+  
+  try {
+    const stats = fs.statSync(dbPath);
+    // Add a tiny buffer (10ms) to avoid self-reloads due to filesystem precision
+    if (stats.mtimeMs > lastDbLoadTime + 10) {
+      console.log(`[SYNC] External database change detected (File: ${stats.mtimeMs}, Mem: ${lastDbLoadTime}). Reloading...`);
+      const buffer = fs.readFileSync(dbPath);
+      const newDb = new SQL.Database(buffer);
+      if (db) db.close(); // Clean up old memory
+      db = newDb;
+      lastDbLoadTime = stats.mtimeMs;
+    }
+  } catch (err) {
+    console.warn('[SYNC] Failed to hot-reload database from disk:', err.message);
+  }
+}
+
+// Intercept ALL IPC handlers to ensure we are always reading/writing the latest data
+const originalIpcHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = function(channel, listener) {
+  originalIpcHandle(channel, async (event, ...args) => {
+    syncDatabaseFromDisk();
+    return listener(event, ...args);
+  });
+};
+
 
 function isDatabaseBlank() {
   try {
@@ -621,7 +679,7 @@ function saveDailySnapshot(dbPath, backupRoot) {
   fs.mkdirSync(dailyDir, { recursive: true });
 
   const dailyFile = path.join(dailyDir, `altouheed_${today}.db`);
-  
+
   // LOGIC: Always overwrite today's snapshot so it stays synced with your latest work.
   // Tomorrow, this file will stop being touched, preserving today's final state forever.
   fs.copyFileSync(dbPath, dailyFile);
@@ -629,14 +687,14 @@ function saveDailySnapshot(dbPath, backupRoot) {
 
   // Prune old snapshots — keep last 30
   const files = fs.readdirSync(dailyDir)
-      .filter(f => f.startsWith('altouheed_') && f.endsWith('.db'))
-      .sort(); // oldest first (lexicographic = date order)
-    if (files.length > 30) {
-      const toDelete = files.slice(0, files.length - 30);
-      toDelete.forEach(f => {
-        try { fs.unlinkSync(path.join(dailyDir, f)); } catch (e) { /* ignore */ }
-      });
-    }
+    .filter(f => f.startsWith('altouheed_') && f.endsWith('.db'))
+    .sort(); // oldest first (lexicographic = date order)
+  if (files.length > 30) {
+    const toDelete = files.slice(0, files.length - 30);
+    toDelete.forEach(f => {
+      try { fs.unlinkSync(path.join(dailyDir, f)); } catch (e) { /* ignore */ }
+    });
+  }
 }
 
 /**
@@ -677,6 +735,10 @@ function saveDatabase() {
   const buffer = Buffer.from(data);
   fs.writeFileSync(dbPath, buffer);
 
+  // Update load time immediately to prevent self-reloading our own save
+  const stats = fs.statSync(dbPath);
+  lastDbLoadTime = stats.mtimeMs;
+
   // SAFETY: Skip USB backup if Restore is in progress OR database is blank/fresh
   if (isRestoring || dbWasJustCreated || isDatabaseBlank()) {
     console.log(`Skipping USB backup: ${isRestoring ? 'Restore In Progress' : 'DB Blank/Fresh'}`);
@@ -716,7 +778,7 @@ function saveDatabase() {
 ipcMain.handle('get-backup-settings', async () => {
   const backupRoot = findBackupDrive(); // Use dynamic discovery
   const configuredPath = store.get('backupDrivePath') || '';
-  
+
   let dailySnapshots = [];
   if (backupRoot) {
     const dailyDir = path.join(backupRoot, 'ATG_Backup', 'daily');
@@ -771,10 +833,10 @@ ipcMain.handle('set-backup-path', async (event, drivePath) => {
   const liveBackupFile = path.join(atgDir, 'altouheed.db');
   const hasExistingBackup = fs.existsSync(liveBackupFile);
 
-  return { 
-    success: true, 
+  return {
+    success: true,
     hasExistingBackup,
-    message: 'Backup drive connected.' 
+    message: 'Backup drive connected.'
   };
 });
 
@@ -788,11 +850,11 @@ ipcMain.handle('test-backup', async () => {
     const dbPath = path.join(sharedDataDir, 'altouheed.db');
     const atgDir = path.join(backupRoot, 'ATG_Backup');
     fs.mkdirSync(atgDir, { recursive: true });
-    
+
     // Perform the update
     fs.copyFileSync(dbPath, path.join(atgDir, 'altouheed.db'));
     saveDailySnapshot(dbPath, atgDir);
-    
+
     store.set('lastBackupTime', new Date().toISOString());
     store.set('lastBackupStatus', 'OK');
     return { success: true };
@@ -835,9 +897,9 @@ ipcMain.handle('restore-from-backup', async (event, specificFile) => {
     console.log('--- RESTORE MODE COMPLETED ---');
     isRestoring = false;
 
-    return { 
-      success: true, 
-      message: 'Database restored successfully! The app is now fully updated.' 
+    return {
+      success: true,
+      message: 'Database restored successfully! The app is now fully updated.'
     };
   } catch (err) {
     isRestoring = false;
@@ -889,7 +951,7 @@ function createWindow() {
   // Disable Electron's print dialog interception to avoid crashes
   mainWindow.webContents.on('before-input-event', (event, input) => {
     // Explicitly prevent native print and save dialogs from Chromium
-    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's')) {
+    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b')) {
       // Send IPC message to renderer to handle the shortcut
       mainWindow.webContents.send('global-keyboard-shortcut', {
         key: input.key.toLowerCase(),
@@ -901,23 +963,95 @@ function createWindow() {
       event.preventDefault();
     }
   });
-
-  // Override print to use PDF generation instead to avoid Windows print dialog crash
-  mainWindow.webContents.on('new-window', (event, url) => {
-    if (url.startsWith('file://') && url.includes('print')) {
-      event.preventDefault();
-    }
-  });
 }
+function rebuildMenu(windowStack = []) {
+  const template = [
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Sale', accelerator: 'CmdOrCtrl+B', click: () => { if (mainWindow) mainWindow.webContents.send('global-keyboard-shortcut', { key: 'b', ctrlKey: true }); } },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        ...windowStack.map((win) => ({
+          label: win.title,
+          click: () => {
+            if (mainWindow) mainWindow.webContents.send('switch-to-window', win.id);
+          }
+        })),
+        ...(windowStack.length > 0 ? [{ type: 'separator' }] : []),
+        { role: 'close' }
+      ]
+    },
+    {
+      role: 'help',
+      submenu: [
+        {
+          label: 'About ATG',
+          click: async () => {
+            const { dialog } = require('electron');
+            dialog.showMessageBox(mainWindow, {
+              title: 'About Al-Touheed Garments',
+              message: 'ATG Management System v1.1.0\nDeveloped for Al-Touheed Garments.',
+              buttons: ['OK']
+            });
+          }
+        }
+      ]
+    }
+  ];
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
+ipcMain.on('update-window-menu', (event, windowStack) => {
+  rebuildMenu(windowStack);
+});
 
 app.whenReady().then(async () => {
   initializeSharedEnvironment();
   await initDatabase();
+  initWhatsApp(ipcMain); // Start WhatsApp engine inside the app
   // Ensure existing backup drive is paired for dynamic discovery
   findBackupDrive();
   // Reset the fresh-DB flag so real user saves DO get backed up
   dbWasJustCreated = false;
   createWindow();
+  rebuildMenu();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -1185,6 +1319,31 @@ ipcMain.handle('get-all-products', async () => {
   } catch (error) {
     console.error('Error fetching products:', error);
     return [];
+  }
+});
+
+// For fast initial load
+ipcMain.handle('get-all-products-chunked', async (event, { limit, offset }) => {
+  try {
+    const result = db.exec(`SELECT * FROM products ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`);
+    if (result.length === 0) return { products: [], total: 0 };
+
+    const countRes = db.exec('SELECT COUNT(*) FROM products');
+    const total = countRes[0].values[0][0];
+
+    const columns = result[0].columns;
+    const values = result[0].values;
+
+    const products = values.map(row => {
+      const product = {};
+      columns.forEach((col, index) => { product[col] = row[index]; });
+      return product;
+    });
+
+    return { products, total };
+  } catch (error) {
+    console.error('Error fetching products chunked:', error);
+    return { products: [], total: 0 };
   }
 });
 
@@ -2079,7 +2238,7 @@ ipcMain.handle('get-stock-levels', async () => {
     `;
     const pvResult = db.exec(pvQuery);
     if (!pvResult.length) return [];
-    
+
     const columns = pvResult[0].columns;
     let stockList = pvResult[0].values.map(row => {
       const item = {};
@@ -2128,6 +2287,71 @@ ipcMain.handle('get-stock-levels', async () => {
   }
 });
 
+// Chunked for faster perceived performance
+ipcMain.handle('get-stock-levels-chunked', async (event, { limit, offset }) => {
+  try {
+    const pvQuery = `
+      SELECT 
+        p.id as product_id, p.item_no, p.description, p.category, p.size_range, p.purchase_rate as p_purchase_rate,
+        pv.id as variant_id, pv.size, pv.label, pv.value as variant_name, pv.sale_rate, pv.item_code, pv.position
+      FROM (SELECT * FROM product_variants GROUP BY item_code COLLATE NOCASE) pv
+      INNER JOIN products p ON pv.product_id = p.id
+      ORDER BY p.item_no, pv.position
+      LIMIT ${limit} OFFSET ${offset}
+    `;
+    const pvResult = db.exec(pvQuery);
+    if (!pvResult.length) return { items: [], total: 0 };
+
+    const countRes = db.exec('SELECT COUNT(*) FROM (SELECT item_code FROM product_variants GROUP BY item_code)');
+    const totalCount = countRes[0].values[0][0];
+
+    const columns = pvResult[0].columns;
+    let stockList = pvResult[0].values.map(row => {
+      const item = {};
+      columns.forEach((col, idx) => item[col] = row[idx]);
+      item.total_purchased = 0;
+      item.total_returned = 0;
+      item.total_sold = 0;
+      item.s_returned = 0;
+      item.total_adjustment = 0;
+      return item;
+    });
+
+    const currentItemCodes = stockList.map(i => `'${i.item_code}'`).join(',');
+    if (!currentItemCodes) return { items: stockList, total: totalCount };
+
+    const stockMap = {};
+    stockList.forEach(item => { if (item.item_code) stockMap[String(item.item_code).toUpperCase()] = item; });
+
+    const fetchFilteredAggregate = (query) => {
+      const res = db.exec(query);
+      if (!res.length) return [];
+      return res[0].values.map(row => ({ itemCode: String(row[0] || '').toUpperCase(), qty: parseInt(row[1]) || 0 }));
+    };
+
+    const purchases = fetchFilteredAggregate(`SELECT item_code, SUM(quantity) FROM purchase_items pi INNER JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 AND item_code IN (${currentItemCodes}) GROUP BY item_code`);
+    const returns = fetchFilteredAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items WHERE item_code IN (${currentItemCodes}) GROUP BY item_code`);
+    const sReturns = fetchFilteredAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items WHERE item_code IN (${currentItemCodes}) GROUP BY item_code`);
+    const sales = fetchFilteredAggregate(`SELECT item_code, SUM(quantity) FROM sale_items WHERE item_code IN (${currentItemCodes}) GROUP BY item_code`);
+    const adjustments = fetchFilteredAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments WHERE item_code IN (${currentItemCodes}) GROUP BY item_code`);
+
+    purchases.forEach(p => { if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty; });
+    returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
+    sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
+    sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+    adjustments.forEach(a => { if (stockMap[a.itemCode]) stockMap[a.itemCode].total_adjustment += a.qty; });
+
+    stockList.forEach(item => {
+      item.available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned + item.total_adjustment;
+    });
+
+    return { items: stockList, total: totalCount };
+  } catch (error) {
+    console.error('Error fetching stock chunked:', error);
+    return { items: [], total: 0 };
+  }
+});
+
 // Stock Adjustment
 ipcMain.handle('adjust-stock', async (event, { item_code, adjustment_qty, notes }) => {
   try {
@@ -2157,7 +2381,7 @@ ipcMain.handle('update-variant-sale-rate', async (event, { item_code, new_rate }
     const prodRes = db.exec('SELECT product_id FROM product_variants WHERE item_code = ? COLLATE NOCASE', [item_code]);
     if (prodRes.length > 0 && prodRes[0].values.length > 0) {
       const productId = prodRes[0].values[0][0];
-      
+
       const avgRes = db.exec('SELECT AVG(sale_rate) FROM product_variants WHERE product_id = ?', [productId]);
       if (avgRes.length > 0 && avgRes[0].values.length > 0) {
         const avg = avgRes[0].values[0][0];
@@ -2315,38 +2539,38 @@ ipcMain.handle('print-receipt', async (event, payload) => {
   try {
     let htmlContent = payload;
     let copies = 2; // Default to 2 for NewSale as requested previously
-    
+
     // If sent as an object (e.g. from Reports)
     if (payload && typeof payload === 'object' && payload.html) {
-        htmlContent = payload.html;
-        if (payload.copies) copies = payload.copies;
+      htmlContent = payload.html;
+      if (payload.copies) copies = payload.copies;
     }
 
     // ===== PRODUCTION MODE: Silent print to thermal printer =====
-    const win = new BrowserWindow({ 
-      show: false, 
-      webPreferences: { 
+    const win = new BrowserWindow({
+      show: false,
+      webPreferences: {
         nodeIntegration: false,
         contextIsolation: true
-      } 
+      }
     });
-    
+
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
-    
+
     // Print configured copies for thermal printer
     for (let i = 0; i < copies; i++) {
-        await new Promise((resolve) => {
-          win.webContents.print({
-            silent: true,
-            printBackground: true,
-            margins: { marginType: 'none' }
-          }, (success, errorType) => {
-            if (!success) console.error(`Silent print ${i+1} failed:`, errorType);
-            resolve(success);
-          });
+      await new Promise((resolve) => {
+        win.webContents.print({
+          silent: true,
+          printBackground: true,
+          margins: { marginType: 'none' }
+        }, (success, errorType) => {
+          if (!success) console.error(`Silent print ${i + 1} failed:`, errorType);
+          resolve(success);
         });
+      });
     }
-    
+
     setTimeout(() => {
       if (!win.isDestroyed()) win.close();
     }, 500);
@@ -2921,21 +3145,25 @@ ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
 
 ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
   try {
+    if (settings.mode === 'web') {
+      return { success: true };
+    }
+
     console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
     const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
       headers: {
         'Authorization': `Bearer ${settings.accessToken}`
       }
     });
-    
+
     if (!res.ok) {
       const errorText = await res.text();
       let parsed;
-      try { parsed = JSON.parse(errorText); } catch(e) { parsed = { error: { message: errorText } }; }
-      
+      try { parsed = JSON.parse(errorText); } catch (e) { parsed = { error: { message: errorText } }; }
+
       const errMsg = parsed.error?.message || errorText;
       const errCode = parsed.error?.code;
-      
+
       if (errCode === 190) {
         throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
       } else if (errCode === 100) {
@@ -2943,7 +3171,7 @@ ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
       }
       throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
     }
-    
+
     const data = await res.json();
     return { success: true, phone: data.display_phone_number };
   } catch (error) {
@@ -2965,26 +3193,56 @@ async function generateInvoicePDF(saleId, saleData, items) {
       doc.on('error', reject);
 
       // Header
-      doc.fontSize(20).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
-      doc.fontSize(10).font('Helvetica').text('Invoice', { align: 'center' });
+      doc.fontSize(24).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
+      doc.fontSize(12).font('Helvetica-Bold').text('Invoice', { align: 'center' });
       doc.moveDown();
 
       // Invoice Details
-      doc.fontSize(10);
-      doc.text(`Invoice #: ${saleData.invoiceNo} `, 50, 120);
-      doc.text(`Date: ${new Date(saleData.saleDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} `, 50, 135);
+      doc.fontSize(12);
+      doc.font('Helvetica-Bold').text('Invoice #:', 50, 120);
+      doc.font('Helvetica').text(`${saleData.invoiceNo} `, 120, 120);
+      
+      // Fetch the actual save time from database to avoid timezone issues
+      let displayDate = saleData.saleDate;
+      if (saleId) {
+        try {
+          const timeStmt = db.prepare('SELECT created_at FROM sales WHERE id = ?');
+          timeStmt.bind([saleId]);
+          if (timeStmt.step()) {
+            displayDate = timeStmt.getAsObject().created_at;
+          }
+          timeStmt.free();
+        } catch (e) {
+          console.error('Failed to fetch sale time:', e);
+        }
+      }
+
+      // Format date/time
+      const formattedDate = new Date(displayDate.replace(' ', 'T')).toLocaleString('en-GB', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      }).toUpperCase();
+
+      doc.font('Helvetica-Bold').text('Date:', 50, 140);
+      doc.font('Helvetica').text(formattedDate, 120, 140);
 
       if (saleData.customerName) {
-        doc.text(`Customer: ${saleData.customerName} `, 50, 150);
+        doc.font('Helvetica-Bold').text('Customer:', 50, 160);
+        doc.font('Helvetica').text(saleData.customerName, 120, 160);
         if (saleData.customerPhone) {
-          doc.text(`Phone: ${saleData.customerPhone} `, 50, 165);
+          doc.font('Helvetica-Bold').text('Phone:', 50, 180);
+          doc.font('Helvetica').text(saleData.customerPhone, 120, 180);
         }
       }
 
       // Items Table Header
-      const tableTop = saleData.customerName ? 200 : 170;
+      const tableTop = saleData.customerName ? 220 : 180;
       doc.moveDown();
-      doc.fontSize(10).font('Helvetica-Bold');
+      doc.fontSize(12).font('Helvetica-Bold');
 
       const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
       const lineY = tableTop - 5;
@@ -2999,7 +3257,7 @@ async function generateInvoicePDF(saleId, saleData, items) {
       doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
 
       // Items
-      doc.font('Helvetica');
+      doc.font('Helvetica').fontSize(11);
       let yPos = tableTop + 25;
       const lineHeight = 20;
 
@@ -3008,6 +3266,7 @@ async function generateInvoicePDF(saleId, saleData, items) {
         if (yPos > 700) {
           doc.addPage();
           yPos = 50;
+          doc.fontSize(11).font('Helvetica');
         }
 
         const total = (item.quantity || 0) * (item.sale_rate || 0);
@@ -3032,6 +3291,7 @@ async function generateInvoicePDF(saleId, saleData, items) {
             if (yPos > 650) {
               doc.addPage();
               yPos = 50;
+              doc.fontSize(11).font('Helvetica');
             }
 
             doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
@@ -3056,29 +3316,30 @@ async function generateInvoicePDF(saleId, saleData, items) {
       const discount = parseFloat(saleData.discount) || 0;
       const grandTotal = subtotal - discount;
 
-      doc.fontSize(11).font('Helvetica');
+      doc.fontSize(12).font('Helvetica-Bold');
       doc.text('Subtotal:', 350, yPos);
-      doc.text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+      doc.font('Helvetica').text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
 
       if (discount > 0) {
         yPos += 20;
-        doc.text('Discount:', 350, yPos);
-        doc.text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
+        doc.font('Helvetica-Bold').text('Discount:', 350, yPos);
+        doc.font('Helvetica').text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
       }
 
       yPos += 20;
-      doc.fontSize(12).font('Helvetica-Bold');
+      doc.fontSize(14).font('Helvetica-Bold');
       doc.text('Grand Total:', 350, yPos);
       doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
 
       if (saleData.paymentMethod) {
         yPos += 25;
-        doc.fontSize(10).font('Helvetica');
-        doc.text(`Payment: ${saleData.paymentMethod} `, 350, yPos);
+        doc.fontSize(11).font('Helvetica-Bold');
+        doc.text('Payment:', 350, yPos);
+        doc.font('Helvetica').text(saleData.paymentMethod, 450, yPos);
       }
 
       // Footer
-      doc.fontSize(9).font('Helvetica-Oblique');
+      doc.fontSize(10).font('Helvetica-Oblique');
       doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
 
       doc.end();
@@ -3159,27 +3420,50 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
       return { success: false, reason: 'disabled' };
     }
 
+    const recipient = settings.alwaysSendTo || saleData.customerPhone;
+    if (!recipient) {
+      console.log('No recipient phone number provided');
+      return { success: false, reason: 'no-phone' };
+    }
+
+    // --- MODE 1: WhatsApp Web (Direct Internal Engine) ---
+    if (settings.mode === 'web') {
+      console.log('[WHATSAPP-WEB] Sending via internal engine...');
+      
+      // Generate PDF
+      const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+      // Call bridge directly
+      const result = await sendPDFDirect(
+        recipient,
+        pdfBuffer,
+        `Invoice-${saleData.invoiceNo}.pdf`,
+        `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`
+      );
+
+      if (result) {
+        console.log(`Invoice sent via WhatsApp Web for sale #${saleId}`);
+        return { success: true };
+      } else {
+        throw new Error('Failed to send via internal WhatsApp engine');
+      }
+    }
+
+    // --- MODE 2: WhatsApp Cloud API (Existing Meta implementation) ---
     if (!settings.phoneNumberId || !settings.accessToken) {
       console.log('WhatsApp API details missing');
       return { success: false, reason: 'no-credentials' };
     }
-    
-    const recipient = settings.alwaysSendTo || saleData.customerPhone;
-    
-    if (!recipient) {
-      console.log('No recipient phone number provided (customer or fixed)');
-      return { success: false, reason: 'no-phone' };
-    }
 
     // Generate PDF
     const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
-    
+
     // Format phone for Meta API (No plus, no leading zero for Pak)
     let phoneStr = recipient.replace(/[^0-9]/g, '');
     if (phoneStr.startsWith('0')) {
       phoneStr = '92' + phoneStr.substring(1);
     }
-    
+
     // 1. Upload Media Document
     const formData = new FormData();
     formData.append('messaging_product', 'whatsapp');
@@ -3187,8 +3471,7 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
       filename: `Invoice-${saleData.invoiceNo}.pdf`,
       contentType: 'application/pdf'
     });
-    
-    console.log(`[WHATSAPP] Uploading invoice to Media API (Phone ID: ${settings.phoneNumberId})...`);
+
     const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
       method: 'POST',
       body: formData,
@@ -3205,12 +3488,7 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
     const uploadData = await uploadRes.json();
     const mediaId = uploadData.id;
 
-    if (!mediaId) {
-      throw new Error('Failed to retrieve media ID from WhatsApp upload response');
-    }
-
     // 2. Send Message Payload
-    console.log(`Sending WhatsApp invoice using media ID: ${mediaId}...`);
     const payload = {
       messaging_product: "whatsapp",
       recipient_type: "individual",
@@ -3237,13 +3515,15 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
       throw new Error(`Message send error ${sendRes.status}: ${respText}`);
     }
 
-    console.log(`Invoice whatsapp sent successfully for sale #${saleId}`);
     return { success: true };
   } catch (error) {
     console.error('Error sending invoice whatsapp:', error);
     return { success: false, error: error.message };
   }
 }
+
+// Note: Local WhatsApp Service Handlers moved to electron/whatsapp-bridge.js
+
 
 // --- Reports Handlers ---
 
@@ -3288,7 +3568,7 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
           const fullMethod = part.slice(0, colonIdx).trim(); // e.g. "JazzCash (1234)"
           const methodName = fullMethod.toLowerCase();
           const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          
+
           if (methodName.includes('jazzcash') || methodName.includes('easypais') || methodName.includes('raast') || methodName.includes('transfer') || methodName.includes('bank')) {
             digital += amt;
             breakdown[fullMethod] = (breakdown[fullMethod] || 0) + amt;
@@ -3300,8 +3580,8 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
         const pm = sale.payment_method.toLowerCase();
         const netAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
         if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
-            digital = netAmt;
-            breakdown[sale.payment_method] = netAmt;
+          digital = netAmt;
+          breakdown[sale.payment_method] = netAmt;
         }
       }
 
@@ -3475,7 +3755,7 @@ ipcMain.handle('get-stock-report', async () => {
     `;
     const pvResult = db.exec(pvQuery);
     if (!pvResult.length) return {};
-    
+
     const columns = pvResult[0].columns;
     let stockList = pvResult[0].values.map(row => {
       const item = {};
@@ -3508,8 +3788,8 @@ ipcMain.handle('get-stock-report', async () => {
     const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code COLLATE NOCASE`);
 
     let missingCodes = new Set();
-    purchases.forEach(p => { 
-      if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty; 
+    purchases.forEach(p => {
+      if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty;
       else if (p.itemCode && p.itemCode !== 'N') missingCodes.add(p.itemCode);
     });
     if (missingCodes.size > 0) console.log('[DEBUG] Orphaned purchase item_codes (deleted products):', Array.from(missingCodes));
@@ -3767,30 +4047,30 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
     `);
     detailedSalesStmt.bind([startDate, endDate]);
     while (detailedSalesStmt.step()) {
-        const s = detailedSalesStmt.getAsObject();
-        if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
-        
-        let digital = 0;
-        if (s.payment_method) {
-            const parts = s.payment_method.split(',');
-            for (const part of parts) {
-                const colonIdx = part.lastIndexOf(':');
-                if (colonIdx === -1) continue;
-                const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
-                const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-                if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
-                    digital += amt;
-                }
-            }
-            if (digital === 0) {
-                const pm = s.payment_method.toLowerCase();
-                if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
-                    digital = s.bill_amt;
-                }
-            }
+      const s = detailedSalesStmt.getAsObject();
+      if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+
+      let digital = 0;
+      if (s.payment_method) {
+        const parts = s.payment_method.split(',');
+        for (const part of parts) {
+          const colonIdx = part.lastIndexOf(':');
+          if (colonIdx === -1) continue;
+          const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
+          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+          if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
+            digital += amt;
+          }
         }
-        dayMap[s.day].totalDigital += digital;
-        dayMap[s.day].totalCash += (s.bill_amt - digital);
+        if (digital === 0) {
+          const pm = s.payment_method.toLowerCase();
+          if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
+            digital = s.bill_amt;
+          }
+        }
+      }
+      dayMap[s.day].totalDigital += digital;
+      dayMap[s.day].totalCash += (s.bill_amt - digital);
     }
     detailedSalesStmt.free();
 

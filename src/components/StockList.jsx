@@ -3,13 +3,21 @@ import './StockList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function StockList() {
+function StockList({ isActive }) {
   const [stockData, setStockData] = useState([]);
   const [filteredData, setFilteredData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('All'); // All, In Stock, Low Stock, Out of Stock
+  const searchInputRef = React.useRef(null);
+
+  useEffect(() => {
+    if (isActive && searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  }, [isActive]);
 
   // Stock Adjustment State
   const [editingStockItem, setEditingStockItem] = useState(null);
@@ -25,14 +33,25 @@ function StockList() {
     loadStock();
   }, []);
 
+  // Debounce search input
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [searchTerm]);
+
   useEffect(() => {
     filterData();
-  }, [searchTerm, categoryFilter, stockFilter, stockData]);
+  }, [debouncedSearch, categoryFilter, stockFilter, stockData]);
 
   const loadStock = async () => {
     setLoading(true);
-    const stock = await ipcRenderer.invoke('get-stock-levels');
-    setStockData(stock);
+    const stock = await ipcRenderer.invoke('get-stock-levels-chunked', { limit: 100, offset: 0 });
+    setStockData(stock.items);
+    if (stock.total > 100) {
+      ipcRenderer.invoke('get-stock-levels').then(setStockData);
+    }
     setLoading(false);
   };
 
@@ -40,12 +59,12 @@ function StockList() {
     let filtered = [...stockData];
 
     // Search filter
-    if (searchTerm) {
+    if (debouncedSearch) {
       filtered = filtered.filter(item =>
-        item.item_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.variant_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (item.item_no + item.label).toLowerCase().includes(searchTerm.toLowerCase())
+        item.item_no.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
+        item.description.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
+        item.variant_name.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
+        (item.item_no + item.label).toLowerCase().includes(debouncedSearch.toLowerCase())
       );
     }
 
@@ -178,6 +197,7 @@ function StockList() {
           <span className="search-icon">🔍</span>
           <input
             type="text"
+            ref={searchInputRef}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search by item no, name, variant..."
@@ -230,7 +250,7 @@ function StockList() {
               </tr>
             </thead>
             <tbody>
-              {filteredData.map((item) => (
+              {filteredData.slice(0, 300).map((item) => (
                 <tr key={item.variant_id}>
                   <td className="font-bold">{item.item_no}{item.label}</td>
                   <td>{item.description}</td>

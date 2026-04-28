@@ -7,6 +7,7 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const tableWrapperRef = useRef(null);
   const searchInputRef = useRef(null);
@@ -20,6 +21,14 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
   // Reset selection when search changes
   useEffect(() => {
     setSelectedIndex(0);
+  }, [debouncedSearch]);
+
+  // Debounce search input
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(handler);
   }, [searchTerm]);
 
   // Focus search input AND restore scroll when window becomes active
@@ -71,13 +80,25 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
 
   const loadProducts = async () => {
     setLoading(true);
-    const allProducts = await ipcRenderer.invoke('get-all-products');
-    setProducts(allProducts);
-    setLoading(false);
+    try {
+      // 1. Initial Chunk for fast UI rendering
+      const { products: firstChunk, total } = await ipcRenderer.invoke('get-all-products-chunked', { limit: 100, offset: 0 });
+      setProducts(firstChunk);
+      setLoading(false);
+
+      // 2. Fetch the rest in the background if there are more
+      if (total > 100) {
+        const remaining = await ipcRenderer.invoke('get-all-products'); // Full fetch for background sync
+        setProducts(remaining);
+      }
+    } catch (err) {
+      console.error('Failed to load products:', err);
+      setLoading(false);
+    }
   };
 
   const filteredProducts = products.filter(p => {
-    const search = searchTerm.toLowerCase();
+    const search = debouncedSearch.toLowerCase();
     return (
       (p.item_no && p.item_no.toLowerCase().includes(search)) ||
       (p.sku && p.sku.toLowerCase().includes(search)) ||
@@ -132,7 +153,7 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
               </tr>
             </thead>
             <tbody>
-              {filteredProducts.map((product, index) => (
+              {filteredProducts.slice(0, 300).map((product, index) => (
                 <tr
                   key={product.id}
                   className={`product-row ${onEditProduct ? 'clickable' : ''} ${index === selectedIndex ? 'selected' : ''}`}

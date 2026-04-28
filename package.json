@@ -1,6 +1,6 @@
 {
   "name": "al-touheed-garments",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Billing, Inventory and Stock Management for Al-Touheed Garments",
   "main": "electron/main.js",
   "scripts": {
@@ -28,9 +28,12 @@
     "nodemailer": "^8.0.1",
     "pdfkit": "^0.17.2",
     "pg": "^8.20.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.14.1",
+    "whatsapp-web.js": "^1.34.7"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.1",

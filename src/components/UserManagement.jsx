@@ -19,7 +19,8 @@ const AVAILABLE_PERMISSIONS = [
     { id: 'print_barcodes', label: 'Print Barcodes' },
     { id: 'email_settings', label: 'Email Settings' },
     { id: 'view_reports', label: 'View Reports' },
-    { id: 'delete_records', label: 'Delete Records' }
+    { id: 'delete_records', label: 'Delete Records' },
+    { id: 'apply_discount_misc', label: 'Apply Discount & Misc Charges' }
 ];
 
 function UserManagement({ currentUser }) {

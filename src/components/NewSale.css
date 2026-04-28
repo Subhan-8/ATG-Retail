@@ -22,6 +22,8 @@
   background: #fff;
   border-bottom: 1px solid #e5e7eb;
   flex-shrink: 0;
+  position: relative;
+  /* Support centered absolute title */
 }
 
 .topbar-left {
@@ -31,12 +33,37 @@
 }
 
 .topbar-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: #111827;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #000000 !important;
+  font-weight: 900 !important;
+  padding: 6px 30px;
+  /* Bigger size */
+  border-radius: 99px;
+  font-size: 1.1rem;
+  /* Bigger font */
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  pointer-events: none;
+  z-index: 10;
+  border: 2px solid;
+}
+
+.topbar-title.yellow {
+  background: #73cbfb;
+  border-color: #2d9efb;
+}
+
+.topbar-title.pink {
+  background: #fce4ec;
+  border-color: #f06292;
+}
+
+.topbar-title.blue {
+  background: #e1f5fe;
+  border-color: #03a9f4;
 }
 
 .topbar-inv {
@@ -421,6 +448,10 @@
   font-size: 1.5rem;
   color: #000000;
   background: #f76bf0 !important;
+  border-radius: 8px;
+  padding: 4px 15px;
+  display: inline-block;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.1);
 }
 
 .rate-field {
@@ -428,6 +459,10 @@
   font-size: 1.5rem;
   background: #e07171;
   color: #000000;
+  border-radius: 8px;
+  padding: 4px 15px;
+  display: inline-block;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.1);
 }
 
 .qty-field {
