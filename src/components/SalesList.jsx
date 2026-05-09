@@ -9,6 +9,14 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectedRowRef = useRef(null);
+  
+  const [filterDate, setFilterDate] = useState(() => {
+    const today = new Date();
+    const offset = today.getTimezoneOffset();
+    const localDate = new Date(today.getTime() - (offset * 60 * 1000));
+    return localDate.toISOString().split('T')[0];
+  });
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     if (isActive) {
@@ -25,11 +33,15 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
 
   const filtered = useMemo(() => {
     const s = search.toLowerCase();
-    return rows.filter(r =>
-      (r.invoice_no || '').toLowerCase().includes(s) ||
-      (r.customer_name || '').toLowerCase().includes(s)
-    );
-  }, [rows, search]);
+    return rows.filter(r => {
+      const matchSearch = (r.invoice_no || '').toLowerCase().includes(s) ||
+                          (r.customer_name || '').toLowerCase().includes(s);
+      
+      const matchDate = showAll || ((r.sale_date || '').startsWith(filterDate));
+      
+      return matchSearch && matchDate;
+    });
+  }, [rows, search, filterDate, showAll]);
 
   const total = filtered.reduce((sum, r) => sum + (r.total_amount || 0), 0);
 
@@ -78,6 +90,17 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
             <span className="search-icon">🔍</span>
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by invoice or customer..." className="search-input" />
           </div>
+          <input 
+            type="date" 
+            value={filterDate} 
+            onChange={e => {
+              setFilterDate(e.target.value);
+              setShowAll(false);
+            }} 
+            className="search-input"
+            style={{ width: '130px', padding: '6px 10px' }}
+          />
+          <button className="btn btn-secondary sm" onClick={() => setShowAll(true)}>Retrieve</button>
           <button className="btn btn-secondary sm" onClick={load}>🔄 Refresh</button>
           {onNewSale && <button className="btn btn-primary sm" onClick={onNewSale}>+ New Sale</button>}
           {onExit && <button className="btn btn-tertiary sm" onClick={onExit}>Exit</button>}

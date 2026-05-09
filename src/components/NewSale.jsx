@@ -12,6 +12,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const canPreview = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_print_preview');
   const canDeleteRecords = currentUser?.role === 'admin' || currentUser?.permissions?.includes('delete_records');
   const canApplyDiscountMisc = currentUser?.role === 'admin' || currentUser?.permissions?.includes('apply_discount_misc');
+  const cashOnly = currentUser?.role !== 'admin' && currentUser?.permissions?.includes('cash_received_only');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
@@ -1584,6 +1585,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         onChange={(data) => {
           setPreviewPaymentData(data);
         }}
+        cashOnly={cashOnly}
       />
 
       {/* Image Preview Modal */}

@@ -109,8 +109,9 @@ async function startWhatsAppEngine() {
         if (authTimeout) clearTimeout(authTimeout);
         authTimeout = setTimeout(() => {
             if (connectionStatus === 'Authenticated') {
-                console.warn('[WHATSAPP-BRIDGE] Stuck in Authenticated state for too long.');
+                console.warn('[WHATSAPP-BRIDGE] Stuck in Authenticated state for too long. Auto-restarting...');
                 connectionStatus = 'Connection Hung';
+                startWhatsAppEngine();
             }
         }, 45000);
     });
@@ -128,7 +129,8 @@ async function startWhatsAppEngine() {
         // Auto-restart if it wasn't a manual logout
         if (reason !== 'NAVIGATION') {
             setTimeout(() => {
-                if (client) client.initialize().catch(() => {});
+                console.log('[WHATSAPP-BRIDGE] Auto-restarting engine after disconnect...');
+                startWhatsAppEngine();
             }, 5000);
         }
     });

@@ -165,7 +165,7 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
   if (tabKey === 'email-settings') return <EmailSettings onBack={closeTopWindow} />;
   if (tabKey === 'whatsapp-settings') return <WhatsappSettings onBack={closeTopWindow} />;
   if (tabKey === 'users') return <UserManagement currentUser={currentUser} />;
-  if (tabKey === 'reports') return <Reports currentUser={currentUser} />;
+  if (tabKey === 'reports') return <Reports currentUser={currentUser} isActive={isActive} />;
   if (tabKey === 'backup') return <BackupSettings />;
 
   return <div>Unknown Window</div>;
@@ -332,6 +332,14 @@ function App() {
           openWindow('sale', { forceNewInstance: true, saleToEdit: null });
         }
       }
+
+      // Ctrl+R to open Open Sale Return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+        if (hasPermission('manage_returns')) {
+          e.preventDefault();
+          openWindow('open-sales-return', { forceNewInstance: true, returnToEdit: null });
+        }
+      }
     };
 
     // Bridge for blocked shortcuts (Ctrl+S, Ctrl+P) from main process
@@ -449,12 +457,20 @@ function App() {
             <span className="brand-sub">Al-Touheed</span>
           </div>
           <div className="user-info">
-            <div className="avatar-circle">{currentUser?.username?.charAt(0).toUpperCase()}</div>
             <div className="user-details">
               <span className="username">{currentUser?.username}</span>
               <span className="user-role">{currentUser?.role}</span>
             </div>
           </div>
+          {hasPermission('view_reports') && (
+            <button
+              className={`nav-item nav-item-reports ${activeTab === 'reports' ? 'active' : ''}`}
+              onClick={() => openWindow('reports')}
+              style={{ marginTop: '10px' }}
+            >
+              <span className="icon">📊</span> Reports
+            </button>
+          )}
         </div>
 
         <nav className="sidebar-nav">
@@ -587,14 +603,7 @@ function App() {
             </button>
           )}
 
-          {hasPermission('view_reports') && (
-            <button
-              className={`nav-item ${activeTab === 'reports' ? 'active' : ''}`}
-              onClick={() => openWindow('reports')}
-            >
-              <span className="icon">📊</span> Reports
-            </button>
-          )}
+          {/* Reports moved to top */}
 
           <div className="nav-divider"></div>
 
@@ -607,7 +616,7 @@ function App() {
             </button>
           )}
 
-          {hasPermission('email_settings') && (
+          {hasPermission('use_whatsapp') && (
             <button
               className={`nav-item ${activeTab === 'whatsapp-settings' ? 'active' : ''}`}
               onClick={() => openWindow('whatsapp-settings')}
@@ -640,6 +649,7 @@ function App() {
         </nav>
 
         <div className="sidebar-footer">
+
           <button onClick={handleLogout} className="btn-logout">
             🚪 Logout
           </button>

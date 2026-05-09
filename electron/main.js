@@ -951,7 +951,7 @@ function createWindow() {
   // Disable Electron's print dialog interception to avoid crashes
   mainWindow.webContents.on('before-input-event', (event, input) => {
     // Explicitly prevent native print and save dialogs from Chromium
-    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b')) {
+    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b' || input.key.toLowerCase() === 'r')) {
       // Send IPC message to renderer to handle the shortcut
       mainWindow.webContents.send('global-keyboard-shortcut', {
         key: input.key.toLowerCase(),

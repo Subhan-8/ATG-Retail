@@ -5,7 +5,7 @@ import './Reports.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function Reports({ currentUser }) {
+function Reports({ currentUser, isActive }) {
     const getLocalDate = () => {
         const now = new Date();
         const offset = now.getTimezoneOffset();
@@ -84,8 +84,9 @@ function Reports({ currentUser }) {
         return dateStr;
     };
 
-    const handlePrint = async () => {
-        if (printSummaryOnly && activeTab === 'daily' && dailyReport && !dailyReport.error) {
+    const handlePrint = async (forceSummaryArg) => {
+        const isSummary = forceSummaryArg === true || printSummaryOnly;
+        if (isSummary && activeTab === 'daily' && dailyReport && !dailyReport.error) {
             const receiptSettings = (() => {
                 try { return JSON.parse(localStorage.getItem('receiptSettings')) || {}; } catch { return {}; }
             })();
@@ -251,6 +252,22 @@ function Reports({ currentUser }) {
         win.document.close();
         setTimeout(() => { win.print(); }, 500);
     };
+
+    useEffect(() => {
+        if (!isActive) return;
+
+        const handleKeyDown = (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+                if (activeTab === 'daily') {
+                    e.preventDefault();
+                    handlePrint(true);
+                }
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isActive, activeTab, dailyReport, printSummaryOnly, handlePrint]);
 
     return (
         <div className="user-management-container">

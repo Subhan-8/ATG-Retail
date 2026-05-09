@@ -94,11 +94,29 @@ body {
   text-overflow: ellipsis;
   width: 100%;
   text-align: center;
+  padding-top: 5px;
+}
+
+.user-details {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
 }
 
 .username {
-  display: block;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.user-role {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  background: rgba(54, 153, 255, 0.1);
+  color: #3699ff;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .brand-main {
@@ -170,6 +188,26 @@ body {
 .nav-item .icon {
   margin-right: 10px;
   font-size: 1.1rem;
+}
+
+/* Featured Reports Button */
+.nav-item-reports {
+  background: linear-gradient(135deg, #4b6cb7 0%, #182848 100%) !important;
+  color: #ffffff !important;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.nav-item-reports:hover {
+  background: linear-gradient(135deg, #5c7cd1 0%, #1e325a 100%) !important;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 15px rgba(0, 0, 0, 0.25);
+}
+
+.nav-item-reports.active {
+  background: #3699ff !important;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
 }
 
 /* Purchase dropdown menu */

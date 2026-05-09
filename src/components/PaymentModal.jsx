@@ -3,7 +3,7 @@ import './PaymentModal.css';
 
 const PRESET_METHODS = ['Cash Received', 'JazzCash', 'EasyPaisa', 'Raast', 'Bank Transfer'];
 
-function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel, onChange }) {
+function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel, onChange, cashOnly }) {
   const [lines, setLines] = useState([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
   const [savedAccounts, setSavedAccounts] = useState(() => {
     const saved = localStorage.getItem('savedAccountNumbers');
@@ -124,7 +124,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
   };
 
   const addLine = () => {
-    setLines(prev => [...prev, { id: Date.now(), method: 'JazzCash', accNo: '', amount: '' }]);
+    setLines(prev => [...prev, { id: Date.now(), method: cashOnly ? 'Cash Received' : 'JazzCash', accNo: '', amount: '' }]);
   };
 
   if (!open) return null;
@@ -158,7 +158,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                     cursor: 'pointer'
                   }}
                 >
-                  {PRESET_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                  {cashOnly ? <option value="Cash Received">Cash Received</option> : PRESET_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
 
                 {line.method !== 'Cash Received' && (

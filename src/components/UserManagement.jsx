@@ -20,7 +20,9 @@ const AVAILABLE_PERMISSIONS = [
     { id: 'email_settings', label: 'Email Settings' },
     { id: 'view_reports', label: 'View Reports' },
     { id: 'delete_records', label: 'Delete Records' },
-    { id: 'apply_discount_misc', label: 'Apply Discount & Misc Charges' }
+    { id: 'apply_discount_misc', label: 'Apply Discount & Misc Charges' },
+    { id: 'use_whatsapp', label: 'Use WhatsApp Integration' },
+    { id: 'cash_received_only', label: 'Only Allow Cash Received in Payment' }
 ];
 
 function UserManagement({ currentUser }) {
