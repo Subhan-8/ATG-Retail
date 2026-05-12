@@ -340,6 +340,14 @@ function App() {
           openWindow('open-sales-return', { forceNewInstance: true, returnToEdit: null });
         }
       }
+
+      // Ctrl+W to open WhatsApp Settings
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+        if (hasPermission('use_whatsapp')) {
+          e.preventDefault();
+          openWindow('whatsapp-settings');
+        }
+      }
     };
 
     // Bridge for blocked shortcuts (Ctrl+S, Ctrl+P) from main process
@@ -616,7 +624,7 @@ function App() {
             </button>
           )}
 
-          {hasPermission('use_whatsapp') && (
+          {currentUser?.role === 'admin' && (
             <button
               className={`nav-item ${activeTab === 'whatsapp-settings' ? 'active' : ''}`}
               onClick={() => openWindow('whatsapp-settings')}

@@ -9,9 +9,19 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
     const saved = localStorage.getItem('savedAccountNumbers');
     return saved ? JSON.parse(saved) : [];
   });
+  const [defaultAccounts, setDefaultAccounts] = useState(() => {
+    const saved = localStorage.getItem('defaultPaymentAccounts');
+    return saved ? JSON.parse(saved) : {};
+  });
   const [addingNewAcc, setAddingNewAcc] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const inputRef = useRef({});
+
+  const setDefaultAccount = (method, accNo) => {
+    const updated = { ...defaultAccounts, [method]: accNo };
+    setDefaultAccounts(updated);
+    localStorage.setItem('defaultPaymentAccounts', JSON.stringify(updated));
+  };
 
   const total = Math.round(grandTotal) || 0;
   const totalReceived = lines.reduce((sum, line) => sum + (parseFloat(line.amount) || 0), 0);
@@ -114,9 +124,15 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
     setLines(prev => {
       const copy = [...prev];
       let updatedLine = { ...copy[index], [field]: value };
-      // If switching to Cash, clear the account number immediately
-      if (field === 'method' && value === 'Cash Received') {
-        updatedLine.accNo = '';
+      if (field === 'method') {
+        setAddingNewAcc(a => ({ ...a, [index]: false }));
+        if (value === 'Cash Received') {
+          updatedLine.accNo = '';
+        } else if (defaultAccounts[value]) {
+          updatedLine.accNo = defaultAccounts[value];
+        } else {
+          updatedLine.accNo = '';
+        }
       }
       copy[index] = updatedLine;
       return copy;
@@ -203,9 +219,28 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                         }}
                       >
                         <option value="" disabled>Select Account</option>
-                        {savedAccounts.map(acc => <option key={acc} value={acc}>{acc}</option>)}
+                        {savedAccounts.map(acc => (
+                          <option key={acc} value={acc}>
+                            {acc} {defaultAccounts[line.method] === acc ? '(Default)' : ''}
+                          </option>
+                        ))}
                         <option value="ADD_NEW">+ Add New Account</option>
                       </select>
+                    )}
+                    {line.accNo && defaultAccounts[line.method] !== line.accNo && (
+                      <button 
+                        type="button" 
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDefaultAccount(line.method, line.accNo);
+                        }}
+                        style={{ 
+                          fontSize: '0.75rem', color: '#4f46e5', background: 'none', border: 'none', 
+                          cursor: 'pointer', padding: '2px 0', textAlign: 'left', marginTop: '-2px', fontWeight: 'bold' 
+                        }}
+                      >
+                        Set as Default
+                      </button>
                     )}
                   </>
                 )}

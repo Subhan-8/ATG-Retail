@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
 console.log('--- MAIN PROCESS STARTED ---');
 const path = require('path');
 const fs = require('fs');
@@ -643,6 +643,21 @@ ipcMain.handle = function(channel, listener) {
   });
 };
 
+// Show a native OS confirm dialog from the main process so Electron correctly
+// restores focus to the BrowserWindow when it closes. renderer-side window.confirm
+// breaks Chromium's input routing on dismissal and causes a global input freeze.
+ipcMain.handle('show-confirm-dialog', async (event, options) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showMessageBox(win, {
+    type: 'question',
+    buttons: ['Cancel', 'Exit Without Saving'],
+    defaultId: 0,
+    cancelId: 0,
+    title: options.title || 'Unsaved Changes',
+    message: options.message || 'You have unsaved changes. Are you sure you want to exit without saving?'
+  });
+  return result.response === 1;
+});
 
 function isDatabaseBlank() {
   try {
@@ -951,7 +966,7 @@ function createWindow() {
   // Disable Electron's print dialog interception to avoid crashes
   mainWindow.webContents.on('before-input-event', (event, input) => {
     // Explicitly prevent native print and save dialogs from Chromium
-    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b' || input.key.toLowerCase() === 'r')) {
+    if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b' || input.key.toLowerCase() === 'r' || input.key.toLowerCase() === 'w')) {
       // Send IPC message to renderer to handle the shortcut
       mainWindow.webContents.send('global-keyboard-shortcut', {
         key: input.key.toLowerCase(),

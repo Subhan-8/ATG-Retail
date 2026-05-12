@@ -60,6 +60,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0); // Currently selected suggestion
   const [suggestionAnchor, setSuggestionAnchor] = useState(null); // Which field is showing suggestions
 
+  const [editHasChanges, setEditHasChanges] = useState(false);
+
   const inputRef = useRef(null);
   const codeRefs = useRef({});
   const descRefs = useRef({});
@@ -67,6 +69,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const rateRefs = useRef({});
   const editingOriginal = useRef({});
   const paymentSubmitInProgress = useRef(false);
+  const editLoadedRef = useRef(false);
 
   // Load companies for autocomplete
   useEffect(() => {
@@ -189,20 +192,40 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
 
   // Track if changes were made for "unsaved changes" warning
   const [editLoadComplete, setEditLoadComplete] = React.useState(false);
+
+  // Keep editLoadedRef in sync so the change-detection effect below can check it synchronously
+  useEffect(() => {
+    if (editLoadComplete) {
+      editLoadedRef.current = true;
+    } else {
+      editLoadedRef.current = false;
+      setEditHasChanges(false);
+    }
+  }, [editLoadComplete]);
+
+  // Detect actual user changes after the initial edit load completes
+  useEffect(() => {
+    if (editLoadedRef.current && saleToEdit) {
+      setEditHasChanges(true);
+    }
+  }, [items, customerName, customerPhone, discount, miscCharges]);
+
   const isDirty = useMemo(() => {
     if (!saleToEdit) {
       return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0 || parseFloat(miscCharges) !== 0;
     }
-    // In edit mode, only flag as dirty once the original sale has been loaded
+    // In edit mode, only flag as dirty once the original sale has been loaded AND user changed something
     if (!editLoadComplete) return false;
-    return true; // If user explicitly modifies anything after initial load
-  }, [items, customerName, customerPhone, discount, miscCharges, saleToEdit, editLoadComplete]);
+    return editHasChanges;
+  }, [items, customerName, customerPhone, discount, miscCharges, saleToEdit, editLoadComplete, editHasChanges]);
 
   const handleExit = () => {
     if (isDirty) {
-      if (window.confirm('You have unsaved changes. Are you sure you want to exit without saving?')) {
-        onExit();
-      }
+      ipcRenderer.invoke('show-confirm-dialog', {
+        message: 'You have unsaved changes. Are you sure you want to exit without saving?'
+      }).then(confirmed => {
+        if (confirmed) onExit();
+      });
     } else {
       onExit();
     }
@@ -924,15 +947,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         if (res?.success !== false) {
           setPaymentModalOpen(false);
           if (isPrintMode) {
-            // Print after save
             printReceipt(paymentData);
           }
-          setMessage('Sale updated successfully!');
-          // Go to new sale after saving edit
-          setIsEditMode(false);
-          setTimeout(() => {
-            resetFormState();
-          }, 500);
+          onSaveSuccess();
         } else {
           setMessage(res?.error || 'Failed to update sale');
           setPaymentModalOpen(false);
