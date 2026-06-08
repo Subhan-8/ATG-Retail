@@ -8,7 +8,7 @@ const nodemailer = require('nodemailer');
 const PDFDocument = require('pdfkit');
 const Store = require('electron-store');
 const FormData = require('form-data');
-const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
+const fetch = require('node-fetch');
 const { initWhatsApp, sendMessageDirect, sendPDFDirect } = require('./whatsapp-bridge');
 const { exec } = require('child_process');
 
@@ -84,6 +84,38 @@ function grantSharedPermissions(dirPath) {
 
 // Initialize electron-store in the shared directory
 const store = new Store({ cwd: sharedDataDir });
+
+// ── Network mode ─────────────────────────────────────────────────────────────
+// 'server' (default): this PC owns the SQLite DB and runs an Express API server
+// 'client': all data IPC calls are forwarded to the server PC over HTTP
+const networkMode = store.get('networkMode', 'server');
+const isClientMode = networkMode === 'client';
+const isServerMode = networkMode === 'server';
+
+// IPC channels that must always execute locally regardless of network mode.
+// These depend on local hardware (printers, USB), the BrowserWindow context,
+// or manage this PC's own configuration.
+const LOCAL_CHANNELS = new Set([
+  'show-confirm-dialog',      // needs BrowserWindow.fromWebContents(event.sender)
+  'select-backup-dir',        // needs dialog.showOpenDialog(mainWindow, ...)
+  'get-printers',             // needs event.sender.getPrintersAsync()
+  'print-raw',                // local printer hardware
+  'print-receipt',            // local printer window
+  'print-barcodes-pdf',       // needs mainWindow.webContents.printToPDF
+  'get-backup-settings',      // local electron-store
+  'set-backup-path',          // local electron-store
+  'test-backup',              // local USB operation
+  'restore-from-backup',      // local file restoration
+  // NOTE: email and whatsapp settings are intentionally NOT local — they live on the
+  // server's electron-store so both PCs see the same SMTP/WhatsApp config and the
+  // server is what actually sends mail / runs the WhatsApp engine.
+  'get-network-settings',     // network config in electron-store
+  'save-network-settings',    // network config
+  'generate-network-token',   // generates/saves token in electron-store
+  'test-network-connection',  // outbound connectivity test (runs on this PC)
+  'relaunch-app',             // restarts THIS PC to apply a network-mode change
+]);
+// ─────────────────────────────────────────────────────────────────────────────
 
 // Enable Chromium print preview instead of system dialog
 app.commandLine.appendSwitch('enable-print-preview');
@@ -522,6 +554,25 @@ async function initDatabase() {
   // Add user_id column to sales_returns if missing
   try { db.exec('ALTER TABLE sales_returns ADD COLUMN user_id INTEGER'); } catch (e) { /* Column likely exists */ }
 
+  // Create sale_items table (must exist before the item_code migration below;
+  // on a fresh install the ALTER TABLE would otherwise throw "no such table")
+  db.run(`
+    CREATE TABLE IF NOT EXISTS sale_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id INTEGER NOT NULL,
+      product_id INTEGER,
+      item_code TEXT,
+      item_description TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      sale_rate REAL NOT NULL,
+      purchase_rate REAL NOT NULL,
+      amount REAL NOT NULL,
+      profit REAL NOT NULL,
+      FOREIGN KEY (sale_id) REFERENCES sales(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+  `);
+
   // Add item_code column to sale_items if missing and backfill all transaction tables
   const siColumns = db.exec("PRAGMA table_info(sale_items);");
   const siHasItemCode = Array.isArray(siColumns) && siColumns.length > 0 && siColumns[0].values.some((row) => row[1] === 'item_code');
@@ -550,24 +601,6 @@ async function initDatabase() {
       console.error(`[MIGRATION] Failed backfill for ${table}:`, e.message);
     }
   });
-
-  // Create sale_items table (ensuring it HAS item_code)
-  db.run(`
-    CREATE TABLE IF NOT EXISTS sale_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      sale_id INTEGER NOT NULL,
-      product_id INTEGER,
-      item_code TEXT,
-      item_description TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
-      sale_rate REAL NOT NULL,
-      purchase_rate REAL NOT NULL,
-      amount REAL NOT NULL,
-      profit REAL NOT NULL,
-      FOREIGN KEY (sale_id) REFERENCES sales(id),
-      FOREIGN KEY (product_id) REFERENCES products(id)
-    );
-  `);
 
   // Create stock_adjustments table
   db.run(`
@@ -634,13 +667,108 @@ function syncDatabaseFromDisk() {
   }
 }
 
-// Intercept ALL IPC handlers to ensure we are always reading/writing the latest data
+// Map of channel → handler fn; populated by the patched ipcMain.handle below.
+// Used by startApiServer to dispatch incoming HTTP requests to the right handler.
+const ipcHandlerFunctions = {};
+
+// Forward an IPC call from this (client) PC to the server PC via HTTP.
+// Used in client mode for all non-LOCAL_CHANNELS.
+async function proxyToServer(channel, args) {
+  const addr = store.get('serverAddress', '');
+  const token = store.get('networkToken', '');
+  if (!addr) throw new Error('No server address configured. Set it in Network Settings.');
+  const response = await fetch(`${addr}/api/ipc/${channel}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-network-token': token },
+    body: JSON.stringify({ args: args || [] })
+  });
+  if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+  const data = await response.json();
+  if (data.success === false) throw new Error(data.error || 'Server error');
+  return data.result;
+}
+
+// Start an Express HTTP server that mirrors every registered IPC handler as a
+// POST /api/ipc/:channel endpoint. Called in app.whenReady() when networkMode='server'.
+function startApiServer() {
+  const express = require('express');
+  const cors = require('cors');
+  const expressApp = express();
+  expressApp.use(cors());
+  expressApp.use(express.json({ limit: '100mb' })); // large limit for product photo base64
+
+  // All routes except /api/ping require the shared network token
+  expressApp.use((req, res, next) => {
+    if (req.path === '/api/ping') return next();
+    const token = req.headers['x-network-token'];
+    const serverToken = store.get('networkToken', '');
+    if (!serverToken || token !== serverToken) return res.status(401).json({ error: 'Unauthorized' });
+    next();
+  });
+
+  // Health check — used by the client PC's "Test Connection" button (no auth required)
+  expressApp.get('/api/ping', (req, res) => {
+    const pkg = require('../package.json');
+    res.json({ ok: true, version: pkg.version });
+  });
+
+  // Universal IPC bridge: every registered IPC handler is callable over HTTP
+  expressApp.post('/api/ipc/:channel', async (req, res) => {
+    const { channel } = req.params;
+    const { args } = req.body;
+    // LOCAL_CHANNELS act on this machine's own hardware/config (printers, USB
+    // backup, restore, app relaunch). They must only ever run locally and must
+    // never be invokable by a remote client — the client proxy never forwards
+    // them anyway, so refusing them here closes that remote-exec surface.
+    if (LOCAL_CHANNELS.has(channel)) {
+      return res.status(403).json({ success: false, error: `Channel '${channel}' is local-only and cannot be called remotely` });
+    }
+    const handler = ipcHandlerFunctions[channel];
+    if (!handler) return res.status(404).json({ success: false, error: `Channel '${channel}' not found` });
+    try {
+      syncDatabaseFromDisk();
+      const result = await handler(null, ...(Array.isArray(args) ? args : []));
+      res.json({ success: true, result });
+    } catch (err) {
+      res.json({ success: false, error: err.message });
+    }
+  });
+
+  expressApp.listen(3001, '0.0.0.0', () => {
+    console.log('[NETWORK] API server listening on port 3001');
+    // Auto-open Windows Firewall so client PCs can reach port 3001 on the LAN.
+    // Uses profile=private,domain so it doesn't open on public Wi-Fi.
+    exec('netsh advfirewall firewall show rule name="ATG Network API"', (err, stdout) => {
+      if (!stdout || !stdout.includes('ATG Network API')) {
+        exec(
+          'netsh advfirewall firewall add rule name="ATG Network API" dir=in action=allow protocol=TCP localport=3001 profile=private,domain',
+          (err2) => {
+            if (!err2) console.log('[NETWORK] Firewall rule added for port 3001');
+            else console.warn('[NETWORK] Could not add firewall rule (run as admin):', err2.message);
+          }
+        );
+      } else {
+        console.log('[NETWORK] Firewall rule already exists for port 3001');
+      }
+    });
+  });
+}
+
+// Intercept ALL IPC handlers to ensure we are always reading/writing the latest data.
+// In client mode, non-LOCAL_CHANNELS are forwarded to the server PC instead.
 const originalIpcHandle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = function(channel, listener) {
-  originalIpcHandle(channel, async (event, ...args) => {
-    syncDatabaseFromDisk();
-    return listener(event, ...args);
-  });
+  ipcHandlerFunctions[channel] = listener;
+  if (isClientMode && !LOCAL_CHANNELS.has(channel)) {
+    originalIpcHandle(channel, async (event, ...args) => {
+      return proxyToServer(channel, args);
+    });
+  } else {
+    originalIpcHandle(channel, async (event, ...args) => {
+      syncDatabaseFromDisk();
+      return listener(event, ...args);
+    });
+  }
 };
 
 // Show a native OS confirm dialog from the main process so Electron correctly
@@ -657,6 +785,70 @@ ipcMain.handle('show-confirm-dialog', async (event, options) => {
     message: options.message || 'You have unsaved changes. Are you sure you want to exit without saving?'
   });
   return result.response === 1;
+});
+
+ipcMain.handle('get-network-settings', async () => {
+  const os = require('os');
+  const ifaces = os.networkInterfaces();
+  const localIPs = [];
+  for (const name of Object.keys(ifaces)) {
+    for (const iface of ifaces[name]) {
+      if (iface.family === 'IPv4' && !iface.internal) localIPs.push(iface.address);
+    }
+  }
+  return {
+    networkMode: store.get('networkMode', 'server'),
+    // The mode this process is ACTUALLY running in (captured at startup). If it
+    // differs from the persisted networkMode, a save happened without a restart
+    // and the change is not yet live.
+    runningMode: networkMode,
+    serverAddress: store.get('serverAddress', ''),
+    networkToken: store.get('networkToken', ''),
+    localIPs,
+    port: 3001,
+  };
+});
+
+ipcMain.handle('save-network-settings', async (event, settings) => {
+  try {
+    store.set('networkMode', settings.networkMode);
+    if (settings.serverAddress !== undefined) store.set('serverAddress', settings.serverAddress);
+    if (settings.networkToken !== undefined) store.set('networkToken', settings.networkToken);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('generate-network-token', async () => {
+  const crypto = require('crypto');
+  const token = crypto.randomBytes(16).toString('hex');
+  store.set('networkToken', token);
+  return { token };
+});
+
+// Relaunch this PC's app so a saved network-mode change actually takes effect.
+// networkMode/isClientMode/isServerMode and the IPC proxy wiring are all captured
+// at process startup, so a restart is the only way to switch server<->client.
+ipcMain.handle('relaunch-app', async () => {
+  saveDatabase();        // flush in-memory DB before we exit
+  app.relaunch();
+  app.exit(0);
+});
+
+ipcMain.handle('test-network-connection', async (event, { serverAddress, networkToken }) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${serverAddress}/api/ping`, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!response.ok) return { success: false, error: `Server returned ${response.status}` };
+    const data = await response.json();
+    return { success: true, version: data.version };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    return { success: false, error: err.name === 'AbortError' ? 'Connection timed out' : err.message };
+  }
 });
 
 function isDatabaseBlank() {
@@ -1060,11 +1252,31 @@ ipcMain.on('update-window-menu', (event, windowStack) => {
 app.whenReady().then(async () => {
   initializeSharedEnvironment();
   await initDatabase();
-  initWhatsApp(ipcMain); // Start WhatsApp engine inside the app
+  if (isServerMode) {
+    initWhatsApp(ipcMain); // WhatsApp engine only runs on the server PC
+  } else {
+    // Client mode: register stub handlers so the proxy picks them up.
+    // The real engine runs on PC1; PC2 forwards calls there automatically.
+    ['whatsapp-web-get-status', 'whatsapp-web-logout', 'whatsapp-web-restart',
+      'whatsapp-web-send-message', 'whatsapp-web-send-pdf-direct'].forEach(ch => {
+      ipcMain.handle(ch, async () => null);
+    });
+  }
   // Ensure existing backup drive is paired for dynamic discovery
   findBackupDrive();
   // Reset the fresh-DB flag so real user saves DO get backed up
   dbWasJustCreated = false;
+
+  if (isServerMode) {
+    // Auto-generate a network token on first run so the server is ready to pair immediately
+    if (!store.get('networkToken')) {
+      const crypto = require('crypto');
+      store.set('networkToken', crypto.randomBytes(16).toString('hex'));
+      console.log('[NETWORK] Generated initial network token');
+    }
+    startApiServer();
+  }
+
   createWindow();
   rebuildMenu();
 
@@ -2151,90 +2363,128 @@ ipcMain.handle('get-printers', async (event) => {
 });
 
 ipcMain.handle('print-raw', async (event, { printerName, data }) => {
+  const { exec } = require('child_process');
   try {
     const tempDir = app.getPath('temp');
-    const tempPath = path.join(tempDir, `label_${Date.now()}.prn`);
+    const stamp = Date.now();
+    const tempPath = path.join(tempDir, `label_${stamp}.prn`);
+    const scriptPath = path.join(tempDir, `print_${stamp}.ps1`);
 
-    // Write raw data to temp file
-    // Ensure we write binary or correct encoding - TSPL is usually just ASCII/Buffer
+    // Write the raw TSPL bytes to a temp file. TSPL is ASCII so utf8 is fine;
+    // the spooler sends these bytes through untouched (RAW datatype).
     fs.writeFileSync(tempPath, data);
 
-    // Command to send to printer
-    // On Windows, "print /d:PrinterName file" is standard.
-    // However, PrinterName often needs to be a Share Name or mapped port for 'print' command.
-    // Alternative: Powershell "Out-Printer -Name 'PrinterName' -InputObject '...'" (text only)
-    // Better Alternative: Powershell "Start-Process -FilePath 'print' -ArgumentList '/d:\"PrinterName\" \"File\"'"
-    // OR: "Copy /b File \\Computer\Share"
-
-    // We will try the "print" command first as it can sometimes accept local spooler names if they are short/simple,
-    // but typically it wants a port or share.
-
-    // Strategy: Use Powershell to copy bytes to the printer object if possible, or fallback to 'print' command.
-    // Simplest reliable way for installed USB drivers is actually piping to the printer via RawPrint, but we don't have it.
-
-    // Let's try invoking a Powershell script that does:
-    // (Get-Content "path" -Encoding Byte) | Out-Printer -Name "PrinterName"
-    // Note: Out-Printer might interpret text.
-
-    // "print /d:PrinterName file" is the most standard for raw.
-    // We will assume the user has SHARED the printer if it's USB.
-
-    // Try to construct a network share path, which is required for USB printers via 'print' command
-    // Format: \\COMPUTERNAME\PrinterName
-    const computerName = process.env.COMPUTERNAME || 'localhost';
-
-    // We try two commands:
-    // 1. Direct name (works for LPT/COM)
-    // 2. Share path (works for Shared USB)
-
-    // Check if name already has \\
-    let dest = printerName;
-    if (!printerName.startsWith('\\\\') && !printerName.includes(':')) {
-      // If it looks like a simple name, assume it might be a share
-      dest = `\\\\${computerName}\\${printerName}`;
+    // Send the bytes straight to the print spooler BY DISPLAY NAME using the
+    // Windows winspool.drv RAW API (OpenPrinter/WritePrinter). This is what lets
+    // us print to the printer's actual name as listed by getPrintersAsync — no
+    // renaming to "TSC" and no share required. The legacy `print /d:` command
+    // could only address a share/port, which is why a rename was needed before.
+    const psEsc = (s) => String(s).replace(/'/g, "''"); // escape for PS single-quoted string
+    const psScript = `$ErrorActionPreference = 'Stop'
+$printerName = '${psEsc(printerName)}'
+$filePath = '${psEsc(tempPath)}'
+Add-Type @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+public class RawPrinterHelper {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DOCINFOA {
+        [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
     }
+    [DllImport("winspool.Drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode, ExactSpelling=true)]
+    public static extern bool OpenPrinter([MarshalAs(UnmanagedType.LPWStr)] string szPrinter, out IntPtr hPrinter, IntPtr pd);
+    [DllImport("winspool.Drv", EntryPoint="ClosePrinter", SetLastError=true, ExactSpelling=true)]
+    public static extern bool ClosePrinter(IntPtr hPrinter);
+    [DllImport("winspool.Drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode, ExactSpelling=true)]
+    public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+    [DllImport("winspool.Drv", EntryPoint="EndDocPrinter", SetLastError=true, ExactSpelling=true)]
+    public static extern bool EndDocPrinter(IntPtr hPrinter);
+    [DllImport("winspool.Drv", EntryPoint="StartPagePrinter", SetLastError=true, ExactSpelling=true)]
+    public static extern bool StartPagePrinter(IntPtr hPrinter);
+    [DllImport("winspool.Drv", EntryPoint="EndPagePrinter", SetLastError=true, ExactSpelling=true)]
+    public static extern bool EndPagePrinter(IntPtr hPrinter);
+    [DllImport("winspool.Drv", EntryPoint="WritePrinter", SetLastError=true, ExactSpelling=true)]
+    public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, Int32 dwCount, out Int32 dwWritten);
 
-    const command = `print /d:"${dest}" "${tempPath}"`;
+    public static void SendBytesToPrinter(string szPrinterName, byte[] bytes) {
+        IntPtr hPrinter;
+        DOCINFOA di = new DOCINFOA();
+        di.pDocName = "ATG Label";
+        di.pDataType = "RAW";
+        if (!OpenPrinter(szPrinterName, out hPrinter, IntPtr.Zero))
+            throw new Exception("OpenPrinter failed (Win32 error " + Marshal.GetLastWin32Error() + "). Printer not found: " + szPrinterName);
+        try {
+            if (!StartDocPrinter(hPrinter, 1, di)) throw new Exception("StartDocPrinter failed (" + Marshal.GetLastWin32Error() + ")");
+            try {
+                if (!StartPagePrinter(hPrinter)) throw new Exception("StartPagePrinter failed (" + Marshal.GetLastWin32Error() + ")");
+                IntPtr p = Marshal.AllocCoTaskMem(bytes.Length);
+                Marshal.Copy(bytes, 0, p, bytes.Length);
+                int written;
+                bool ok = WritePrinter(hPrinter, p, bytes.Length, out written);
+                Marshal.FreeCoTaskMem(p);
+                EndPagePrinter(hPrinter);
+                if (!ok) throw new Exception("WritePrinter failed (" + Marshal.GetLastWin32Error() + ")");
+            } finally { EndDocPrinter(hPrinter); }
+        } finally { ClosePrinter(hPrinter); }
+    }
+}
+'@
+try {
+  $bytes = [System.IO.File]::ReadAllBytes($filePath)
+  [RawPrinterHelper]::SendBytesToPrinter($printerName, $bytes)
+  Write-Output 'PRINT_OK'
+} catch {
+  Write-Output ('PRINT_ERR: ' + $_.Exception.Message)
+}
+`;
+    fs.writeFileSync(scriptPath, psScript, 'utf8');
 
-    console.log(`[PRINT-RAW] Executing: ${command}`);
+    const cleanup = () => {
+      setTimeout(() => {
+        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+        try { if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath); } catch {}
+      }, 5000);
+    };
 
-    // Execute
-    const { exec } = require('child_process');
-    return new Promise((resolve) => {
-      exec(command, (error, stdout, stderr) => {
-        console.log('[PRINT-RAW] Result:', stdout, 'Error:', error, 'Stderr:', stderr);
+    const command = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${scriptPath}"`;
+    console.log(`[PRINT-RAW] Sending raw to "${printerName}" via spooler API`);
 
-        // Check for common "success" messages that are actually failures
-        const isFailure = error || (stdout && stdout.includes('Unable to initialize'));
+    return await new Promise((resolve) => {
+      exec(command, { windowsHide: true }, (error, stdout, stderr) => {
+        const out = (stdout || '').trim();
+        console.log('[PRINT-RAW] Result:', out, '| Stderr:', stderr, '| Error:', error && error.message);
 
-        if (isFailure) {
-          // Fallback: Try the exact name locally (just in case)
-          if (dest !== printerName) {
-            const fallbackCmd = `print /d:"${printerName}" "${tempPath}"`;
-            // console.log(`[PRINT-RAW] Retry local: ${fallbackCmd}`);
-            exec(fallbackCmd, (err2, out2, stderr2) => {
-              if (err2 || (out2 && out2.includes('Unable to initialize'))) {
-                resolve({
-                  success: false,
-                  error: `Failed to print. \n\nTips:\n1. Rename printer to a simple name (e.g. TSC).\n2. Share it with name 'TSC'.\n3. Try again.\n\nDetails: ${stdout || err2?.message}`
-                });
-              } else {
-                resolve({ success: true, message: out2 });
-              }
-              setTimeout(() => { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); }, 5000);
-            });
-            return;
-          }
-
-          resolve({ success: false, error: 'Failed path: ' + dest + '\nOutput: ' + stdout });
-        } else {
-          resolve({ success: true, message: stdout });
+        if (out.includes('PRINT_OK')) {
+          cleanup();
+          resolve({ success: true });
+          return;
         }
-        // Cleanup temp file
-        setTimeout(() => { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); }, 5000);
+
+        // Fallback: legacy share/port path (only helps for printers that ARE shared).
+        const computerName = process.env.COMPUTERNAME || 'localhost';
+        let dest = printerName;
+        if (!printerName.startsWith('\\\\') && !printerName.includes(':')) {
+          dest = `\\\\${computerName}\\${printerName}`;
+        }
+        const fallbackCmd = `print /d:"${dest}" "${tempPath}"`;
+        console.log(`[PRINT-RAW] Spooler API failed, trying fallback: ${fallbackCmd}`);
+        exec(fallbackCmd, { windowsHide: true }, (err2, out2) => {
+          cleanup();
+          if (!err2 && !(out2 && out2.includes('Unable to initialize'))) {
+            resolve({ success: true, message: out2 });
+          } else {
+            const detail = out.replace(/^PRINT_ERR:\s*/, '') || (error && error.message) || stderr || 'Unknown error';
+            resolve({
+              success: false,
+              error: `Could not print to "${printerName}".\n\n${detail}\n\nCheck that the printer is powered on, has labels loaded, and is not in an error/paused state in Windows.`
+            });
+          }
+        });
       });
     });
-
   } catch (err) {
     console.error('Print Raw Error:', err);
     return { success: false, error: err.message };
@@ -2691,28 +2941,41 @@ ipcMain.handle('save-sale', async (event, saleData) => {
       return { success: false, error: 'No items to save' };
     }
 
-    const normalizedInvoiceNo = String(invoiceNo || '').trim();
+    let normalizedInvoiceNo = String(invoiceNo || '').trim();
 
-    if (normalizedInvoiceNo) {
-      const existingSaleStmt = db.prepare('SELECT id FROM sales WHERE TRIM(invoice_no) = $invoiceNo LIMIT 1');
-      existingSaleStmt.bind({ $invoiceNo: normalizedInvoiceNo });
+    // Atomically resolve invoice_no: if the requested number is already taken
+    // (race between two PCs that both pulled the same MAX+1), bump to the next
+    // available numeric one. IPC handlers are serialized in Node's event loop,
+    // so this loop is race-free as long as we don't await between check and INSERT.
+    const isNumeric = /^\d+$/.test(normalizedInvoiceNo);
+    const invoiceTakenStmt = db.prepare('SELECT 1 FROM sales WHERE TRIM(invoice_no) = $i LIMIT 1');
+    const invoiceIsTaken = (candidate) => {
+      invoiceTakenStmt.bind({ $i: candidate });
+      const taken = invoiceTakenStmt.step();
+      invoiceTakenStmt.reset();
+      return taken;
+    };
 
-      let existingSaleId = null;
-      if (existingSaleStmt.step()) {
-        const existingSale = existingSaleStmt.getAsObject();
-        existingSaleId = existingSale.id;
-      }
-      existingSaleStmt.free();
-
-      if (existingSaleId) {
+    if (normalizedInvoiceNo && invoiceIsTaken(normalizedInvoiceNo)) {
+      if (isNumeric) {
+        // Numeric collision — pick the next free number.
+        const maxRes = db.exec(
+          "SELECT MAX(CAST(invoice_no AS INTEGER)) FROM sales WHERE invoice_no GLOB '[0-9]*'"
+        );
+        let next = (maxRes.length && maxRes[0].values[0][0]) ? maxRes[0].values[0][0] + 1 : 1;
+        while (invoiceIsTaken(String(next))) next++;
+        normalizedInvoiceNo = String(next);
+      } else {
+        // Non-numeric (manual) duplicate — surface to the user.
+        invoiceTakenStmt.free();
         return {
           success: false,
           duplicate: true,
-          saleId: existingSaleId,
           error: `Invoice ${normalizedInvoiceNo} is already saved`
         };
       }
     }
+    invoiceTakenStmt.free();
 
     const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
     const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
@@ -2801,7 +3064,7 @@ ipcMain.handle('save-sale', async (event, saleData) => {
       console.error('Failed to send invoice whatsapp:', err);
     });
 
-    return { success: true, saleId };
+    return { success: true, saleId, invoiceNo: normalizedInvoiceNo };
   } catch (error) {
     console.error('Error saving sale:', error);
     return { success: false, error: error.message };
@@ -3069,6 +3332,35 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     return { success: true };
   } catch (error) {
     console.error('Error updating sale:', error);
+    return { success: false, error: error.message };
+  }
+});
+
+// ==================== RECEIPT SETTINGS HANDLERS ====================
+// Stored in the server's electron-store so both PCs print receipts with
+// the same business name / address / phone / footer.
+
+ipcMain.handle('get-receipt-settings', async () => {
+  try {
+    const settings = store.get('receiptSettings');
+    return settings || {
+      businessName: 'AL-TOUHEED GARMENTS',
+      address: 'Your Address Here',
+      phone: 'Contact: 03XX-XXXXXXX',
+      footerText: 'Visit Again!'
+    };
+  } catch (error) {
+    console.error('Error getting receipt settings:', error);
+    return null;
+  }
+});
+
+ipcMain.handle('save-receipt-settings', async (event, settings) => {
+  try {
+    store.set('receiptSettings', settings);
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving receipt settings:', error);
     return { success: false, error: error.message };
   }
 });
@@ -3542,19 +3834,28 @@ async function sendInvoiceWhatsapp(saleId, saleData, items) {
 
 // --- Reports Handlers ---
 
-ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
+ipcMain.handle('get-daily-report', async (event, { startDate, endDate, startTime, endTime }) => {
   try {
     const start = startDate;
     const end = endDate;
+
+    // Optional time-of-day filter. created_at is stored in LOCAL time
+    // (datetime('now','localtime')), so time(created_at) lines up with the
+    // times shown in the report. <input type="time"> gives "HH:MM"; pad to a
+    // full "HH:MM:SS" so the start/end minutes are fully inclusive.
+    const hasTimeFilter = !!(startTime || endTime);
+    const timeStart = startTime ? `${startTime}:00` : '00:00:00';
+    const timeEnd = endTime ? `${endTime}:59` : '23:59:59';
+    const timeClause = hasTimeFilter ? ' AND time(created_at) BETWEEN ? AND ?' : '';
 
     // Fetch all sales in range
     const salesStmt = db.prepare(`
       SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount, misc_charges
       FROM sales
-      WHERE date(sale_date) BETWEEN ? AND ?
+      WHERE date(sale_date) BETWEEN ? AND ?${timeClause}
       ORDER BY sale_date ASC, created_at ASC
     `);
-    salesStmt.bind([start, end]);
+    salesStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
     const sales = [];
     while (salesStmt.step()) sales.push(salesStmt.getAsObject());
     salesStmt.free();
@@ -3612,10 +3913,10 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate }) => {
     const returnsStmt = db.prepare(`
       SELECT id, return_no, invoice_no, return_date, created_at, customer_name, total_amount
       FROM sales_returns
-      WHERE date(return_date) BETWEEN ? AND ?
+      WHERE date(return_date) BETWEEN ? AND ?${timeClause}
       ORDER BY return_date ASC, created_at ASC
     `);
-    returnsStmt.bind([start, end]);
+    returnsStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
     const returns = [];
     while (returnsStmt.step()) returns.push(returnsStmt.getAsObject());
     returnsStmt.free();

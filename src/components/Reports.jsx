@@ -16,6 +16,9 @@ function Reports({ currentUser, isActive }) {
     const [activeTab, setActiveTab] = useState('daily');
     const [startDate, setStartDate] = useState(getLocalDate);
     const [endDate, setEndDate] = useState(getLocalDate);
+    // Optional time-of-day window for the Daily Report / Invoice Summary. Empty = whole day.
+    const [startTime, setStartTime] = useState('');
+    const [endTime, setEndTime] = useState('');
 
     const [dailyReport, setDailyReport] = useState(null);
     const [salesReport, setSalesReport] = useState(null);
@@ -30,12 +33,20 @@ function Reports({ currentUser, isActive }) {
     const [filterMethod, setFilterMethod] = useState(null);
     const [printSummaryOnly, setPrintSummaryOnly] = useState(false);
     const printRef = useRef(null);
+    const timeFilterMounted = useRef(false);
 
-    const fetchReport = async () => {
-        setLoading(true);
+    const timeInputStyle = { padding: '8px 11px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '17px', fontWeight: 700, background: '#fff', color: '#1e293b' };
+    const dateInputStyle = { marginLeft: '6px', padding: '8px 11px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '17px', fontWeight: 700, color: '#1e293b' };
+    const filterLabelStyle = { fontSize: '15px', fontWeight: 700, color: '#334155' };
+
+    const fetchReport = async (silent = false) => {
+        // silent = update data in place without flipping `loading`. Used for the
+        // debounced time-window refetch so the report doesn't unmount/collapse
+        // (which caused the page to bounce while adjusting the time spinner).
+        if (!silent) setLoading(true);
         try {
             if (activeTab === 'daily' || activeTab === 'invoices') {
-                const data = await ipcRenderer.invoke('get-daily-report', { startDate, endDate });
+                const data = await ipcRenderer.invoke('get-daily-report', { startDate, endDate, startTime, endTime });
                 setDailyReport(data);
             } else if (activeTab === 'sales') {
                 const data = await ipcRenderer.invoke('get-sales-report', { startDate, endDate });
@@ -53,14 +64,25 @@ function Reports({ currentUser, isActive }) {
         } catch (error) {
             console.error('Error fetching report:', error);
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
     };
 
-    // Fetch when tab or date changes
+    // Fetch immediately when tab or date changes.
     useEffect(() => {
         fetchReport();
     }, [activeTab, startDate, endDate]);
+
+    // Debounce the time-window refetch. The time spinner fires onChange on every
+    // tick; without this, each tick triggers a full report reload, which collapses
+    // and re-expands the content area and makes the page bounce. Wait until the
+    // user stops adjusting (350ms) before fetching once. Skip the initial mount —
+    // the effect above already handles the first load.
+    useEffect(() => {
+        if (!timeFilterMounted.current) { timeFilterMounted.current = true; return; }
+        const t = setTimeout(() => { fetchReport(true); }, 350);
+        return () => clearTimeout(t);
+    }, [startTime, endTime]);
 
     // Explicitly removed: Refreshing heavy Reports on window focus freezes the app due to synchronous DB queries.
     // The user should explicitly click "Refresh" when they return to Reports to see new data.
@@ -87,9 +109,7 @@ function Reports({ currentUser, isActive }) {
     const handlePrint = async (forceSummaryArg) => {
         const isSummary = forceSummaryArg === true || printSummaryOnly;
         if (isSummary && activeTab === 'daily' && dailyReport && !dailyReport.error) {
-            const receiptSettings = (() => {
-                try { return JSON.parse(localStorage.getItem('receiptSettings')) || {}; } catch { return {}; }
-            })();
+            const receiptSettings = (await ipcRenderer.invoke('get-receipt-settings')) || {};
             const subtitle = startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`;
 
             const printHtml = `
@@ -295,14 +315,15 @@ function Reports({ currentUser, isActive }) {
             </div>
 
             {activeTab !== 'stock' && (
-                <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', padding: '10px', background: '#f3f4f6', borderRadius: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <label>From:
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px', padding: '12px', background: '#f3f4f6', borderRadius: '8px' }}>
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label style={filterLabelStyle}>From:
                         <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
-                            style={{ marginLeft: '5px', padding: '5px', borderRadius: '4px', border: '1px solid #ccc' }} />
+                            style={dateInputStyle} />
                     </label>
-                    <label>To:
+                    <label style={filterLabelStyle}>To:
                         <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
-                            style={{ marginLeft: '5px', padding: '5px', borderRadius: '4px', border: '1px solid #ccc' }} />
+                            style={dateInputStyle} />
                     </label>
                     <button className="btn btn-primary" onClick={fetchReport} disabled={loading}>
                         {loading ? 'Loading...' : '🔄 Refresh'}
@@ -360,6 +381,26 @@ function Reports({ currentUser, isActive }) {
                             🖨️ Print A4
                         </button>
                     )}
+                  </div>
+
+                  {(activeTab === 'daily' || activeTab === 'invoices') && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: '15px', fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            🕐 Time Range
+                        </span>
+                        <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} style={timeInputStyle} />
+                        <span style={{ color: '#64748b', fontSize: '15px', fontWeight: 600 }}>to</span>
+                        <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} style={timeInputStyle} />
+                        {(startTime || endTime) ? (
+                            <button className="btn btn-secondary" onClick={() => { setStartTime(''); setEndTime(''); }}
+                                title="Clear time filter" style={{ padding: '5px 12px', fontSize: '13px' }}>
+                                Clear ✕
+                            </button>
+                        ) : (
+                            <span style={{ fontSize: '12px', color: '#94a3b8', fontStyle: 'italic' }}>Showing whole day</span>
+                        )}
+                    </div>
+                  )}
                 </div>
             )}
 
@@ -374,6 +415,9 @@ function Reports({ currentUser, isActive }) {
                             <h1 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e40af' }}>Al-Touheed Garments</h1>
                             <div style={{ color: '#374151', marginTop: '4px' }}>
                                 Daily Report: <strong>{startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</strong>
+                                {(startTime || endTime) && (
+                                    <strong> ({startTime || '00:00'} – {endTime || '23:59'})</strong>
+                                )}
                             </div>
                         </div>
 

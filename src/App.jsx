@@ -1,4 +1,4 @@
-import React, { useState, useMemo, memo } from 'react';
+import React, { useState, useMemo, memo, useEffect } from 'react';
 import NewItemForm from './components/NewItemForm';
 import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
@@ -18,6 +18,7 @@ import WhatsappSettings from './components/WhatsappSettings';
 import UserManagement from './components/UserManagement';
 import Reports from './components/Reports';
 import BackupSettings from './components/BackupSettings';
+import NetworkSettings from './components/NetworkSettings';
 import './App.css';
 
 // Memoized window content to prevent unnecessary re-renders of background tabs
@@ -167,6 +168,7 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
   if (tabKey === 'users') return <UserManagement currentUser={currentUser} />;
   if (tabKey === 'reports') return <Reports currentUser={currentUser} isActive={isActive} />;
   if (tabKey === 'backup') return <BackupSettings />;
+  if (tabKey === 'network-settings') return <NetworkSettings />;
 
   return <div>Unknown Window</div>;
 }, (prev, next) => {
@@ -177,6 +179,14 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const [networkMode, setNetworkMode] = useState('server');
+
+  useEffect(() => {
+    const { ipcRenderer } = window.require('electron');
+    ipcRenderer.invoke('get-network-settings').then(s => {
+      if (s && s.networkMode) setNetworkMode(s.networkMode);
+    }).catch(() => { /* ignore — defaults to server */ });
+  }, []);
 
   // Window Management State
   const [windowStack, setWindowStack] = useState([{ id: `window-${Date.now()}`, key: 'sale' }]);
@@ -633,7 +643,7 @@ function App() {
             </button>
           )}
 
-          {currentUser?.role === 'admin' && (
+          {currentUser?.role === 'admin' && networkMode !== 'client' && (
             <button
               className={`nav-item ${activeTab === 'backup' ? 'active' : ''}`}
               onClick={() => openWindow('backup')}
@@ -648,6 +658,15 @@ function App() {
               onClick={() => openWindow('users')}
             >
               <span className="icon">👥</span> Users
+            </button>
+          )}
+
+          {currentUser?.role === 'admin' && (
+            <button
+              className={`nav-item ${activeTab === 'network-settings' ? 'active' : ''}`}
+              onClick={() => openWindow('network-settings')}
+            >
+              <span className="icon">🌐</span> Network
             </button>
           )}
 

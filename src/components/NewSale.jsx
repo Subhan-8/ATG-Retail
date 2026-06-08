@@ -33,16 +33,22 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [previewPaymentData, setPreviewPaymentData] = useState(null);
 
-  // Receipt settings - editable business info
-  const [receiptSettings, setReceiptSettings] = useState(() => {
-    const saved = localStorage.getItem('receiptSettings');
-    return saved ? JSON.parse(saved) : {
-      businessName: 'AL-TOUHEED GARMENTS',
-      address: 'Your Address Here',
-      phone: 'Contact: 03XX-XXXXXXX',
-      footerText: 'Visit Again!'
-    };
+  // Receipt settings - editable business info (synced via server, shared across PCs)
+  const [receiptSettings, setReceiptSettings] = useState({
+    businessName: 'AL-TOUHEED GARMENTS',
+    address: 'Your Address Here',
+    phone: 'Contact: 03XX-XXXXXXX',
+    footerText: 'Visit Again!'
   });
+
+  useEffect(() => {
+    ipcRenderer.invoke('get-receipt-settings').then(s => { if (s) setReceiptSettings(s); });
+  }, []);
+
+  const persistReceiptSettings = (updated) => {
+    setReceiptSettings(updated);
+    ipcRenderer.invoke('save-receipt-settings', updated);
+  };
   const [editingReceipt, setEditingReceipt] = useState(false);
 
   // Bottom draft row for continuous entry
@@ -958,6 +964,12 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         const res = await ipcRenderer.invoke('save-sale', payload);
         if (res?.success) {
           setPaymentModalOpen(false);
+          // Server may have bumped the invoice number (race with another PC).
+          // Use the actual saved value for the receipt.
+          if (res.invoiceNo && res.invoiceNo !== invoiceNo) {
+            setInvoiceNo(res.invoiceNo);
+            paymentData.invoiceNo = res.invoiceNo;
+          }
           if (isPrintMode) {
             // Print after save
             printReceipt(paymentData);
@@ -1638,11 +1650,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     <input
                       type="text"
                       value={receiptSettings.businessName}
-                      onChange={e => {
-                        const updated = { ...receiptSettings, businessName: e.target.value };
-                        setReceiptSettings(updated);
-                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
-                      }}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, businessName: e.target.value })}
                     />
                   </div>
                   <div className="receipt-field">
@@ -1650,11 +1658,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     <input
                       type="text"
                       value={receiptSettings.address}
-                      onChange={e => {
-                        const updated = { ...receiptSettings, address: e.target.value };
-                        setReceiptSettings(updated);
-                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
-                      }}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, address: e.target.value })}
                     />
                   </div>
                   <div className="receipt-field">
@@ -1662,11 +1666,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     <input
                       type="text"
                       value={receiptSettings.phone}
-                      onChange={e => {
-                        const updated = { ...receiptSettings, phone: e.target.value };
-                        setReceiptSettings(updated);
-                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
-                      }}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, phone: e.target.value })}
                     />
                   </div>
                   <div className="receipt-field">
@@ -1674,11 +1674,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     <input
                       type="text"
                       value={receiptSettings.footerText}
-                      onChange={e => {
-                        const updated = { ...receiptSettings, footerText: e.target.value };
-                        setReceiptSettings(updated);
-                        localStorage.setItem('receiptSettings', JSON.stringify(updated));
-                      }}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, footerText: e.target.value })}
                     />
                   </div>
                 </div>
