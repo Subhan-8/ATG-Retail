@@ -37,7 +37,10 @@ function UserManagement({ currentUser }) {
         username: '',
         password: '',
         role: 'user',
-        permissions: []
+        permissions: [],
+        twoFactorEnabled: false,
+        twoFactorEmail: '',
+        twoFactorPhone: ''
     });
 
     useEffect(() => {
@@ -92,7 +95,10 @@ function UserManagement({ currentUser }) {
             username: '',
             password: '',
             role: 'user',
-            permissions: []
+            permissions: [],
+            twoFactorEnabled: false,
+            twoFactorEmail: '',
+            twoFactorPhone: ''
         });
         setEditingUser(null);
         setShowForm(false);
@@ -105,7 +111,10 @@ function UserManagement({ currentUser }) {
             username: user.username,
             password: '', // Don't show password
             role: user.role,
-            permissions: user.permissions || []
+            permissions: user.permissions || [],
+            twoFactorEnabled: !!user.two_factor_enabled,
+            twoFactorEmail: user.two_factor_email || '',
+            twoFactorPhone: user.two_factor_phone || ''
         });
         setShowForm(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -143,6 +152,11 @@ function UserManagement({ currentUser }) {
 
         if (!editingUser && !formData.password) {
             setMessage({ type: 'error', text: 'Password is required for new users' });
+            return;
+        }
+
+        if (formData.twoFactorEnabled && !formData.twoFactorEmail.trim() && !formData.twoFactorPhone.trim()) {
+            setMessage({ type: 'error', text: 'Enter an email and/or WhatsApp number for 2FA' });
             return;
         }
 
@@ -256,6 +270,50 @@ function UserManagement({ currentUser }) {
                             </div>
                         )}
 
+                        <div className="shop-permissions-section">
+                            <h4>Two-Step Login (2FA)</h4>
+                            <label className="permission-checkbox" style={{ marginBottom: '10px' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={formData.twoFactorEnabled}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, twoFactorEnabled: e.target.checked }))}
+                                />
+                                <span>Require a verification code at login</span>
+                            </label>
+
+                            {formData.twoFactorEnabled && (
+                                <>
+                                    <p style={{ fontSize: '12px', opacity: 0.75, margin: '0 0 10px' }}>
+                                        The code is sent to every field you fill in. Leave a field blank to skip that channel.
+                                    </p>
+                                    <div className="form-row">
+                                        <div className="form-group">
+                                            <label>Email address</label>
+                                            <input
+                                                type="text"
+                                                name="twoFactorEmail"
+                                                value={formData.twoFactorEmail}
+                                                onChange={handleInputChange}
+                                                placeholder="e.g. user@example.com"
+                                                className="form-input"
+                                            />
+                                        </div>
+                                        <div className="form-group">
+                                            <label>WhatsApp number</label>
+                                            <input
+                                                type="text"
+                                                name="twoFactorPhone"
+                                                value={formData.twoFactorPhone}
+                                                onChange={handleInputChange}
+                                                placeholder="e.g. 03001234567"
+                                                className="form-input"
+                                            />
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+                        </div>
+
                         <div className="form-actions">
                             <button type="button" className="btn-cancel" onClick={resetForm}>
                                 Cancel
@@ -275,6 +333,7 @@ function UserManagement({ currentUser }) {
                             <th>ID</th>
                             <th>Username</th>
                             <th>Role</th>
+                            <th>2FA</th>
                             <th>Permissions</th>
                             <th>Created At</th>
                             <th>Actions</th>
@@ -289,6 +348,23 @@ function UserManagement({ currentUser }) {
                                     <span className={`role-badge ${user.role}`}>
                                         {user.role}
                                     </span>
+                                </td>
+                                <td>
+                                    {user.two_factor_enabled ? (
+                                        <div className="permissions-tags">
+                                            {user.two_factor_email && (
+                                                <span className="perm-tag" title={user.two_factor_email}>✉️ Email</span>
+                                            )}
+                                            {user.two_factor_phone && (
+                                                <span className="perm-tag" title={user.two_factor_phone}>📱 WhatsApp</span>
+                                            )}
+                                            {!user.two_factor_email && !user.two_factor_phone && (
+                                                <span className="perm-tag">On</span>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <span className="perm-tag" style={{ opacity: 0.5 }}>Off</span>
+                                    )}
                                 </td>
                                 <td>
                                     <div className="permissions-tags">
@@ -337,7 +413,7 @@ function UserManagement({ currentUser }) {
                         ))}
                         {users.length === 0 && !isLoading && (
                             <tr>
-                                <td colSpan="6" className="empty-state">
+                                <td colSpan="7" className="empty-state">
                                     No users found
                                 </td>
                             </tr>

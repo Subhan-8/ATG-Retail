@@ -260,6 +260,26 @@ async function initDatabase() {
     db.run(`UPDATE users SET role = 'admin', permissions = '["all"]' WHERE id = 1`);
   }
 
+  // Two-Factor Authentication columns (additive, idempotent)
+  const has2fa = Array.isArray(userColumns) && userColumns.length > 0 && userColumns[0].values.some((row) => row[1] === 'two_factor_enabled');
+  if (!has2fa) {
+    console.log('[MIGRATION] Adding two-factor authentication columns to users table');
+    db.run("ALTER TABLE users ADD COLUMN two_factor_enabled INTEGER DEFAULT 0;");
+    db.run("ALTER TABLE users ADD COLUMN two_factor_method TEXT DEFAULT '';");   // legacy single-channel (kept for back-compat)
+    db.run("ALTER TABLE users ADD COLUMN two_factor_contact TEXT DEFAULT '';");  // legacy single destination
+  }
+
+  // 2FA now supports BOTH channels at once: separate email + phone columns.
+  const has2faEmail = Array.isArray(userColumns) && userColumns.length > 0 && userColumns[0].values.some((row) => row[1] === 'two_factor_email');
+  if (!has2faEmail) {
+    console.log('[MIGRATION] Adding two_factor_email / two_factor_phone columns to users table');
+    db.run("ALTER TABLE users ADD COLUMN two_factor_email TEXT DEFAULT '';");
+    db.run("ALTER TABLE users ADD COLUMN two_factor_phone TEXT DEFAULT '';");
+    // Backfill from the legacy single method/contact so existing 2FA users keep working
+    db.run("UPDATE users SET two_factor_email = two_factor_contact WHERE two_factor_method = 'email' AND IFNULL(two_factor_contact,'') <> '';");
+    db.run("UPDATE users SET two_factor_phone = two_factor_contact WHERE two_factor_method = 'whatsapp' AND IFNULL(two_factor_contact,'') <> '';");
+  }
+
   // Create purchases table
   db.run(`
     CREATE TABLE IF NOT EXISTS purchases (
@@ -2173,10 +2193,184 @@ ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
 
 
 // Authentication Handlers
-ipcMain.handle('register', async (event, { username, password, role, permissions }) => {
+// ==================== TWO-FACTOR AUTHENTICATION HELPERS ====================
+
+// One-time login codes live only in main-process memory (never persisted).
+const pending2FA = new Map(); // userId -> { code, expiresAt, attempts, payload, method, contact }
+const TWOFA_TTL_MS = 5 * 60 * 1000;   // codes expire after 5 minutes
+const TWOFA_MAX_ATTEMPTS = 5;
+
+// Parses the (possibly double-encoded) permissions string and assembles the
+// login payload. Shared by the non-2FA login path and verify-2fa so the
+// historical triple-fallback parser lives in exactly one place.
+function buildLoginPayload(userId, dbUsername, role, permissions) {
+  const userRole = role || 'user';
+  let userPermissions = [];
+  if (permissions) {
+    try {
+      userPermissions = JSON.parse(permissions);
+      // Handle double-encoded JSON (if it's a string containing a JSON array)
+      if (typeof userPermissions === 'string') {
+        userPermissions = JSON.parse(userPermissions);
+      }
+    } catch (e) {
+      console.warn('Permission parse failed, attempting cleanup:', e.message);
+      try {
+        // Cleanup escaped quotes and surrounding quotes
+        let cleaned = permissions.replace(/\\"/g, '"');
+        if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
+          cleaned = cleaned.substring(1, cleaned.length - 1);
+        }
+        userPermissions = JSON.parse(cleaned);
+      } catch (err2) {
+        console.error('Final permission parse failure:', err2.message);
+        userPermissions = (userRole === 'admin') ? ['all'] : [];
+      }
+    }
+  } else {
+    userPermissions = (userRole === 'admin') ? ['all'] : [];
+  }
+
+  // Ensure it's an array
+  if (!Array.isArray(userPermissions)) {
+    userPermissions = (userRole === 'admin') ? ['all'] : [];
+  }
+
+  return {
+    success: true,
+    userId,
+    username: dbUsername,
+    role: userRole,
+    permissions: userPermissions
+  };
+}
+
+// Masks a contact for display on the code-entry screen.
+function maskEmail(c) {
+  c = String(c || '');
+  const at = c.indexOf('@');
+  if (at <= 0) return c;
+  const name = c.substring(0, at);
+  const domain = c.substring(at);
+  const shown = name.substring(0, Math.min(2, name.length));
+  return `${shown}${'*'.repeat(Math.max(2, name.length - shown.length))}${domain}`;
+}
+function maskPhone(c) {
+  const digits = String(c || '').replace(/[^0-9]/g, '');
+  if (digits.length <= 4) return digits;
+  return `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`;
+}
+
+// Builds the masked "sent to ..." label from whatever channels are configured.
+function maskedDestinations(email, phone) {
+  const parts = [];
+  if (email) parts.push(maskEmail(email));
+  if (phone) parts.push(maskPhone(phone));
+  return parts.join(' and ');
+}
+
+const TWOFA_MESSAGE = (code) => `Al-Touheed Garments login code: ${code}\nThis code expires in 5 minutes. If you did not try to log in, ignore this message.`;
+
+async function sendCodeViaEmail(contact, code) {
+  const settings = store.get('emailSettings');
+  if (!settings || !settings.smtpUser || !settings.smtpPass) {
+    throw new Error('Email is not configured. Set up SMTP in Email Settings first.');
+  }
+  const transporter = nodemailer.createTransport({
+    host: settings.smtpHost,
+    port: parseInt(settings.smtpPort),
+    secure: settings.smtpSecure,
+    auth: { user: settings.smtpUser, pass: settings.smtpPass }
+  });
+  await transporter.sendMail({
+    from: `"${settings.senderName || 'Al-Touheed Garments'}" <${settings.smtpUser}>`,
+    to: contact,
+    subject: 'Your login verification code',
+    text: TWOFA_MESSAGE(code),
+    html: `<p>Your Al-Touheed Garments login code is:</p><h2 style="letter-spacing:4px">${code}</h2><p>This code expires in 5 minutes. If you did not try to log in, ignore this message.</p>`
+  });
+}
+
+async function sendCodeViaWhatsApp(contact, code) {
+  const settings = store.get('whatsappSettings');
+  if (!settings || !settings.enabled) {
+    throw new Error('WhatsApp is not enabled. Configure it in WhatsApp Settings first.');
+  }
+  const message = TWOFA_MESSAGE(code);
+
+  // --- MODE 1: WhatsApp Web (internal engine) ---
+  if (settings.mode === 'web') {
+    const result = await sendMessageDirect(contact, message);
+    if (!result) throw new Error('Failed to send via internal WhatsApp engine');
+    return;
+  }
+
+  // --- MODE 2: Meta Cloud API (business-initiated free text needs an open
+  // 24h window or an approved template; web mode is more reliable here) ---
+  if (!settings.phoneNumberId || !settings.accessToken) {
+    throw new Error('WhatsApp API details missing (Phone Number ID / Access Token).');
+  }
+  let phoneStr = String(contact).replace(/[^0-9]/g, '');
+  if (phoneStr.startsWith('0')) phoneStr = '92' + phoneStr.substring(1);
+  if (!phoneStr.startsWith('92')) phoneStr = '92' + phoneStr;
+
+  const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${settings.accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: phoneStr,
+      type: 'text',
+      text: { body: message }
+    })
+  });
+  if (!res.ok) {
+    const respText = await res.text();
+    throw new Error(`WhatsApp send error ${res.status}: ${respText}`);
+  }
+}
+
+// Sends the one-time code to every configured channel in parallel. Resolves if
+// at least one channel succeeds; throws (with the combined reasons) only if all
+// configured channels fail.
+async function sendTwoFactorCode(email, phone, code) {
+  const jobs = [];
+  if (email) jobs.push({ label: 'email', run: () => sendCodeViaEmail(email, code) });
+  if (phone) jobs.push({ label: 'WhatsApp', run: () => sendCodeViaWhatsApp(phone, code) });
+  if (jobs.length === 0) throw new Error('No 2FA destination configured');
+
+  const results = await Promise.allSettled(jobs.map(j => j.run()));
+  const errors = [];
+  let anySent = false;
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      anySent = true;
+    } else {
+      const msg = r.reason && r.reason.message ? r.reason.message : String(r.reason);
+      console.error(`[LOGIN] 2FA ${jobs[i].label} send failed:`, msg);
+      errors.push(`${jobs[i].label}: ${msg}`);
+    }
+  });
+
+  if (!anySent) {
+    throw new Error(errors.join(' | '));
+  }
+}
+
+ipcMain.handle('register', async (event, { username, password, role, permissions, twoFactorEnabled, twoFactorEmail, twoFactorPhone }) => {
   try {
     if (!username || !password) {
       return { success: false, error: 'Username and password required' };
+    }
+
+    const tfEmail = twoFactorEnabled ? String(twoFactorEmail || '').trim() : '';
+    const tfPhone = twoFactorEnabled ? String(twoFactorPhone || '').trim() : '';
+    if (twoFactorEnabled && !tfEmail && !tfPhone) {
+      return { success: false, error: 'Enter an email and/or WhatsApp number to enable 2FA' };
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -2187,9 +2381,10 @@ ipcMain.handle('register', async (event, { username, password, role, permissions
 
     const userRole = isFirstUser ? 'admin' : (role || 'user');
     const userPermissions = permissions ? JSON.stringify(permissions) : (isFirstUser ? '["all"]' : '[]');
+    const tfEnabled = twoFactorEnabled ? 1 : 0;
 
-    db.run('INSERT INTO users (username, password_hash, role, permissions) VALUES (?, ?, ?, ?)',
-      [username, hashedPassword, userRole, userPermissions]);
+    db.run('INSERT INTO users (username, password_hash, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [username, hashedPassword, userRole, userPermissions, tfEnabled, tfEmail, tfPhone]);
     saveDatabase();
 
     return { success: true, message: 'User created successfully' };
@@ -2207,63 +2402,95 @@ ipcMain.handle('login', async (event, { username, password }) => {
       return { success: false, error: 'Username and password required' };
     }
 
-    const result = db.exec('SELECT id, username, password_hash, role, permissions FROM users WHERE username = ?', [username]);
+    const result = db.exec('SELECT id, username, password_hash, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone FROM users WHERE username = ?', [username]);
     if (result.length === 0 || result[0].values.length === 0) {
       return { success: false, error: 'Invalid username or password' };
     }
 
     const user = result[0].values[0];
-    const [userId, dbUsername, passwordHash, role, permissions] = user;
+    const [userId, dbUsername, passwordHash, role, permissions, twoFactorEnabled, twoFactorEmail, twoFactorPhone] = user;
 
     const passwordMatch = await bcrypt.compare(password, passwordHash);
     if (!passwordMatch) {
       return { success: false, error: 'Invalid username or password' };
     }
 
-    const userRole = role || 'user';
-    console.log(`[LOGIN] User: ${dbUsername}, Role: ${userRole}, Raw Permissions:`, permissions);
+    console.log(`[LOGIN] User: ${dbUsername}, Role: ${role || 'user'}, Raw Permissions:`, permissions);
 
-    let userPermissions = [];
-    if (permissions) {
-      try { // Try standard parse
-        // Try standard parse
-        userPermissions = JSON.parse(permissions);
+    const payload = buildLoginPayload(userId, dbUsername, role, permissions);
 
-        // Handle double-encoded JSON (if it's a string containing a JSON array)
-        if (typeof userPermissions === 'string') {
-          userPermissions = JSON.parse(userPermissions);
-        }
-      } catch (e) {
-        console.warn('Permission parse failed, attempting cleanup:', e.message);
-        try {
-          // Cleanup escaped quotes and surrounding quotes
-          let cleaned = permissions.replace(/\\"/g, '"');
-          if (cleaned.startsWith('"') && cleaned.endsWith('"')) {
-            cleaned = cleaned.substring(1, cleaned.length - 1);
-          }
-          userPermissions = JSON.parse(cleaned);
-        } catch (err2) {
-          console.error('Final permission parse failure:', err2.message);
-          // Fallback based on role
-          userPermissions = (userRole === 'admin') ? ['all'] : [];
-        }
-      }
-    } else {
-      userPermissions = (userRole === 'admin') ? ['all'] : [];
+    const tfEmail = String(twoFactorEmail || '').trim();
+    const tfPhone = String(twoFactorPhone || '').trim();
+
+    // No 2FA -> log in directly
+    if (!twoFactorEnabled || (!tfEmail && !tfPhone)) {
+      return payload;
     }
 
-    // Ensure it's an array
-    if (!Array.isArray(userPermissions)) {
-      userPermissions = (userRole === 'admin') ? ['all'] : [];
+    // 2FA enabled -> generate, store and send a one-time code to every channel
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    pending2FA.set(userId, { code, expiresAt: Date.now() + TWOFA_TTL_MS, attempts: 0, payload, email: tfEmail, phone: tfPhone });
+
+    try {
+      await sendTwoFactorCode(tfEmail, tfPhone, code);
+    } catch (sendErr) {
+      pending2FA.delete(userId);
+      console.error('[LOGIN] 2FA code send failed (all channels):', sendErr.message);
+      return { success: false, error: 'Could not send verification code: ' + sendErr.message };
     }
 
-    return {
-      success: true,
-      userId,
-      username: dbUsername,
-      role: userRole,
-      permissions: userPermissions
-    };
+    console.log(`[LOGIN] 2FA code sent to user ${dbUsername}`);
+    return { success: true, requires2FA: true, userId, maskedContact: maskedDestinations(tfEmail, tfPhone) };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('verify-2fa', async (event, { userId, code }) => {
+  try {
+    const entry = pending2FA.get(userId);
+    if (!entry) {
+      return { success: false, error: 'No pending verification. Please log in again.' };
+    }
+    if (Date.now() > entry.expiresAt) {
+      pending2FA.delete(userId);
+      return { success: false, error: 'Code expired. Please log in again.' };
+    }
+
+    entry.attempts += 1;
+    if (entry.attempts > TWOFA_MAX_ATTEMPTS) {
+      pending2FA.delete(userId);
+      return { success: false, error: 'Too many attempts. Please log in again.' };
+    }
+
+    if (String(code || '').trim() !== entry.code) {
+      return { success: false, error: 'Invalid code' };
+    }
+
+    const payload = entry.payload;
+    pending2FA.delete(userId);
+    return payload;
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle('resend-2fa', async (event, { userId }) => {
+  try {
+    const entry = pending2FA.get(userId);
+    if (!entry) {
+      return { success: false, error: 'No pending verification. Please log in again.' };
+    }
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    entry.code = code;
+    entry.expiresAt = Date.now() + TWOFA_TTL_MS;
+    entry.attempts = 0;
+    try {
+      await sendTwoFactorCode(entry.email, entry.phone, code);
+    } catch (sendErr) {
+      return { success: false, error: 'Could not resend code: ' + sendErr.message };
+    }
+    return { success: true, maskedContact: maskedDestinations(entry.email, entry.phone) };
   } catch (error) {
     return { success: false, error: error.message };
   }
@@ -2282,7 +2509,7 @@ ipcMain.handle('check-auth', async (event) => {
 // User Management Handlers
 ipcMain.handle('get-users', async () => {
   try {
-    const result = db.exec('SELECT id, username, role, permissions, created_at FROM users ORDER BY id ASC');
+    const result = db.exec('SELECT id, username, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone, created_at FROM users ORDER BY id ASC');
     if (result.length === 0) return [];
 
     const columns = result[0].columns;
@@ -2309,15 +2536,23 @@ ipcMain.handle('get-users', async () => {
 
 ipcMain.handle('update-user', async (event, userData) => {
   try {
-    const { id, username, password, role, permissions } = userData;
+    const { id, username, password, role, permissions, twoFactorEnabled, twoFactorEmail, twoFactorPhone } = userData;
+
+    const tfEmail = twoFactorEnabled ? String(twoFactorEmail || '').trim() : '';
+    const tfPhone = twoFactorEnabled ? String(twoFactorPhone || '').trim() : '';
+    if (twoFactorEnabled && !tfEmail && !tfPhone) {
+      return { success: false, error: 'Enter an email and/or WhatsApp number to enable 2FA' };
+    }
+
+    const tfEnabled = twoFactorEnabled ? 1 : 0;
 
     if (password) {
       const hashedPassword = await bcrypt.hash(password, 10);
-      db.run('UPDATE users SET username = ?, password_hash = ?, role = ?, permissions = ? WHERE id = ?',
-        [username, hashedPassword, role, JSON.stringify(permissions), id]);
+      db.run('UPDATE users SET username = ?, password_hash = ?, role = ?, permissions = ?, two_factor_enabled = ?, two_factor_email = ?, two_factor_phone = ? WHERE id = ?',
+        [username, hashedPassword, role, JSON.stringify(permissions), tfEnabled, tfEmail, tfPhone, id]);
     } else {
-      db.run('UPDATE users SET username = ?, role = ?, permissions = ? WHERE id = ?',
-        [username, role, JSON.stringify(permissions), id]);
+      db.run('UPDATE users SET username = ?, role = ?, permissions = ?, two_factor_enabled = ?, two_factor_email = ?, two_factor_phone = ? WHERE id = ?',
+        [username, role, JSON.stringify(permissions), tfEnabled, tfEmail, tfPhone, id]);
     }
 
     saveDatabase();

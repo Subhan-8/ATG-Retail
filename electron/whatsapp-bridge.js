@@ -235,7 +235,19 @@ function formatPhone(phone) {
 async function sendMessageDirect(phone, message) {
     if (connectionStatus !== 'Connected') throw new Error('WhatsApp not connected');
     const formatted = formatPhone(phone);
-    return await client.sendMessage(formatted, message);
+    try {
+        return await client.sendMessage(formatted, message);
+    } catch (err) {
+        // The puppeteer page can be momentarily stale right after a reconnect
+        // ("Attempted to use detached Frame", "Execution context was destroyed",
+        // "Target/Session closed"). Wait briefly and retry once.
+        if (/detached frame|execution context|session closed|target closed/i.test(err.message || '')) {
+            console.warn('[WHATSAPP-BRIDGE] sendMessage hit a stale page, retrying once:', err.message);
+            await new Promise(r => setTimeout(r, 2500));
+            return await client.sendMessage(formatted, message);
+        }
+        throw err;
+    }
 }
 
 async function sendPDFDirect(phone, pdfBuffer, filename, caption) {
