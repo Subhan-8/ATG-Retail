@@ -3,7 +3,8 @@ import './StockList.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function StockList({ isActive }) {
+function StockList({ isActive, currentUser }) {
+  const canViewPurchaseRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_purchase_rate');
   const [stockData, setStockData] = useState([]);
   const [filteredData, setFilteredData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -146,7 +147,9 @@ function StockList({ isActive }) {
 
     const pRate = parseFloat(editingRateItem.p_purchase_rate || 0);
     if (newRate < pRate) {
-      alert(`Sale rate (${newRate}) cannot be less than Purchase rate (${pRate})`);
+      alert(canViewPurchaseRate
+        ? `Sale rate (${newRate}) cannot be less than Purchase rate (${pRate})`
+        : `Sale rate (${newRate}) is too low and cannot be saved.`);
       return;
     }
 
@@ -244,7 +247,7 @@ function StockList({ isActive }) {
                 <th>Variant</th>
 
                 <th className="center-text">Available</th>
-                <th className="right-text" style={{ minWidth: '90px' }}>Purchase</th>
+                {canViewPurchaseRate && <th className="right-text" style={{ minWidth: '90px' }}>Purchase</th>}
                 <th className="right-text" style={{ minWidth: '130px' }}>Sale Rate</th>
 
               </tr>
@@ -295,9 +298,11 @@ function StockList({ isActive }) {
                       </div>
                     )}
                   </td>
-                  <td className="right-text">
-                    <span className="rate-purchase">{Math.round(item.p_purchase_rate || 0)}</span>
-                  </td>
+                  {canViewPurchaseRate && (
+                    <td className="right-text">
+                      <span className="rate-purchase">{Math.round(item.p_purchase_rate || 0)}</span>
+                    </td>
+                  )}
                   <td className="right-text">
                     {editingRateItem?.item_code === item.item_code ? (
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>

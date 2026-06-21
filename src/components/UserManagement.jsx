@@ -14,7 +14,8 @@ const AVAILABLE_PERMISSIONS = [
     { id: 'create_sale', label: 'Create New Sale' },
     { id: 'modify_sale_rate', label: 'Modify Sale Rate' },
     { id: 'view_purchase_rate', label: 'View Purchase Rate' },
-    { id: 'manage_returns', label: 'Manage Returns' },
+    { id: 'manage_sales_returns', label: 'Manage Sales Returns' },
+    { id: 'manage_purchase_returns', label: 'Manage Purchase Returns' },
     { id: 'manage_users', label: 'Manage Users (Admin)' },
     { id: 'print_barcodes', label: 'Print Barcodes' },
     { id: 'email_settings', label: 'Email Settings' },
@@ -107,11 +108,19 @@ function UserManagement({ currentUser }) {
 
     const handleEditClick = (user) => {
         setEditingUser(user);
+        // Normalize the legacy combined 'manage_returns' into the two split
+        // permissions so the form reflects (and re-saves) the new granular ones.
+        let perms = [...(user.permissions || [])];
+        if (perms.includes('manage_returns')) {
+            perms = perms.filter(p => p !== 'manage_returns');
+            if (!perms.includes('manage_sales_returns')) perms.push('manage_sales_returns');
+            if (!perms.includes('manage_purchase_returns')) perms.push('manage_purchase_returns');
+        }
         setFormData({
             username: user.username,
             password: '', // Don't show password
             role: user.role,
-            permissions: user.permissions || [],
+            permissions: perms,
             twoFactorEnabled: !!user.two_factor_enabled,
             twoFactorEmail: user.two_factor_email || '',
             twoFactorPhone: user.two_factor_phone || ''

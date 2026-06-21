@@ -119,7 +119,7 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
   if (tabKey === 'product-details') {
     return <ProductDetails product={win.product} onBack={handleBackToList} />;
   }
-  if (tabKey === 'stock') return <StockList isActive={isActive} />;
+  if (tabKey === 'stock') return <StockList isActive={isActive} currentUser={currentUser} />;
   if (tabKey === 'new-purchase') {
     return (
       <NewPurchase
@@ -202,15 +202,20 @@ function App() {
   const hasPermission = (perm) => {
     if (!currentUser) return false;
     if (currentUser.role === 'admin') return true;
-    return currentUser.permissions && currentUser.permissions.includes(perm);
+    const perms = currentUser.permissions || [];
+    if (perms.includes(perm)) return true;
+    // Backward compatibility: the legacy combined 'manage_returns' permission
+    // now covers both split permissions for users created before the split.
+    if ((perm === 'manage_sales_returns' || perm === 'manage_purchase_returns') && perms.includes('manage_returns')) return true;
+    return false;
   };
 
   // Purchase menu options - Filtered by permissions
   const purchaseMenuOptions = [
     { label: 'New Purchase', tab: 'new-purchase', icon: '🛒', perm: 'manage_purchases' },
     { label: 'Purchase List', tab: 'purchases', icon: '📋', perm: 'view_purchases' },
-    { label: 'Purchase Return', tab: 'purchase-return', icon: '🔙', perm: 'manage_returns' },
-    { label: 'Returns List', tab: 'purchase-return-list', icon: '📋', perm: 'manage_returns' },
+    { label: 'Purchase Return', tab: 'purchase-return', icon: '🔙', perm: 'manage_purchase_returns' },
+    { label: 'Returns List', tab: 'purchase-return-list', icon: '📋', perm: 'manage_purchase_returns' },
     { label: 'Barcode Print', tab: 'barcode-print', icon: '🏷️', perm: 'print_barcodes' }
   ].filter(opt => hasPermission(opt.perm));
 
@@ -345,7 +350,7 @@ function App() {
 
       // Ctrl+R to open Open Sale Return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
-        if (hasPermission('manage_returns')) {
+        if (hasPermission('manage_sales_returns')) {
           e.preventDefault();
           openWindow('open-sales-return', { forceNewInstance: true, returnToEdit: null });
         }
@@ -594,7 +599,7 @@ function App() {
             </button>
           )}
 
-          {hasPermission('manage_returns') && (
+          {hasPermission('manage_sales_returns') && (
             <button
               className={`nav-item ${activeTab.startsWith('sales-return') && !activeTab.includes('list') ? 'active' : ''}`}
               onClick={() => { openWindow('sales-return', { forceNewInstance: true, returnToEdit: null }); }}
@@ -603,7 +608,7 @@ function App() {
             </button>
           )}
 
-          {hasPermission('manage_returns') && (
+          {hasPermission('manage_sales_returns') && (
             <button
               className={`nav-item ${activeTab.startsWith('open-sales-return') ? 'active' : ''}`}
               onClick={() => { openWindow('open-sales-return', { forceNewInstance: true, returnToEdit: null }); }}
@@ -634,6 +639,7 @@ function App() {
             </button>
           )}
 
+          {/* Intentionally admin-only: non-admins with use_whatsapp access this via Ctrl+W, not the sidebar */}
           {currentUser?.role === 'admin' && (
             <button
               className={`nav-item ${activeTab === 'whatsapp-settings' ? 'active' : ''}`}

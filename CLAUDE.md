@@ -439,14 +439,16 @@ Complete permission string inventory (from grep across all components and handle
 | `view_stock` | Stock Inventory tab |
 | `manage_purchases` | New Purchase, edit purchase |
 | `view_purchases` | Purchase List |
-| `manage_returns` | Purchase Return, Sales Return tabs, Ctrl+R |
+| `manage_sales_returns` | Sales Return / Open Sale Return tabs, Ctrl+R |
+| `manage_purchase_returns` | Purchase Return + Returns List tabs |
+| `manage_returns` | Legacy combined permission (pre-split); `hasPermission` still honors it as both of the above for back-compat |
 | `print_barcodes` | Barcode Print in purchase menu |
 | `view_reports` | Reports tab |
 | `email_settings` | Email Settings tab |
-| `use_whatsapp` | WhatsApp Settings, Ctrl+W |
+| `use_whatsapp` | WhatsApp access via **Ctrl+W only**. The WhatsApp Settings sidebar button is intentionally admin-only — non-admins with this permission reach the screen via the shortcut, not the sidebar. Do not "fix" the button to use this permission. |
 | `manage_users` | Users tab |
 | `modify_sale_rate` | Rate editing in NewSale |
-| `view_purchase_rate` | Purchase rate column visibility in NewSale |
+| `view_purchase_rate` | Purchase (cost) rate column visibility in Stock Inventory (`StockList`) |
 | `view_print_preview` | Print preview button in NewSale |
 | `delete_records` | Delete invoice button in NewSale |
 | `apply_discount_misc` | Discount/misc charges in NewSale |

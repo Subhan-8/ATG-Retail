@@ -3372,7 +3372,7 @@ ipcMain.handle('delete-sale', async (event, payload) => {
 // Sales list handlers
 ipcMain.handle('get-all-sales', async () => {
   try {
-    const result = db.exec('SELECT * FROM sales ORDER BY sale_date DESC, id DESC');
+    const result = db.exec('SELECT s.*, u.username AS created_by FROM sales s LEFT JOIN users u ON s.user_id = u.id ORDER BY s.sale_date DESC, s.id DESC');
     if (result.length === 0) return [];
     const cols = result[0].columns;
     return result[0].values.map(v => {

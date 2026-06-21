@@ -9,7 +9,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectedRowRef = useRef(null);
-  
+
   const [filterDate, setFilterDate] = useState(() => {
     const today = new Date();
     const offset = today.getTimezoneOffset();
@@ -35,15 +35,19 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
     const s = search.toLowerCase();
     return rows.filter(r => {
       const matchSearch = (r.invoice_no || '').toLowerCase().includes(s) ||
-                          (r.customer_name || '').toLowerCase().includes(s);
-      
+        (r.customer_name || '').toLowerCase().includes(s);
+
       const matchDate = showAll || ((r.sale_date || '').startsWith(filterDate));
-      
+
       return matchSearch && matchDate;
     });
   }, [rows, search, filterDate, showAll]);
 
-  const total = filtered.reduce((sum, r) => sum + (r.total_amount || 0), 0);
+  // Net amount = items total - discount + misc charges (matches the sale's grand total).
+  // total_amount is stored gross, so the discount/misc must be applied here for display.
+  const netAmount = (r) => Math.max(0, (r.total_amount || 0) + (r.misc_charges || 0) - (r.discount || 0));
+
+  const total = filtered.reduce((sum, r) => sum + netAmount(r), 0);
 
   // Arrow key navigation
   useEffect(() => {
@@ -90,13 +94,13 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
             <span className="search-icon">🔍</span>
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by invoice or customer..." className="search-input" />
           </div>
-          <input 
-            type="date" 
-            value={filterDate} 
+          <input
+            type="date"
+            value={filterDate}
             onChange={e => {
               setFilterDate(e.target.value);
               setShowAll(false);
-            }} 
+            }}
             className="search-input"
             style={{ width: '130px', padding: '6px 10px' }}
           />
@@ -118,6 +122,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
               <tr>
                 <th>Invoice</th>
                 <th>Date & Time</th>
+                <th>User</th>
                 <th>Total Qty</th>
                 <th>Total Amount</th>
               </tr>
@@ -139,13 +144,14 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
                     <td>
                       {`${String(saleDateTime.getDate()).padStart(2, '0')}-${String(saleDateTime.getMonth() + 1).padStart(2, '0')}-${saleDateTime.getFullYear()}, ${saleDateTime.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase()}`}
                     </td>
+                    <td>{s.created_by || '—'}</td>
                     <td className="center-text">{totalQty}</td>
-                    <td className="right-text">PKR {Math.round(s.total_amount || 0).toLocaleString()}</td>
+                    <td className="right-text">PKR {Math.round(netAmount(s)).toLocaleString()}</td>
                   </tr>
                 );
               })}
               <tr style={{ borderTop: '2px solid #e5e7eb', background: '#f8fafc' }}>
-                <td colSpan={2} className="right-text"><strong>Total Sales</strong></td>
+                <td colSpan={3} className="right-text"><strong>Total Sales</strong></td>
                 <td className="center-text"><strong>{filtered.reduce((sum, s) => sum + (s.total_quantity || 0), 0)}</strong></td>
                 <td className="right-text"><strong>PKR {Math.round(total).toLocaleString()}</strong></td>
               </tr>
