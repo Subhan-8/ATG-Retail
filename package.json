@@ -1,6 +1,6 @@
 {
   "name": "al-touheed-garments",
-  "version": "1.0.3",
+  "version": "1.2.0",
   "description": "Billing, Inventory and Stock Management for Al-Touheed Garments",
   "main": "electron/main.js",
   "scripts": {

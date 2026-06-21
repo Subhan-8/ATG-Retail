@@ -680,7 +680,7 @@ function App() {
           <button onClick={handleLogout} className="btn-logout">
             🚪 Logout
           </button>
-          <small>v1.1.0</small>
+          <small>v1.2.0</small>
         </div>
       </aside>
 

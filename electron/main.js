@@ -1252,7 +1252,7 @@ function rebuildMenu(windowStack = []) {
             const { dialog } = require('electron');
             dialog.showMessageBox(mainWindow, {
               title: 'About Al-Touheed Garments',
-              message: 'ATG Management System v1.1.0\nDeveloped for Al-Touheed Garments.',
+              message: 'ATG Management System v1.2.0\nDeveloped for Al-Touheed Garments.',
               buttons: ['OK']
             });
           }
