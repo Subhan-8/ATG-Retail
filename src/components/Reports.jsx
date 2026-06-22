@@ -106,6 +106,17 @@ function Reports({ currentUser, isActive }) {
         return dateStr;
     };
 
+    // Returned item quantity grouped by return_date (used by the Invoice Summary
+    // to show per-date returns next to each date row).
+    const invoiceReturnsByDate = (() => {
+        const map = {};
+        (dailyReport?.returns || []).forEach(ret => {
+            const qty = (ret.items || []).reduce((s, it) => s + (parseInt(it.quantity) || 0), 0);
+            map[ret.return_date] = (map[ret.return_date] || 0) + qty;
+        });
+        return map;
+    })();
+
     const handlePrint = async (forceSummaryArg) => {
         const isSummary = forceSummaryArg === true || printSummaryOnly;
         if (isSummary && activeTab === 'daily' && dailyReport && !dailyReport.error) {
@@ -249,6 +260,14 @@ function Reports({ currentUser, isActive }) {
                     table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
                     th { background: #222; color: #fff; padding: 5px 4px; text-align: left; }
                     td { padding: 4px; border-bottom: 1px solid #eee; }
+                    /* Invoice Summary print: shrink the table to its content so the columns sit
+                       close together (no full-width spread) and compact the rows so more fit per
+                       page. !important overrides the on-screen inline padding/width. */
+                    .invoice-summary-table { width: auto !important; }
+                    .invoice-summary-table th, .invoice-summary-table td { padding: 0 40px 0 0 !important; white-space: nowrap; font-size: 15px !important; line-height: 1.25 !important; }
+                    /* Date separator row carries the date + that date's returns, in a larger font. */
+                    .invoice-summary-table tr.inv-date-row td { padding: 7px 40px 2px 0 !important; }
+                    .invoice-summary-table tr.inv-date-row td span { font-size: 18px !important; font-weight: bold !important; }
                     tr:nth-child(even) td { background: #f9f9f9; }
                     .invoice-block { margin-bottom: 12px; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; }
                     .invoice-header { background: #f0f4ff; padding: 6px 8px; display: flex; justify-content: space-between; align-items: center; }
@@ -705,8 +724,8 @@ function Reports({ currentUser, isActive }) {
                 {/* ==================== INVOICE SUMMARY ==================== */}
                 {!loading && activeTab === 'invoices' && dailyReport && !dailyReport.error && (
                     <div ref={printRef} style={{ padding: '20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
-                        <div className="header" style={{ textAlign: 'center', marginBottom: '20px', borderBottom: '2px solid #ccc', paddingBottom: '10px' }}>
-                            <h2 style={{ fontSize: '18px', margin: '0 0 5px 0' }}>Invoice Summary</h2>
+                        <div className="header" style={{ display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: '20px', marginBottom: '12px', borderBottom: '2px solid #ccc', paddingBottom: '8px' }}>
+                            <h2 style={{ fontSize: '18px', margin: 0 }}>Invoice Summary</h2>
                             <div style={{ color: '#555' }}>Date: {startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</div>
                         </div>
 
@@ -714,22 +733,39 @@ function Reports({ currentUser, isActive }) {
                             Total Return: {dailyReport.summary.totalReturnedItems || 0}
                         </div>
 
-                        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px' }}>
+                        <table className="invoice-summary-table" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px' }}>
                             <thead>
                                 <tr>
-                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>#No</th>
-                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Time</th>
-                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '10px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Bill (Items)</th>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '5px 6px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>#No</th>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '5px 6px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Time</th>
+                                    <th style={{ background: '#f3f4f6', color: '#374151', padding: '5px 6px', borderBottom: '2px solid #d1d5db', textAlign: 'left' }}>Bill (Items)</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {dailyReport.sales.map((sale, i) => (
-                                    <tr key={sale.id} style={{ borderBottom: '1px solid #e5e7eb', background: i % 2 === 0 ? 'white' : '#f9fafb' }}>
-                                        <td style={{ padding: '10px', fontWeight: 'bold' }}>{sale.invoice_no || sale.id}</td>
-                                        <td style={{ padding: '10px' }}>{fmtTime(sale.created_at)}</td>
-                                        <td style={{ padding: '10px' }}>{sale.total_quantity || 0} item{(sale.total_quantity || 0) !== 1 ? 's' : ''}</td>
-                                    </tr>
-                                ))}
+                                {dailyReport.sales.map((sale, i) => {
+                                    const prev = dailyReport.sales[i - 1];
+                                    // For a multi-day range, write the date at the start of each day's
+                                    // group — including the very first batch.
+                                    const multiDate = startDate !== endDate;
+                                    const showDate = multiDate && (i === 0 || sale.sale_date !== prev.sale_date);
+                                    return (
+                                        <React.Fragment key={sale.id}>
+                                            {showDate && (
+                                                <tr className="inv-date-row">
+                                                    <td colSpan="3" style={{ padding: '7px 6px 2px', borderTop: '2px solid #d1d5db' }}>
+                                                        <span style={{ fontWeight: 'bold', fontSize: '17px', color: '#111827' }}>{reformatDateDisplay(sale.sale_date)}</span>
+                                                        <span style={{ marginLeft: '40px', fontWeight: 'bold', fontSize: '17px', color: '#991b1b' }}>Returns: {invoiceReturnsByDate[sale.sale_date] || 0}</span>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                            <tr style={{ borderBottom: '1px solid #e5e7eb', background: i % 2 === 0 ? 'white' : '#f9fafb' }}>
+                                                <td style={{ padding: '3px 6px', fontWeight: 'bold' }}>{sale.invoice_no || sale.id}</td>
+                                                <td style={{ padding: '3px 6px' }}>{fmtTime(sale.created_at)}</td>
+                                                <td style={{ padding: '3px 6px' }}>{sale.total_quantity || 0} item{(sale.total_quantity || 0) !== 1 ? 's' : ''}</td>
+                                            </tr>
+                                        </React.Fragment>
+                                    );
+                                })}
                                 {dailyReport.sales.length === 0 && (
                                     <tr>
                                         <td colSpan="3" style={{ padding: '20px', textAlign: 'center', color: '#9ca3af' }}>No invoices found.</td>

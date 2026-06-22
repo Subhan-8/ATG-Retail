@@ -386,10 +386,15 @@ async function initDatabase() {
     )
   `);
 
-  // Migration for return_no in sales_returns
+  // Migration for return_no and is_posted in sales_returns
   const srCols = db.exec("PRAGMA table_info(sales_returns);");
-  if (!srCols[0].values.some(r => r[1] === 'return_no')) {
+  const srColValues = srCols[0].values;
+  if (!srColValues.some(r => r[1] === 'return_no')) {
     db.run('ALTER TABLE sales_returns ADD COLUMN return_no TEXT;');
+  }
+  if (!srColValues.some(r => r[1] === 'is_posted')) {
+    db.run('ALTER TABLE sales_returns ADD COLUMN is_posted INTEGER DEFAULT 0;');
+    console.log('[MIGRATION] Added is_posted column to sales_returns');
   }
 
   // Re-numbering logic for sales_returns if they have big numbers
