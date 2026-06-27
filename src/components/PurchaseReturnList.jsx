@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import './PurchaseList.css'; // Re-use same styles
+import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
 
 function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
+    const purchasesVersion = useDataVersion('purchases');
     const [returns, setReturns] = useState([]);
     const [filteredReturns, setFilteredReturns] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
@@ -35,7 +37,7 @@ function PurchaseReturnList({ currentUser, onEditReturn, isActive }) {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isActive]);
+    }, [isActive, purchasesVersion]);
 
     useEffect(() => {
         filterReturns();

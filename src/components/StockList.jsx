@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import './StockList.css';
+import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
 
 function StockList({ isActive, currentUser }) {
+  const stockVersion = useDataVersion('stock');
   const canViewPurchaseRate = currentUser?.role === 'admin' || currentUser?.permissions?.includes('view_purchase_rate');
   const [stockData, setStockData] = useState([]);
   const [filteredData, setFilteredData] = useState([]);
@@ -32,7 +34,7 @@ function StockList({ isActive, currentUser }) {
 
   useEffect(() => {
     loadStock();
-  }, []);
+  }, [stockVersion]);
 
   // Debounce search input
   useEffect(() => {

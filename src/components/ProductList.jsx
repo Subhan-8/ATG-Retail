@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './ProductList.css';
+import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
 
 function ProductList({ onViewDetails, onEditProduct, isActive }) {
+  const productsVersion = useDataVersion('products');
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -16,7 +18,7 @@ function ProductList({ onViewDetails, onEditProduct, isActive }) {
 
   useEffect(() => {
     loadProducts();
-  }, []);
+  }, [productsVersion]);
 
   // Reset selection when search changes
   useEffect(() => {

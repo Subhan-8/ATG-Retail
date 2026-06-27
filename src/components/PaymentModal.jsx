@@ -1,18 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './PaymentModal.css';
 
+const { ipcRenderer } = window.require('electron');
+
 const PRESET_METHODS = ['Cash Received', 'JazzCash', 'EasyPaisa', 'Raast', 'Bank Transfer'];
 
 function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel, onChange, cashOnly }) {
   const [lines, setLines] = useState([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
-  const [savedAccounts, setSavedAccounts] = useState(() => {
-    const saved = localStorage.getItem('savedAccountNumbers');
-    return saved ? JSON.parse(saved) : [];
-  });
-  const [defaultAccounts, setDefaultAccounts] = useState(() => {
-    const saved = localStorage.getItem('defaultPaymentAccounts');
-    return saved ? JSON.parse(saved) : {};
-  });
+  const [savedAccounts, setSavedAccounts] = useState([]);
+  const [defaultAccounts, setDefaultAccounts] = useState({});
   const [addingNewAcc, setAddingNewAcc] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const inputRef = useRef({});
@@ -20,7 +16,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
   const setDefaultAccount = (method, accNo) => {
     const updated = { ...defaultAccounts, [method]: accNo };
     setDefaultAccounts(updated);
-    localStorage.setItem('defaultPaymentAccounts', JSON.stringify(updated));
+    ipcRenderer.invoke('save-payment-accounts', { savedAccounts, defaultAccounts: updated }).catch(() => {});
   };
 
   const total = Math.round(grandTotal) || 0;
@@ -30,16 +26,24 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
   const canConfirm = totalReceived >= total && totalReceived > 0;
 
   const saveAccountToHistory = (acc) => {
-    if (acc && !savedAccounts.includes(acc)) {
-      const newAccs = [...savedAccounts, acc];
-      setSavedAccounts(newAccs);
-      localStorage.setItem('savedAccountNumbers', JSON.stringify(newAccs));
-    }
+    if (!acc || savedAccounts.includes(acc)) return;
+    const newAccs = [...savedAccounts, acc];
+    setSavedAccounts(newAccs);
+    ipcRenderer.invoke('save-payment-accounts', { savedAccounts: newAccs, defaultAccounts }).catch(() => {});
   };
 
   useEffect(() => {
     if (open) {
       setIsSubmitting(false);
+
+      // Load shared account numbers from server on every open so all PCs stay in sync
+      ipcRenderer.invoke('get-payment-accounts').then(data => {
+        if (data) {
+          setSavedAccounts(data.savedAccounts || []);
+          setDefaultAccounts(data.defaultAccounts || {});
+        }
+      }).catch(() => {});
+
       const roundedTotal = Math.round(grandTotal);
       if (existingPayments && Object.keys(existingPayments).length > 0) {
         const paymentsArray = Object.entries(existingPayments).map(([key, val], i) => {
@@ -53,7 +57,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
           return { id: Date.now() + i, method, accNo, amount: val };
         });
 
-        // Smart adjustment: If there's only one payment line and it doesn't match the new total, 
+        // Smart adjustment: If there's only one payment line and it doesn't match the new total,
         // auto-adjust it so the user doesn't have to re-type.
         if (paymentsArray.length === 1 && Math.round(paymentsArray[0].amount) !== roundedTotal) {
           paymentsArray[0].amount = roundedTotal;
@@ -228,15 +232,15 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                       </select>
                     )}
                     {line.accNo && defaultAccounts[line.method] !== line.accNo && (
-                      <button 
-                        type="button" 
+                      <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setDefaultAccount(line.method, line.accNo);
                         }}
-                        style={{ 
-                          fontSize: '0.75rem', color: '#4f46e5', background: 'none', border: 'none', 
-                          cursor: 'pointer', padding: '2px 0', textAlign: 'left', marginTop: '-2px', fontWeight: 'bold' 
+                        style={{
+                          fontSize: '0.75rem', color: '#4f46e5', background: 'none', border: 'none',
+                          cursor: 'pointer', padding: '2px 0', textAlign: 'left', marginTop: '-2px', fontWeight: 'bold'
                         }}
                       >
                         Set as Default

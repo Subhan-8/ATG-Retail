@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import './PurchaseList.css'; // Reuse table styles
+import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
 
 function SalesReturnList({ onEditReturn, currentUser }) {
+    const salesVersion = useDataVersion('sales');
     const [returns, setReturns] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedReturn, setSelectedReturn] = useState(null);
@@ -20,7 +22,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
 
     useEffect(() => {
         loadReturns();
-    }, []);
+    }, [salesVersion]);
 
     const loadReturns = async () => {
         try {

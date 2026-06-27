@@ -1,4 +1,5 @@
 import React, { useState, useMemo, memo, useEffect } from 'react';
+import { DataProvider } from './context/DataContext';
 import NewItemForm from './components/NewItemForm';
 import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
@@ -742,4 +743,12 @@ function App() {
   );
 }
 
-export default App;
+function AppWithData(props) {
+  return (
+    <DataProvider>
+      <App {...props} />
+    </DataProvider>
+  );
+}
+
+export default AppWithData;

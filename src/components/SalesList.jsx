@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './SalesList.css';
+import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
 
 function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
+  const salesVersion = useDataVersion('sales');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -22,7 +24,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
     if (isActive) {
       load();
     }
-  }, [isActive]);
+  }, [isActive, salesVersion]);
 
   const load = async () => {
     setLoading(true);

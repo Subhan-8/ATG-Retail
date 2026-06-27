@@ -696,6 +696,37 @@ function syncDatabaseFromDisk() {
 // Used by startApiServer to dispatch incoming HTTP requests to the right handler.
 const ipcHandlerFunctions = {};
 
+// Channels that mutate data, mapped to the event type(s) they affect.
+// broadcastChange uses this to tell all connected renderers what to re-fetch.
+const WRITE_EVENTS = {
+  'save-sale':              ['sales', 'stock'],
+  'update-sale':            ['sales'],
+  'delete-sale':            ['sales', 'stock'],
+  'save-purchase':          ['purchases', 'stock'],
+  'save-purchase-return':   ['purchases', 'stock'],
+  'delete-purchase-return': ['purchases', 'stock'],
+  'save-sales-return':      ['sales', 'stock'],
+  'adjust-stock':           ['stock'],
+  'save-product':           ['products'],
+  'update-item':            ['products'],
+  'post-purchases':         ['purchases', 'stock'],
+  'post-sales-returns':     ['sales'],
+  'post-purchase-returns':  ['purchases'],
+  'register':               ['users'],
+  'update-user':            ['users'],
+  'delete-user':            ['users'],
+};
+
+// All renderer windows connected to /api/events (one per open PC).
+const sseClients = new Set();
+
+function broadcastChange(type) {
+  const data = `data: ${JSON.stringify({ type })}\n\n`;
+  for (const client of sseClients) {
+    try { client.write(data); } catch {}
+  }
+}
+
 // Forward an IPC call from this (client) PC to the server PC via HTTP.
 // Used in client mode for all non-LOCAL_CHANNELS.
 async function proxyToServer(channel, args) {
@@ -733,11 +764,16 @@ function startApiServer() {
   expressApp.use(cors());
   expressApp.use(express.json({ limit: '100mb' })); // large limit for product photo base64
 
-  // All routes except /api/ping require the shared network token
+  // All routes except /api/ping require the shared network token.
+  // /api/events uses a query-param token because EventSource can't set custom headers.
   expressApp.use((req, res, next) => {
     if (req.path === '/api/ping') return next();
-    const token = req.headers['x-network-token'];
     const serverToken = store.get('networkToken', '');
+    if (req.path === '/api/events') {
+      if (serverToken && req.query.token !== serverToken) return res.status(401).end();
+      return next();
+    }
+    const token = req.headers['x-network-token'];
     if (!serverToken || token !== serverToken) return res.status(401).json({ error: 'Unauthorized' });
     next();
   });
@@ -746,6 +782,18 @@ function startApiServer() {
   expressApp.get('/api/ping', (req, res) => {
     const pkg = require('../package.json');
     res.json({ ok: true, version: pkg.version });
+  });
+
+  // SSE push channel — renderers subscribe here for real-time data-change notifications.
+  // Token auth via ?token= query param (EventSource doesn't support custom headers).
+  expressApp.get('/api/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    res.write('data: {"type":"connected"}\n\n');
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
   });
 
   // Universal IPC bridge: every registered IPC handler is callable over HTTP
@@ -765,6 +813,8 @@ function startApiServer() {
       syncDatabaseFromDisk();
       const result = await handler(null, ...(Array.isArray(args) ? args : []));
       res.json({ success: true, result });
+      const evTypes = WRITE_EVENTS[channel];
+      if (evTypes) evTypes.forEach(broadcastChange);
     } catch (err) {
       res.json({ success: false, error: err.message });
     }
@@ -802,7 +852,10 @@ ipcMain.handle = function(channel, listener) {
   } else {
     originalIpcHandle(channel, async (event, ...args) => {
       syncDatabaseFromDisk();
-      return listener(event, ...args);
+      const result = await listener(event, ...args);
+      const evTypes = WRITE_EVENTS[channel];
+      if (evTypes) evTypes.forEach(broadcastChange);
+      return result;
     });
   }
 };
@@ -3586,6 +3639,19 @@ ipcMain.handle('update-sale', async (event, saleData) => {
     console.error('Error updating sale:', error);
     return { success: false, error: error.message };
   }
+});
+
+// ==================== PAYMENT ACCOUNTS HANDLERS ====================
+// Stored in the server's electron-store so all PCs share the same saved
+// JazzCash/EasyPaisa account numbers and per-method defaults.
+
+ipcMain.handle('get-payment-accounts', async () => {
+  return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
+});
+
+ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {
+  store.set('paymentAccounts', { savedAccounts, defaultAccounts });
+  return { success: true };
 });
 
 // ==================== RECEIPT SETTINGS HANDLERS ====================
