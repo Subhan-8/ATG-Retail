@@ -27,6 +27,9 @@ function LoginPage({ onLoginSuccess }) {
     ipcRenderer.invoke('check-any-users').then(exists => {
       setUsersExist(exists);
       if (!exists) setIsRegistering(true);
+    }).catch(() => {
+      // Server unreachable — assume users exist so the login form stays visible
+      setUsersExist(true);
     });
   }, []);
 

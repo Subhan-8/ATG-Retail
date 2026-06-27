@@ -702,15 +702,26 @@ async function proxyToServer(channel, args) {
   const addr = store.get('serverAddress', '');
   const token = store.get('networkToken', '');
   if (!addr) throw new Error('No server address configured. Set it in Network Settings.');
-  const response = await fetch(`${addr}/api/ipc/${channel}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-network-token': token },
-    body: JSON.stringify({ args: args || [] })
-  });
-  if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
-  const data = await response.json();
-  if (data.success === false) throw new Error(data.error || 'Server error');
-  return data.result;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const response = await fetch(`${addr}/api/ipc/${channel}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-network-token': token },
+      body: JSON.stringify({ args: args || [] }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+    const data = await response.json();
+    if (data.success === false) throw new Error(data.error || 'Server error');
+    return data.result;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err.name === 'AbortError' ? new Error('Could not reach server — check that the server PC is running and the address is correct') : err;
+  }
 }
 
 // Start an Express HTTP server that mirrors every registered IPC handler as a
@@ -856,7 +867,8 @@ ipcMain.handle('generate-network-token', async () => {
 // networkMode/isClientMode/isServerMode and the IPC proxy wiring are all captured
 // at process startup, so a restart is the only way to switch server<->client.
 ipcMain.handle('relaunch-app', async () => {
-  saveDatabase();        // flush in-memory DB before we exit
+  saveDatabase();
+  app.releaseSingleInstanceLock(); // let the new instance acquire the lock before we exit
   app.relaunch();
   app.exit(0);
 });
