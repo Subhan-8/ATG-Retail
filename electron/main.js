@@ -1234,7 +1234,7 @@ function createWindow() {
   if (isDev) {
     // Try to load from localhost, with retry
     const loadURL = () => {
-      mainWindow.loadURL('http://localhost:5173/').catch(err => {
+      mainWindow.loadURL('http://localhost:5174/').catch(err => {
         console.error('Failed to load dev server:', err);
         setTimeout(loadURL, 1000);
       });
@@ -2679,16 +2679,23 @@ ipcMain.handle('print-raw', async (event, { printerName, data }) => {
     // the spooler sends these bytes through untouched (RAW datatype).
     fs.writeFileSync(tempPath, data);
 
-    // Send the bytes straight to the print spooler BY DISPLAY NAME using the
-    // Windows winspool.drv RAW API (OpenPrinter/WritePrinter). This is what lets
-    // us print to the printer's actual name as listed by getPrintersAsync — no
-    // renaming to "TSC" and no share required. The legacy `print /d:` command
-    // could only address a share/port, which is why a rename was needed before.
+    // PowerShell script that uses the winspool.drv RAW API to send bytes to
+    // any locally-installed printer by its DISPLAY NAME (exactly as Electron's
+    // getPrintersAsync returns it). This works regardless of whether the
+    // printer is shared, and handles names with spaces/special chars.
+    //
+    // If the C# Add-Type compilation fails (e.g. older .NET, restricted env),
+    // it falls back to resolving the printer's port via Get-Printer and using
+    // that port directly — no share/rename required.
     const psEsc = (s) => String(s).replace(/'/g, "''"); // escape for PS single-quoted string
     const psScript = `$ErrorActionPreference = 'Stop'
 $printerName = '${psEsc(printerName)}'
 $filePath = '${psEsc(tempPath)}'
-Add-Type @'
+
+# ---- Attempt 1: winspool.drv RAW API (most reliable) ----
+$winspoolOk = $false
+try {
+  Add-Type @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -2737,12 +2744,28 @@ public class RawPrinterHelper {
     }
 }
 '@
-try {
   $bytes = [System.IO.File]::ReadAllBytes($filePath)
   [RawPrinterHelper]::SendBytesToPrinter($printerName, $bytes)
+  $winspoolOk = $true
   Write-Output 'PRINT_OK'
 } catch {
-  Write-Output ('PRINT_ERR: ' + $_.Exception.Message)
+  Write-Output ('WINSPOOL_ERR: ' + $_.Exception.Message)
+}
+
+# ---- Attempt 2: Resolve printer port and use raw copy ----
+if (-not $winspoolOk) {
+  try {
+    $printer = Get-Printer -Name $printerName -ErrorAction Stop
+    $port = $printer.PortName
+    if ($port) {
+      Copy-Item -Path $filePath -Destination $port -Force -ErrorAction Stop
+      Write-Output 'PRINT_OK'
+    } else {
+      Write-Output 'PORT_ERR: Could not resolve printer port'
+    }
+  } catch {
+    Write-Output ('PORT_ERR: ' + $_.Exception.Message)
+  }
 }
 `;
     fs.writeFileSync(scriptPath, psScript, 'utf8');
@@ -2768,20 +2791,24 @@ try {
           return;
         }
 
-        // Fallback: legacy share/port path (only helps for printers that ARE shared).
+        // Both winspool and port-based approaches failed — try legacy share path
+        // as a last resort (only works if printer is shared).
         const computerName = process.env.COMPUTERNAME || 'localhost';
         let dest = printerName;
         if (!printerName.startsWith('\\\\') && !printerName.includes(':')) {
           dest = `\\\\${computerName}\\${printerName}`;
         }
         const fallbackCmd = `print /d:"${dest}" "${tempPath}"`;
-        console.log(`[PRINT-RAW] Spooler API failed, trying fallback: ${fallbackCmd}`);
+        console.log(`[PRINT-RAW] Primary methods failed, trying share fallback: ${fallbackCmd}`);
         exec(fallbackCmd, { windowsHide: true }, (err2, out2) => {
           cleanup();
           if (!err2 && !(out2 && out2.includes('Unable to initialize'))) {
             resolve({ success: true, message: out2 });
           } else {
-            const detail = out.replace(/^PRINT_ERR:\s*/, '') || (error && error.message) || stderr || 'Unknown error';
+            // Collect all error details for a helpful message
+            const winspoolErr = out.match(/WINSPOOL_ERR:\s*(.*)/)?.[1] || '';
+            const portErr = out.match(/PORT_ERR:\s*(.*)/)?.[1] || '';
+            const detail = winspoolErr || portErr || (error && error.message) || stderr || 'Unknown error';
             resolve({
               success: false,
               error: `Could not print to "${printerName}".\n\n${detail}\n\nCheck that the printer is powered on, has labels loaded, and is not in an error/paused state in Windows.`
@@ -2795,6 +2822,7 @@ try {
     return { success: false, error: err.message };
   }
 });
+
 
 ipcMain.handle('get-stock-levels', async () => {
   try {

@@ -7,7 +7,7 @@
     "start": "concurrently \"npm run dev\" \"npm run electron\"",
     "dev": "vite",
     "build": "vite build",
-    "electron": "wait-on http://localhost:5173 && electron .",
+    "electron": "wait-on http://localhost:5174 && electron .",
     "package": "vite build && electron-builder"
   },
   "keywords": [

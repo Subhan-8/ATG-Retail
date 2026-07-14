@@ -7,10 +7,10 @@ const { ipcRenderer } = window.require('electron');
 
 function BarcodeSheet({ items, onClose }) {
   const barcodeRefs = useRef({});
-  const [printMode, setPrintMode] = useState('browser'); // 'browser' | 'direct'
   const [printers, setPrinters] = useState([]);
   const [selectedPrinter, setSelectedPrinter] = useState('');
   const [isPrinting, setIsPrinting] = useState(false);
+  const [printResult, setPrintResult] = useState(null); // { type: 'success'|'error', msg }
 
   useEffect(() => {
     // Generate all barcodes after component mounts
@@ -37,18 +37,17 @@ function BarcodeSheet({ items, onClose }) {
   }, [items]);
 
   useEffect(() => {
-    // Load printers
+    // Load printers and auto-select TSC
     const loadPrinters = async () => {
       try {
         const list = await ipcRenderer.invoke('get-printers');
         setPrinters(list || []);
-        // Attempt to auto-select a TSC printer or default
+        // Attempt to auto-select a TSC printer, fall back to default or first
         const defaultPrinter = list.find(p => p.isDefault) || list[0];
         if (defaultPrinter) setSelectedPrinter(defaultPrinter.name);
 
         const tsc = list.find(p => p.name.toUpperCase().includes('TSC'));
         if (tsc) setSelectedPrinter(tsc.name);
-
       } catch (err) {
         console.error('Failed to load printers:', err);
       }
@@ -56,18 +55,14 @@ function BarcodeSheet({ items, onClose }) {
     loadPrinters();
   }, []);
 
-  const handleBrowserPrint = () => {
-    // Direct browser print
-    window.print();
-  };
-
-  const handleDirectPrint = async () => {
+  const handlePrint = async () => {
     if (!selectedPrinter) {
-      alert('Please select a printer.');
+      setPrintResult({ type: 'error', msg: 'Please select a printer first.' });
       return;
     }
 
     setIsPrinting(true);
+    setPrintResult(null);
     try {
       const tsplData = generateTSPL(items);
       const result = await ipcRenderer.invoke('print-raw', {
@@ -76,23 +71,15 @@ function BarcodeSheet({ items, onClose }) {
       });
 
       if (result.success) {
-        alert('Sent to printer!');
+        setPrintResult({ type: 'success', msg: 'Labels sent to printer successfully!' });
       } else {
-        alert('Print Failed: ' + result.error);
+        setPrintResult({ type: 'error', msg: result.error || 'Print failed.' });
       }
     } catch (err) {
       console.error('Direct Print Error:', err);
-      alert('Error: ' + err.message);
+      setPrintResult({ type: 'error', msg: err.message });
     } finally {
       setIsPrinting(false);
-    }
-  };
-
-  const handlePrint = () => {
-    if (printMode === 'browser') {
-      handleBrowserPrint();
-    } else {
-      handleDirectPrint();
     }
   };
 
@@ -111,63 +98,79 @@ function BarcodeSheet({ items, onClose }) {
   };
 
   const labels = generateLabels();
+  const totalLabels = labels.length;
+
+  // Auto-dismiss success message after 4s
+  useEffect(() => {
+    if (printResult?.type === 'success') {
+      const t = setTimeout(() => setPrintResult(null), 4000);
+      return () => clearTimeout(t);
+    }
+  }, [printResult]);
 
   return (
     <div className="barcode-sheet-container">
-      <div className="print-controls no-print">
-        <div className="controls-left">
-          <button onClick={onClose} className="btn-back">← Back</button>
+      {/* ---- Row 1: Back + Title ---- */}
+      <div className="sale-topbar bcs-topbar">
+        <div className="topbar-left">
+          <button className="topbar-btn topbar-btn-tertiary" onClick={onClose}>
+            ← Back
+          </button>
+        </div>
 
-          <div className="mode-toggle">
-            <label>
-              <input
-                type="radio"
-                name="printMode"
-                value="browser"
-                checked={printMode === 'browser'}
-                onChange={() => setPrintMode('browser')}
-              />
-              Browser Print (A4/BSheets)
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="printMode"
-                value="direct"
-                checked={printMode === 'direct'}
-                onChange={() => setPrintMode('direct')}
-              />
-              Direct TSPL (Roll Printer)
-            </label>
-          </div>
+        <span className="topbar-title blue">
+          Label Preview — {totalLabels} Labels
+        </span>
 
-          {printMode === 'direct' && (
+        <div className="topbar-right" />
+      </div>
+
+      {/* ---- Row 2: Printer select + Print button (stacked) ---- */}
+      <div className="bcs-action-row">
+        <div className="bcs-printer-group">
+          <div className="bcs-printer-row">
+            <div className="bcs-printer-icon">🖨️</div>
             <select
-              className="printer-select"
+              className="bcs-printer-dropdown"
               value={selectedPrinter}
               onChange={(e) => setSelectedPrinter(e.target.value)}
             >
-              <option value="">Select Printer...</option>
+              <option value="">Select Printer…</option>
               {printers.map(p => (
-                <option key={p.name} value={p.name}>{p.name}</option>
+                <option key={p.name} value={p.name}>
+                  {p.name}{p.name.toUpperCase().includes('TSC') ? ' ✓' : ''}
+                </option>
               ))}
             </select>
-          )}
+          </div>
+          <button
+            className="topbar-btn topbar-btn-primary bcs-print-btn"
+            onClick={handlePrint}
+            disabled={isPrinting || !selectedPrinter}
+          >
+            {isPrinting ? (
+              <>
+                <span className="bcs-spinner"></span>
+                Sending…
+              </>
+            ) : (
+              <>🖨️ Print {totalLabels} Labels</>
+            )}
+          </button>
         </div>
-
-        <button onClick={handlePrint} className="btn-print-now" disabled={isPrinting}>
-          {isPrinting ? 'Sending...' : (printMode === 'direct' ? '🖨️ Print Labels' : '📄 Print via Browser')}
-        </button>
       </div>
 
-      <div className="print-info no-print">
-        {printMode === 'browser' ? (
-          <p>ℹ️ Generates HTML for standard printers. Use browser settings to adjust scale/margins.</p>
-        ) : (
-          <p>ℹ️ Sends raw TSPL commands to 50x25mm label printer. Ensure printer is connected and shared if necessary.</p>
-        )}
-      </div>
+      {/* ---- Status message ---- */}
+      {printResult && (
+        <div className={`bcs-status-bar ${printResult.type}`}>
+          <span className="bcs-status-icon">
+            {printResult.type === 'success' ? '✅' : '⚠️'}
+          </span>
+          <span>{printResult.msg}</span>
+        </div>
+      )}
 
+      {/* ---- Label grid ---- */}
       <div className="barcode-sheet">
         {labels.map((label) => (
           <div key={label.uniqueKey} className="barcode-label">
