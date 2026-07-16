@@ -1,53 +1,63 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
 .login-container {
+  height: 100vh;
+  background: linear-gradient(135deg, #f5f7fa 0%, #e4e8f0 100%);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow-y: auto;
+}
+
+.login-wrapper {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
-  background: #f0f2f5;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  min-height: 100%;
+  padding: 40px 20px;
+  box-sizing: border-box;
 }
 
 .login-card {
-  background: white;
-  border-radius: 8px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08); /* Softer shadow */
-  padding: 40px;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.03);
+  padding: 40px 48px;
   width: 100%;
-  max-width: 400px;
-  border: 1px solid #e1e3ea;
+  max-width: 440px;
+  position: relative;
 }
 
 .login-header {
   text-align: center;
-  margin-bottom: 30px;
+  margin-bottom: 36px;
 }
 
 .app-title {
-  font-size: 1.8rem;
-  font-weight: 700;
+  font-size: 1.6rem;
+  font-weight: 800;
   color: #1e1e2d;
-  margin: 0 0 8px 0;
+  margin: 0 0 6px 0;
+  letter-spacing: -0.5px;
 }
 
 .app-subtitle {
   font-size: 0.9rem;
-  color: #7e8299;
+  color: #a1a5b7;
   margin: 0;
+  font-weight: 500;
 }
 
 .login-form {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
 }
 
 .form-title {
-  font-size: 1.3rem;
-  font-weight: 600;
+  font-size: 1.25rem;
+  font-weight: 700;
   color: #1e1e2d;
-  margin: 0 0 15px 0;
+  margin: 0 0 8px 0;
+  text-align: center;
 }
 
 .form-group {
@@ -63,21 +73,21 @@
 }
 
 .form-input {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border: 1px solid #e4e6ef;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 0.95rem;
   color: #3f4254;
-  background: #f3f6f9;
-  transition: all 0.2s;
+  background: #f9f9f9;
+  transition: all 0.2s ease;
   font-family: inherit;
 }
 
 .form-input:focus {
-  background: white;
-  border-color: #1e1e2d;
+  background: #ffffff;
+  border-color: #3699ff;
   outline: none;
-  box-shadow: 0 0 0 3px rgba(30, 30, 45, 0.1);
+  box-shadow: 0 0 0 4px rgba(54, 153, 255, 0.1);
 }
 
 .form-input:disabled {
@@ -86,42 +96,44 @@
 }
 
 .message {
-  padding: 12px;
-  border-radius: 6px;
+  padding: 14px 16px;
+  border-radius: 8px;
   font-size: 0.9rem;
   font-weight: 500;
   text-align: center;
+  line-height: 1.4;
 }
 
 .message.success {
-  background: #d1fae5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background: #e8fff3;
+  color: #048243;
+  border: 1px solid #c3f2d7;
 }
 
 .message.error {
-  background: #fee2e2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
+  background: #fff5f8;
+  color: #f1416c;
+  border: 1px solid #fcd9e2;
 }
 
 .btn-submit {
-  padding: 12px 16px;
-  background: #1e1e2d; /* Professional dark color */
+  padding: 14px 16px;
+  background: #3699ff;
   color: white;
   border: none;
-  border-radius: 6px;
-  font-size: 0.95rem;
+  border-radius: 8px;
+  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.2s ease;
   font-family: inherit;
+  margin-top: 8px;
 }
 
 .btn-submit:hover:not(:disabled) {
-  background: #2b2b40;
+  background: #1b84ff;
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 12px rgba(54, 153, 255, 0.25);
 }
 
 .btn-submit:active:not(:disabled) {
@@ -135,28 +147,50 @@
 
 .form-footer {
   text-align: center;
-  margin-top: 10px;
+  margin-top: 24px;
 }
 
 .form-footer p {
   font-size: 0.9rem;
-  color: #7e8299;
+  color: #a1a5b7;
   margin: 0;
 }
 
 .toggle-btn {
   background: none;
   border: none;
-  color: #1e1e2d;
+  color: #3699ff;
   font-weight: 600;
   cursor: pointer;
   margin-left: 6px;
   font-size: 0.9rem;
-  text-decoration: underline;
-  transition: all 0.2s;
+  text-decoration: none;
+  transition: all 0.2s ease;
   font-family: inherit;
 }
 
 .toggle-btn:hover {
-  color: #2b2b40;
+  color: #1b84ff;
+}
+
+.settings-btn-container {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.settings-btn-container .toggle-btn {
+  color: #a1a5b7;
+  font-size: 1.2rem;
+  padding: 8px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+
+.settings-btn-container .toggle-btn:hover {
+  background: #f5f8fa;
+  color: #3699ff;
 }

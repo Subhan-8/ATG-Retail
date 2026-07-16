@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import './LoginPage.css';
+import NetworkSettings from './NetworkSettings';
 
 const { ipcRenderer } = window.require('electron');
 
@@ -13,6 +14,9 @@ function LoginPage({ onLoginSuccess }) {
   const [usersExist, setUsersExist] = useState(true);
   const [twoFA, setTwoFA] = useState(null); // { userId, method, maskedContact }
   const [code, setCode] = useState('');
+  const [networkMode, setNetworkMode] = useState('server');
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const passwordRef = useRef(null);
   const codeRef = useRef(null);
 
@@ -24,14 +28,27 @@ function LoginPage({ onLoginSuccess }) {
   }, [twoFA]);
 
   React.useEffect(() => {
+    // Detect network mode so we can show a client-mode banner
+    ipcRenderer.invoke('get-network-settings').then(s => {
+      if (s && s.runningMode) setNetworkMode(s.runningMode);
+    }).catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
     ipcRenderer.invoke('check-any-users').then(exists => {
       setUsersExist(exists);
       if (!exists) setIsRegistering(true);
+      setServerUnreachable(false);
     }).catch(() => {
-      // Server unreachable — assume users exist so the login form stays visible
+      if (networkMode === 'client') {
+        // Client mode and server unreachable — show a clear message
+        setServerUnreachable(true);
+        setMessage('❌ Cannot reach the server PC. Make sure the server is running and Network Settings are correct.');
+      }
+      // Assume users exist so the login form stays visible
       setUsersExist(true);
     });
-  }, []);
+  }, [networkMode]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -41,19 +58,29 @@ function LoginPage({ onLoginSuccess }) {
     }
 
     setIsLoading(true);
-    const result = await ipcRenderer.invoke('login', { username, password });
+    try {
+      const result = await ipcRenderer.invoke('login', { username, password });
 
-    if (result.requires2FA) {
-      setTwoFA({ userId: result.userId, maskedContact: result.maskedContact });
-      setCode('');
-      setMessage('📨 A verification code has been sent.');
-    } else if (result.success) {
-      setMessage('✅ Login successful!');
-      setTimeout(() => {
-        onLoginSuccess(result.userId, result.username, result.password, result.role, result.permissions);
-      }, 500);
-    } else {
-      setMessage(`❌ ${result.error}`);
+      if (result.requires2FA) {
+        setTwoFA({ userId: result.userId, maskedContact: result.maskedContact });
+        setCode('');
+        setMessage('📨 A verification code has been sent.');
+      } else if (result.success) {
+        setMessage('✅ Login successful!');
+        setTimeout(() => {
+          onLoginSuccess(result.userId, result.username, result.password, result.role, result.permissions);
+        }, 500);
+      } else {
+        setMessage(`❌ ${result.error}`);
+      }
+    } catch (err) {
+      const msg = err.message || String(err);
+      if (networkMode === 'client') {
+        setServerUnreachable(true);
+        setMessage('❌ Cannot reach the server PC — ' + msg);
+      } else {
+        setMessage('❌ Login failed — ' + msg);
+      }
     }
     setIsLoading(false);
   };
@@ -66,35 +93,43 @@ function LoginPage({ onLoginSuccess }) {
     }
 
     setIsLoading(true);
-    const result = await ipcRenderer.invoke('verify-2fa', { userId: twoFA.userId, code });
+    try {
+      const result = await ipcRenderer.invoke('verify-2fa', { userId: twoFA.userId, code });
 
-    if (result.success) {
-      setMessage('✅ Login successful!');
-      setTimeout(() => {
-        onLoginSuccess(result.userId, result.username, result.password, result.role, result.permissions);
-      }, 500);
-    } else {
-      setMessage(`❌ ${result.error}`);
-      // On terminal errors, return to the password screen
-      if (/log in again/i.test(result.error || '')) {
-        setTwoFA(null);
-        setCode('');
+      if (result.success) {
+        setMessage('✅ Login successful!');
+        setTimeout(() => {
+          onLoginSuccess(result.userId, result.username, result.password, result.role, result.permissions);
+        }, 500);
+      } else {
+        setMessage(`❌ ${result.error}`);
+        // On terminal errors, return to the password screen
+        if (/log in again/i.test(result.error || '')) {
+          setTwoFA(null);
+          setCode('');
+        }
       }
+    } catch (err) {
+      setMessage('❌ Verification failed — ' + (err.message || String(err)));
     }
     setIsLoading(false);
   };
 
   const handleResendCode = async () => {
     setIsLoading(true);
-    const result = await ipcRenderer.invoke('resend-2fa', { userId: twoFA.userId });
-    if (result.success) {
-      setMessage('📨 A new code has been sent.');
-    } else {
-      setMessage(`❌ ${result.error}`);
-      if (/log in again/i.test(result.error || '')) {
-        setTwoFA(null);
-        setCode('');
+    try {
+      const result = await ipcRenderer.invoke('resend-2fa', { userId: twoFA.userId });
+      if (result.success) {
+        setMessage('📨 A new code has been sent.');
+      } else {
+        setMessage(`❌ ${result.error}`);
+        if (/log in again/i.test(result.error || '')) {
+          setTwoFA(null);
+          setCode('');
+        }
       }
+    } catch (err) {
+      setMessage('❌ Could not resend code — ' + (err.message || String(err)));
     }
     setIsLoading(false);
   };
@@ -124,32 +159,98 @@ function LoginPage({ onLoginSuccess }) {
     }
 
     setIsLoading(true);
-    const result = await ipcRenderer.invoke('register', { username, password });
+    try {
+      const result = await ipcRenderer.invoke('register', { username, password });
 
-    if (result.success) {
-      setMessage('✅ Registration successful! Now logging in...');
-      setTimeout(() => {
-        setUsername('');
-        setPassword('');
-        setConfirmPassword('');
-        setIsRegistering(false);
-        setIsRegistering(false);
-        setMessage('');
-        ipcRenderer.invoke('check-any-users').then(setUsersExist);
-      }, 1000);
-    } else {
-      setMessage(`❌ ${result.error}`);
+      if (result.success) {
+        setMessage('✅ Registration successful! Now logging in...');
+        setTimeout(() => {
+          setUsername('');
+          setPassword('');
+          setConfirmPassword('');
+          setIsRegistering(false);
+          setIsRegistering(false);
+          setMessage('');
+          ipcRenderer.invoke('check-any-users').then(setUsersExist);
+        }, 1000);
+      } else {
+        setMessage(`❌ ${result.error}`);
+      }
+    } catch (err) {
+      const msg = err.message || String(err);
+      if (networkMode === 'client') {
+        setServerUnreachable(true);
+        setMessage('❌ Cannot reach the server PC — ' + msg);
+      } else {
+        setMessage('❌ Registration failed — ' + msg);
+      }
     }
     setIsLoading(false);
   };
 
+  if (showSettings) {
+    return (
+      <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: '15px 20px', background: '#fff', borderBottom: '1px solid #e1e3ea', display: 'flex', alignItems: 'center' }}>
+           <button 
+             onClick={() => {
+                setShowSettings(false);
+                ipcRenderer.invoke('get-network-settings').then(s => {
+                  const newMode = s?.runningMode || 'server';
+                  setNetworkMode(newMode);
+                  ipcRenderer.invoke('check-any-users').then(exists => {
+                    setUsersExist(exists);
+                    if (!exists) setIsRegistering(true);
+                    setServerUnreachable(false);
+                  }).catch(() => {
+                    if (newMode === 'client') {
+                      setServerUnreachable(true);
+                    }
+                    setUsersExist(true);
+                  });
+                }).catch(() => {});
+             }}
+             className="toggle-btn"
+             style={{ textDecoration: 'none', fontWeight: 'bold', margin: 0 }}
+           >
+             ← Back to Login
+           </button>
+        </div>
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <NetworkSettings />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="login-container">
-      <div className="login-card">
+      <div className="login-wrapper">
+        <div className="login-card">
+        
         <div className="login-header">
           <h1 className="app-title">📦 Al-Touheed Garments</h1>
           <p className="app-subtitle">Inventory Management System</p>
         </div>
+
+        {networkMode === 'client' && (
+          <div style={{
+            background: serverUnreachable ? '#fff5f8' : '#eff6ff',
+            color: serverUnreachable ? '#f1416c' : '#1d4ed8',
+            border: `1px solid ${serverUnreachable ? '#fcd9e2' : '#bfdbfe'}`,
+            padding: '12px 16px',
+            borderRadius: '8px',
+            marginBottom: '24px',
+            fontSize: '13px',
+            textAlign: 'center',
+            lineHeight: '1.4',
+            fontWeight: '500'
+          }}>
+            {serverUnreachable
+              ? '⚠️ Cannot connect to server PC. Check Network Settings.'
+              : '🔗 Client Mode — Connected to server'}
+          </div>
+        )}
 
         {twoFA ? (
           <form onSubmit={handleVerifyCode} className="login-form">
@@ -284,6 +385,21 @@ function LoginPage({ onLoginSuccess }) {
           </p>
         </div>
         )}
+
+        {/* Network Settings Icon at Top Right */}
+        {!twoFA && !isRegistering && (
+          <div className="settings-btn-container">
+            <button
+              type="button"
+              className="toggle-btn"
+              onClick={() => setShowSettings(true)}
+              title="Network Settings"
+            >
+              ⚙️
+            </button>
+          </div>
+        )}
+        </div>
       </div>
     </div>
   );
