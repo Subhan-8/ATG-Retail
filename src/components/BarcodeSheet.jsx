@@ -14,9 +14,9 @@ function BarcodeSheet({ items, onClose }) {
 
   useEffect(() => {
     // Generate all barcodes after component mounts
-    items.forEach((item) => {
+    items.forEach((item, itemIdx) => {
       for (let i = 0; i < item.quantity; i++) {
-        const key = `${item.item_code}-${i}`;
+        const key = `${itemIdx}-${item.item_code}-${i}`;
         const canvas = barcodeRefs.current[key];
         if (canvas) {
           try {
@@ -86,11 +86,11 @@ function BarcodeSheet({ items, onClose }) {
   // Generate labels array (repeat based on quantity)
   const generateLabels = () => {
     const labels = [];
-    items.forEach((item) => {
+    items.forEach((item, itemIdx) => {
       for (let i = 0; i < item.quantity; i++) {
         labels.push({
           ...item,
-          uniqueKey: `${item.item_code}-${i}`
+          uniqueKey: `${itemIdx}-${item.item_code}-${i}`
         });
       }
     });
