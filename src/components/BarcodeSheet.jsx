@@ -37,17 +37,23 @@ function BarcodeSheet({ items, onClose }) {
   }, [items]);
 
   useEffect(() => {
-    // Load printers and auto-select TSC
+    // Load printers and auto-select: last-used > default > first available
     const loadPrinters = async () => {
       try {
         const list = await ipcRenderer.invoke('get-printers');
         setPrinters(list || []);
-        // Attempt to auto-select a TSC printer, fall back to default or first
-        const defaultPrinter = list.find(p => p.isDefault) || list[0];
-        if (defaultPrinter) setSelectedPrinter(defaultPrinter.name);
+        if (!list || list.length === 0) return;
 
-        const tsc = list.find(p => p.name.toUpperCase().includes('TSC'));
-        if (tsc) setSelectedPrinter(tsc.name);
+        // 1. Try to restore last-used printer from localStorage
+        const lastUsed = localStorage.getItem('atg_last_printer');
+        const lastPrinter = lastUsed && list.find(p => p.name === lastUsed);
+
+        // 2. Fall back to system default printer
+        const defaultPrinter = list.find(p => p.isDefault);
+
+        // 3. Fall back to first available
+        const chosen = lastPrinter || defaultPrinter || list[0];
+        if (chosen) setSelectedPrinter(chosen.name);
       } catch (err) {
         console.error('Failed to load printers:', err);
       }
@@ -71,6 +77,8 @@ function BarcodeSheet({ items, onClose }) {
       });
 
       if (result.success) {
+        // Remember this printer for next time
+        localStorage.setItem('atg_last_printer', selectedPrinter);
         setPrintResult({ type: 'success', msg: 'Labels sent to printer successfully!' });
       } else {
         setPrintResult({ type: 'error', msg: result.error || 'Print failed.' });
@@ -138,7 +146,7 @@ function BarcodeSheet({ items, onClose }) {
               <option value="">Select Printer…</option>
               {printers.map(p => (
                 <option key={p.name} value={p.name}>
-                  {p.name}{p.name.toUpperCase().includes('TSC') ? ' ✓' : ''}
+                  {p.name}{p.isDefault ? ' (Default)' : ''}
                 </option>
               ))}
             </select>

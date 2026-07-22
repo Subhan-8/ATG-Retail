@@ -1322,7 +1322,7 @@ function rebuildMenu(windowStack = []) {
             const { dialog } = require('electron');
             dialog.showMessageBox(mainWindow, {
               title: 'About Al-Touheed Garments',
-              message: 'ATG Management System v1.2.0\nDeveloped for Al-Touheed Garments.',
+              message: `ATG Management System v${app.getVersion()}\nDeveloped for Al-Touheed Garments.`,
               buttons: ['OK']
             });
           }
@@ -2662,9 +2662,40 @@ ipcMain.handle('check-any-users', async () => {
 // Printer Handlers
 
 ipcMain.handle('get-printers', async (event) => {
-  // Use Electron's native API to list printers
-  const printers = await event.sender.getPrintersAsync();
-  return printers;
+  // Try Electron's native API first
+  try {
+    const printers = await event.sender.getPrintersAsync();
+    if (printers && printers.length > 0) return printers;
+  } catch (e) {
+    console.warn('[GET-PRINTERS] Electron native API failed, trying WMI fallback:', e.message);
+  }
+
+  // Fallback: WMI query — works on Windows 7 and all later versions
+  const { exec } = require('child_process');
+  return new Promise((resolve) => {
+    const cmd = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-WmiObject Win32_Printer | Select-Object Name,Default | ConvertTo-Json"`;
+    exec(cmd, { windowsHide: true }, (err, stdout) => {
+      if (err) {
+        console.error('[GET-PRINTERS] WMI fallback also failed:', err.message);
+        resolve([]);
+        return;
+      }
+      try {
+        let parsed = JSON.parse(stdout.trim());
+        // PowerShell returns a single object (not array) when there's only one printer
+        if (!Array.isArray(parsed)) parsed = [parsed];
+        const list = parsed.map(p => ({
+          name: p.Name,
+          displayName: p.Name,
+          isDefault: !!p.Default
+        }));
+        resolve(list);
+      } catch {
+        console.error('[GET-PRINTERS] Could not parse WMI output');
+        resolve([]);
+      }
+    });
+  });
 });
 
 ipcMain.handle('print-raw', async (event, { printerName, data }) => {
@@ -2685,8 +2716,8 @@ ipcMain.handle('print-raw', async (event, { printerName, data }) => {
     // printer is shared, and handles names with spaces/special chars.
     //
     // If the C# Add-Type compilation fails (e.g. older .NET, restricted env),
-    // it falls back to resolving the printer's port via Get-Printer and using
-    // that port directly — no share/rename required.
+    // it falls back to resolving the printer's port via WMI (Win32_Printer),
+    // which works on Windows 7 / PowerShell 2.0+ and all later versions.
     const psEsc = (s) => String(s).replace(/'/g, "''"); // escape for PS single-quoted string
     const psScript = `$ErrorActionPreference = 'Stop'
 $printerName = '${psEsc(printerName)}'
@@ -2694,8 +2725,9 @@ $filePath = '${psEsc(tempPath)}'
 
 # ---- Attempt 1: winspool.drv RAW API (most reliable) ----
 $winspoolOk = $false
-try {
-  Add-Type @'
+if ($PSVersionTable.PSVersion.Major -ge 3) {
+  try {
+    Add-Type @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -2744,24 +2776,31 @@ public class RawPrinterHelper {
     }
 }
 '@
-  $bytes = [System.IO.File]::ReadAllBytes($filePath)
-  [RawPrinterHelper]::SendBytesToPrinter($printerName, $bytes)
-  $winspoolOk = $true
-  Write-Output 'PRINT_OK'
-} catch {
-  Write-Output ('WINSPOOL_ERR: ' + $_.Exception.Message)
+    $bytes = [System.IO.File]::ReadAllBytes($filePath)
+    [RawPrinterHelper]::SendBytesToPrinter($printerName, $bytes)
+    $winspoolOk = $true
+    Write-Output 'PRINT_OK'
+  } catch {
+    Write-Output ('WINSPOOL_ERR: ' + $_.Exception.Message)
+  }
 }
 
-# ---- Attempt 2: Resolve printer port and use raw copy ----
+# ---- Attempt 2: Resolve printer port via WMI (Win7+ compatible) ----
 if (-not $winspoolOk) {
   try {
-    $printer = Get-Printer -Name $printerName -ErrorAction Stop
-    $port = $printer.PortName
-    if ($port) {
+    # Get-WmiObject works on Windows 7 (PowerShell 2.0+), unlike Get-Printer (Win8+)
+    $wmiPrinter = Get-WmiObject Win32_Printer -Filter "Name='$($printerName -replace "'","''")'" -ErrorAction Stop
+    if (-not $wmiPrinter) {
+      # Try case-insensitive partial match as a fallback
+      $wmiPrinter = Get-WmiObject Win32_Printer | Where-Object { $_.Name -eq $printerName } | Select-Object -First 1
+    }
+    if ($wmiPrinter -and $wmiPrinter.PortName) {
+      $port = $wmiPrinter.PortName
+      # Check if port is a file-system path (e.g., USB001:, LPT1:, COM1:)
       Copy-Item -Path $filePath -Destination $port -Force -ErrorAction Stop
       Write-Output 'PRINT_OK'
     } else {
-      Write-Output 'PORT_ERR: Could not resolve printer port'
+      Write-Output 'PORT_ERR: Could not resolve printer port via WMI'
     }
   } catch {
     Write-Output ('PORT_ERR: ' + $_.Exception.Message)
@@ -2781,7 +2820,8 @@ if (-not $winspoolOk) {
     console.log(`[PRINT-RAW] Sending raw to "${printerName}" via spooler API`);
 
     return await new Promise((resolve) => {
-      exec(command, { windowsHide: true }, (error, stdout, stderr) => {
+      // 15 second timeout to prevent hanging indefinitely
+      exec(command, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) => {
         const out = (stdout || '').trim();
         console.log('[PRINT-RAW] Result:', out, '| Stderr:', stderr, '| Error:', error && error.message);
 
@@ -2789,6 +2829,13 @@ if (-not $winspoolOk) {
           cleanup();
           resolve({ success: true });
           return;
+        }
+
+        // Check if it timed out
+        let timeoutMsg = '';
+        if (error && error.killed) {
+          timeoutMsg = ' (Timed out while communicating with the printer)';
+          console.error('[PRINT-RAW] Process killed due to timeout (Attempt 1 & 2)');
         }
 
         // Both winspool and port-based approaches failed — try legacy share path
@@ -2799,19 +2846,24 @@ if (-not $winspoolOk) {
           dest = `\\\\${computerName}\\${printerName}`;
         }
         const fallbackCmd = `print /d:"${dest}" "${tempPath}"`;
-        console.log(`[PRINT-RAW] Primary methods failed, trying share fallback: ${fallbackCmd}`);
-        exec(fallbackCmd, { windowsHide: true }, (err2, out2) => {
+        console.log(`[PRINT-RAW] Primary methods failed${timeoutMsg}, trying share fallback: ${fallbackCmd}`);
+        
+        // 10 second timeout for fallback
+        exec(fallbackCmd, { windowsHide: true, timeout: 10000 }, (err2, out2) => {
           cleanup();
           if (!err2 && !(out2 && out2.includes('Unable to initialize'))) {
             resolve({ success: true, message: out2 });
           } else {
+            if (err2 && err2.killed) {
+              timeoutMsg = ' (Timed out on share fallback)';
+            }
             // Collect all error details for a helpful message
             const winspoolErr = out.match(/WINSPOOL_ERR:\s*(.*)/)?.[1] || '';
             const portErr = out.match(/PORT_ERR:\s*(.*)/)?.[1] || '';
             const detail = winspoolErr || portErr || (error && error.message) || stderr || 'Unknown error';
             resolve({
               success: false,
-              error: `Could not print to "${printerName}".\n\n${detail}\n\nCheck that the printer is powered on, has labels loaded, and is not in an error/paused state in Windows.`
+              error: `Could not print to "${printerName}".\n\n${detail}${timeoutMsg}\n\nCheck that the printer is powered on, has labels loaded, and is not in an error/paused state in Windows.`
             });
           }
         });
