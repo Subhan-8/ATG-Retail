@@ -17,10 +17,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [saleDate, setSaleDate] = useState(new Date());
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [saleNotes, setSaleNotes] = useState('');
   const [items, setItems] = useState([]);
   const [receivedPayments, setReceivedPayments] = useState(null); // { Cash: 0, JazzCash: 0... }
   const [selectedIndex, setSelectedIndex] = useState(null);
-  const [customerDetailsOpen, setCustomerDetailsOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentInvoiceNo, setPaymentInvoiceNo] = useState('');
   const [paymentGrandTotal, setPaymentGrandTotal] = useState(0);
@@ -91,9 +91,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       setSaleDate(new Date(displayDate));
       setCustomerName(saleToEdit.customer_name || '');
       setCustomerPhone(saleToEdit.customer_phone || '');
-      if (saleToEdit.customer_name || saleToEdit.customer_phone || saleToEdit.notes || saleToEdit.web_order_number) {
-        setCustomerDetailsOpen(true);
-      }
+      setSaleNotes(saleToEdit.notes || '');
 
       // Load items and enrich with current product details (Size, Stock, etc.)
       ipcRenderer.invoke('get-sale-items', saleToEdit.id).then((loadedItems) => {
@@ -186,6 +184,36 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     }
   }, [saleToEdit]);
 
+  const isWebOrder = Boolean(
+    saleToEdit?.web_order_number ||
+    (saleToEdit?.notes && (saleToEdit.notes.includes('Online Web Order') || saleToEdit.notes.includes('Delivery:')))
+  );
+
+  const webOrderInfo = useMemo(() => {
+    if (!isWebOrder || !saleToEdit) return null;
+    const notesStr = saleNotes || saleToEdit.notes || '';
+    const deliveryMatch = notesStr.match(/Delivery:\s*([^|]+)/i);
+    const emailMatch = notesStr.match(/Email:\s*([^|]+)/i);
+    const paymentStatusMatch = notesStr.match(/Payment Status:\s*([^|]+)/i);
+    const orderMatch = notesStr.match(/#(ATG-[0-9A-Z]+)/i) || notesStr.match(/#([A-Za-z0-9\-_]+)/i);
+
+    let pmDisplay = saleToEdit.payment_method || '';
+    if (pmDisplay.includes(':')) {
+      const parts = pmDisplay.split(':');
+      if (parts.length > 1 && !isNaN(parts[parts.length - 1].trim())) {
+        pmDisplay = parts.slice(0, -1).join(':').trim();
+      }
+    }
+
+    return {
+      orderNumber: saleToEdit.web_order_number || orderMatch?.[1] || '',
+      deliveryAddress: deliveryMatch ? deliveryMatch[1].trim() : '',
+      email: emailMatch ? emailMatch[1].trim() : '',
+      paymentStatus: paymentStatusMatch ? paymentStatusMatch[1].trim() : (saleToEdit.payment_method ? 'Paid' : 'Pending'),
+      paymentMethod: pmDisplay
+    };
+  }, [isWebOrder, saleToEdit, saleNotes]);
+
   useEffect(() => {
     setTimeout(() => {
       // Auto-focus scan input when items list changes
@@ -228,16 +256,16 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     if (editLoadedRef.current && saleToEdit) {
       setEditHasChanges(true);
     }
-  }, [items, customerName, customerPhone, discount, miscCharges]);
+  }, [items, customerName, customerPhone, saleNotes, discount, miscCharges]);
 
   const isDirty = useMemo(() => {
     if (!saleToEdit) {
-      return items.length > 0 || customerName !== '' || customerPhone !== '' || parseFloat(discount) !== 0 || parseFloat(miscCharges) !== 0;
+      return items.length > 0 || customerName !== '' || customerPhone !== '' || saleNotes !== '' || parseFloat(discount) !== 0 || parseFloat(miscCharges) !== 0;
     }
     // In edit mode, only flag as dirty once the original sale has been loaded AND user changed something
     if (!editLoadComplete) return false;
     return editHasChanges;
-  }, [items, customerName, customerPhone, discount, miscCharges, saleToEdit, editLoadComplete, editHasChanges]);
+  }, [items, customerName, customerPhone, saleNotes, discount, miscCharges, saleToEdit, editLoadComplete, editHasChanges]);
 
   const handleExit = () => {
     if (isDirty) {
@@ -954,6 +982,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         invoiceNo,
         customerName,
         customerPhone,
+        notes: saleNotes || saleToEdit?.notes || '',
         items,
         paymentMethod: paymentMethodStr,
         discount: parseFloat(discount) || 0,
@@ -993,6 +1022,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               setItems([]);
               setCustomerName('');
               setCustomerPhone('');
+              setSaleNotes('');
               setLastItemImage(null);
               setDiscount(0);
               setMiscCharges(0);
@@ -1002,6 +1032,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             setItems([]);
             setCustomerName('');
             setCustomerPhone('');
+            setSaleNotes('');
             setLastItemImage(null);
             setDiscount(0);
             setMiscCharges(0);
@@ -1152,7 +1183,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     setMessage('Form reset successfully');
     setFocusedItemIndex(null);
     setStockWarningItem(null);
-    setCustomerDetailsOpen(false);
+    setSaleNotes('');
     setLastItemImage(null);
     setDiscount(0);
     setMiscCharges(0);
@@ -1351,159 +1382,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         </div>
       </div>
 
-      <div className="customer-section">
-        <button
-          type="button"
-          className="customer-toggle"
-          onClick={() => setCustomerDetailsOpen(!customerDetailsOpen)}
-          aria-expanded={customerDetailsOpen}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '6px 12px',
-            background: customerDetailsOpen ? '#eff6ff' : '#fafbff',
-            borderBottom: '1px solid #dbeafe',
-            cursor: 'pointer'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ fontWeight: '700', color: '#1e40af', fontSize: '13px' }}>
-              Customer Details {customerDetailsOpen ? '▼' : '▶'}
-            </span>
-            {customerName && (
-              <span style={{ color: '#0f172a', fontWeight: '700', fontSize: '13px' }}>
-                👤 {customerName} {customerPhone ? `(${customerPhone})` : ''}
-              </span>
-            )}
-            {saleToEdit?.web_order_number && (
-              <span style={{ color: '#1d4ed8', background: '#dbeafe', padding: '1px 8px', borderRadius: '4px', fontWeight: '700', fontSize: '11px' }}>
-                🌐 Web Order #{saleToEdit.web_order_number}
-              </span>
-            )}
-          </div>
-          <span style={{ fontSize: '11px', color: '#64748b' }}>
-            {customerDetailsOpen ? '▲ Click to collapse' : '▼ Click to view full details'}
-          </span>
-        </button>
-        <div className={`customer-details ${customerDetailsOpen ? 'open' : ''}`}>
-          <div className="customer-fields">
-            <div className="field">
-              <label>Customer Name</label>
-              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in" />
-            </div>
-            <div className="field">
-              <label>Customer Phone</label>
-              <input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="03XX-XXXXXXX" />
-            </div>
-            {saleToEdit?.payment_method && (
-              <div className="field">
-                <label>Payment Method</label>
-                <input 
-                  value={saleToEdit.payment_method} 
-                  readOnly 
-                  style={{ background: '#f8fafc', color: '#0f172a', fontWeight: 'bold' }} 
-                />
-              </div>
-            )}
-            {saleToEdit?.notes && (() => {
-              const isWebOrder = saleToEdit.notes.includes('Online Web Order') || saleToEdit.notes.includes('Delivery:');
-              if (isWebOrder) {
-                const deliveryMatch = saleToEdit.notes.match(/Delivery:\s*([^|]+)/i);
-                const emailMatch = saleToEdit.notes.match(/Email:\s*([^|]+)/i);
-                const paymentStatusMatch = saleToEdit.notes.match(/Payment Status:\s*([^|]+)/i);
-                const orderMatch = saleToEdit.notes.match(/#(ATG-[0-9A-Z]+)/i);
-                const delivery = deliveryMatch ? deliveryMatch[1].trim() : '';
-                const email = emailMatch ? emailMatch[1].trim() : '';
-                const paymentStatus = paymentStatusMatch ? paymentStatusMatch[1].trim() : '';
-                const orderNum = orderMatch ? orderMatch[1].trim() : '';
-
-                return (
-                  <div className="field" style={{ gridColumn: '1 / -1' }}>
-                    <label>Delivery Address & Order Details</label>
-                    <div style={{
-                      background: '#f0f7ff',
-                      border: '1.5px solid #93c5fd',
-                      borderRadius: '8px',
-                      padding: '10px 14px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px',
-                      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-                    }}>
-                      {delivery && (
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px' }}>
-                          <span style={{ fontSize: '16px', lineHeight: 1 }}>🚚</span>
-                          <div>
-                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Delivery Address: </strong>
-                            <span style={{ fontWeight: '600', color: '#0f172a' }}>{delivery}</span>
-                          </div>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', paddingTop: '4px', borderTop: '1px solid #bfdbfe' }}>
-                        {orderNum && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px' }}>
-                            <span style={{ color: '#1e3a8a', fontWeight: '700' }}>Order Ref:</span>
-                            <span style={{ fontWeight: '700', color: '#1d4ed8', fontFamily: 'monospace' }}>#{orderNum}</span>
-                          </div>
-                        )}
-                        {email && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px' }}>
-                            <span style={{ fontSize: '13px' }}>✉️</span>
-                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Email:</strong>
-                            <span style={{ fontWeight: '600', color: '#0f172a' }}>{email}</span>
-                          </div>
-                        )}
-                        {paymentStatus && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
-                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Payment:</strong>
-                            <span style={{
-                              background: paymentStatus.toLowerCase() === 'paid' ? '#dcfce7' : '#fef3c7',
-                              color: paymentStatus.toLowerCase() === 'paid' ? '#15803d' : '#b45309',
-                              fontWeight: '800',
-                              padding: '2px 8px',
-                              borderRadius: '4px',
-                              textTransform: 'uppercase',
-                              fontSize: '11px',
-                              letterSpacing: '0.04em'
-                            }}>
-                              ✓ {paymentStatus}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <div className="field" style={{ gridColumn: '1 / -1' }}>
-                  <label>Delivery Address & Order Details</label>
-                  <textarea 
-                    value={saleToEdit.notes} 
-                    readOnly 
-                    rows={2}
-                    style={{
-                      background: '#f8fafc',
-                      color: '#0f172a',
-                      fontSize: '13px',
-                      padding: '8px 10px',
-                      border: '1.5px solid #cbd5e1',
-                      borderRadius: '6px',
-                      resize: 'none',
-                      fontWeight: '600',
-                      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                      lineHeight: '1.4'
-                    }} 
-                  />
-                </div>
-              );
-            })()}
-          </div>
-        </div>
-      </div>
-
       {message && <div className="message">{message}</div>}
 
       {/* Stock Warning Confirmation */}
@@ -1679,6 +1557,130 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               {/*<button className="btn add" onClick={addFromDraft} onMouseDown={(e) => e.preventDefault()}>Add</button>*/}
             </div>
             {/*<span className="scan-hint">New rows keep adding below</span>*/}
+          </div>
+
+          {/* Customer Details Below Items (Always Visible, Clean Card) */}
+          <div className="customer-details-below-items">
+            {isWebOrder && webOrderInfo ? (
+              <div className="web-order-card">
+                <div className="web-order-card-header">
+                  <div className="web-order-title-group">
+                    <span className="web-order-icon">🌐</span>
+                    <span className="web-order-badge-title">Web Order</span>
+                    {webOrderInfo.orderNumber && (
+                      <span className="web-order-ref">#{webOrderInfo.orderNumber}</span>
+                    )}
+                  </div>
+                  <div className="web-order-badges">
+                    {webOrderInfo.paymentStatus && (
+                      <span className={`web-badge ${webOrderInfo.paymentStatus.toLowerCase().includes('paid') ? 'badge-paid' : 'badge-pending'}`}>
+                        {webOrderInfo.paymentStatus.toLowerCase().includes('paid') ? '✓ Paid' : `⏳ ${webOrderInfo.paymentStatus}`}
+                      </span>
+                    )}
+                    {webOrderInfo.paymentMethod && (
+                      <span className="web-badge badge-payment">
+                        💳 {webOrderInfo.paymentMethod}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="web-order-card-body">
+                  {/* Column 1: Customer Contact Info */}
+                  <div className="web-order-col">
+                    <span className="web-order-section-title">👤 Customer Contact</span>
+                    <div className="web-order-fields">
+                      <div className="web-order-field">
+                        <label>Customer Name</label>
+                        <input
+                          type="text"
+                          className="web-order-input"
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="Customer Name"
+                        />
+                      </div>
+                      <div className="web-order-field">
+                        <label>Phone Number</label>
+                        <input
+                          type="text"
+                          className="web-order-input"
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="03XX-XXXXXXX"
+                        />
+                      </div>
+                      {webOrderInfo.email && (
+                        <div className="web-order-meta-item" title="Customer Email">
+                          <span>✉️</span>
+                          <span style={{ wordBreak: 'break-all' }}>{webOrderInfo.email}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Column 2: Delivery Address */}
+                  <div className="web-order-col">
+                    <span className="web-order-section-title">🚚 Delivery Address</span>
+                    <div className="delivery-address-card">
+                      {webOrderInfo.deliveryAddress ? (
+                        <p className="delivery-address-text">{webOrderInfo.deliveryAddress}</p>
+                      ) : (
+                        <span className="delivery-address-empty">No delivery address provided.</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Column 3: Order Notes */}
+                  <div className="web-order-col">
+                    <span className="web-order-section-title">📝 Order Notes / Instructions</span>
+                    <textarea
+                      className="web-order-textarea"
+                      rows={3}
+                      value={saleNotes}
+                      onChange={(e) => setSaleNotes(e.target.value)}
+                      placeholder="Notes or instructions..."
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="standard-customer-card">
+                <div className="standard-customer-header">👤 Customer Details</div>
+                <div className="standard-customer-grid">
+                  <div className="standard-field">
+                    <label>Customer Name</label>
+                    <input
+                      type="text"
+                      className="standard-input"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Walk-in Customer"
+                    />
+                  </div>
+                  <div className="standard-field">
+                    <label>Phone Number</label>
+                    <input
+                      type="text"
+                      className="standard-input"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="03XX-XXXXXXX"
+                    />
+                  </div>
+                  <div className="standard-field">
+                    <label>Notes / Remarks</label>
+                    <input
+                      type="text"
+                      className="standard-input"
+                      value={saleNotes}
+                      onChange={(e) => setSaleNotes(e.target.value)}
+                      placeholder="Sale notes / remarks..."
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
