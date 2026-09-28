@@ -4,6 +4,9 @@ import { MOCK_PRODUCTS } from '@/lib/mock-data';
 import { getLiveProductBySlug } from '@/lib/products';
 import { ProductDetailClient } from '@/components/product/ProductDetailClient';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export function generateStaticParams() {
   return MOCK_PRODUCTS.map((product) => ({
     slug: product.slug,

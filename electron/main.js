@@ -17,7 +17,7 @@ if (typeof global.Response === 'undefined') global.Response = fetch.Response;
 if (typeof global.WebSocket === 'undefined') global.WebSocket = WebSocket;
 const { initWhatsApp, sendMessageDirect, sendPDFDirect } = require('./whatsapp-bridge');
 const { exec } = require('child_process');
-const { syncSingleProduct, syncAllProductsToCloud, startRealtimeOrderListener, processWebOrderToSale, syncPendingWebOrders } = require('./cloud-sync');
+const { syncSingleProduct, syncStockInstant, syncAllProductsToCloud, startRealtimeOrderListener, processWebOrderToSale, syncPendingWebOrders } = require('./cloud-sync');
 
 // ── Session-aware UserData & Single Instance Lock ────────────────────────────
 // In Remote Desktop environments, allow the SAME Windows user to run the app
@@ -1584,9 +1584,9 @@ app.whenReady().then(async () => {
         broadcastChange('stock');
         broadcastChange('products');
         imported.forEach(res => {
-          (res.affectedProductIds || []).forEach(pid => {
-            syncSingleProduct(db, pid).catch(() => { });
-          });
+          if (res.affectedProductIds && res.affectedProductIds.length) {
+            syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
+          }
         });
         console.log(`[MAIN] ✅ Synced ${imported.length} web orders into sales and updated live stock.`);
       }
@@ -1603,10 +1603,10 @@ app.whenReady().then(async () => {
           broadcastChange('stock');
           broadcastChange('products');
 
-          // Sync reduced stock count back to Supabase cloud
-          (result.affectedProductIds || []).forEach(pid => {
-            syncSingleProduct(db, pid).catch(() => { });
-          });
+          // Sync reduced stock count back to Supabase cloud instantly
+          if (result.affectedProductIds && result.affectedProductIds.length) {
+            syncStockInstant(db, { productIds: result.affectedProductIds }).catch(() => { });
+          }
 
           // Notify frontend renderer
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1642,9 +1642,9 @@ app.whenReady().then(async () => {
           broadcastChange('stock');
           broadcastChange('products');
           imported.forEach(res => {
-            (res.affectedProductIds || []).forEach(pid => {
-              syncSingleProduct(db, pid).catch(() => { });
-            });
+            if (res.affectedProductIds && res.affectedProductIds.length) {
+              syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
+            }
           });
         }
       }).catch(() => { });
@@ -1654,6 +1654,11 @@ app.whenReady().then(async () => {
   // IPC handler to manually trigger cloud sync from UI
   ipcMain.handle('sync-all-to-cloud', async () => {
     return await syncAllProductsToCloud(db);
+  });
+
+  // IPC handler to instantly sync specific items or products to cloud
+  ipcMain.handle('sync-stock-instant', async (event, payload) => {
+    return await syncStockInstant(db, payload || {});
   });
 
   app.on('activate', () => {
@@ -2304,6 +2309,14 @@ ipcMain.handle('save-purchase-return', async (event, returnData) => {
 
     saveDatabase();
 
+    // Instant cloud stock sync for purchase returned items
+    const pretCodes = items.map(it => it.itemCode || it.item_code || it.itemNo).filter(Boolean);
+    if (pretCodes.length > 0) {
+      syncStockInstant(db, { itemCodes: pretCodes }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on save-purchase-return:', err.message);
+      });
+    }
+
     return { success: true, returnId };
   } catch (error) {
     console.error('Error saving purchase return:', error);
@@ -2419,9 +2432,27 @@ ipcMain.handle('delete-purchase-return', async (event, returnId) => {
       return { success: false, error: 'Cannot delete posted return' };
     }
 
+    // Collect item codes before deletion
+    const delRetCodes = [];
+    const pretStmt = db.prepare('SELECT DISTINCT item_code FROM purchase_return_items WHERE return_id = ?');
+    pretStmt.bind([returnId]);
+    while (pretStmt.step()) {
+      const c = pretStmt.getAsObject().item_code;
+      if (c) delRetCodes.push(c);
+    }
+    pretStmt.free();
+
     db.run('DELETE FROM purchase_return_items WHERE return_id = ?', [returnId]);
     db.run('DELETE FROM purchase_returns WHERE id = ?', [returnId]);
     saveDatabase();
+
+    // Instant cloud stock sync
+    if (delRetCodes.length > 0) {
+      syncStockInstant(db, { itemCodes: delRetCodes }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on delete-purchase-return:', err.message);
+      });
+    }
+
     return { success: true };
   } catch (error) {
     console.error('Error deleting return:', error);
@@ -2525,6 +2556,15 @@ ipcMain.handle('save-sales-return', async (event, returnData) => {
     });
 
     saveDatabase();
+
+    // Instant cloud stock sync for returned items
+    const returnedCodes = items.map(it => it.itemCode || it.item_code).filter(Boolean);
+    if (returnedCodes.length > 0) {
+      syncStockInstant(db, { itemCodes: returnedCodes }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on save-sales-return:', err.message);
+      });
+    }
+
     return { success: true, returnId };
   } catch (error) {
     console.error('Error saving sales return:', error);
@@ -2724,6 +2764,24 @@ ipcMain.handle('post-purchases', async (event, { fromId, toId, password }) => {
 
     db.run('UPDATE purchases SET is_posted = 1 WHERE id >= ? AND id <= ?', [Math.min(start, end), Math.max(start, end)]);
     saveDatabase();
+
+    // Instant cloud stock sync for newly posted purchase items
+    const minId = Math.min(start, end);
+    const maxId = Math.max(start, end);
+    const pItemsStmt = db.prepare('SELECT DISTINCT item_code FROM purchase_items WHERE purchase_id >= ? AND purchase_id <= ?');
+    pItemsStmt.bind([minId, maxId]);
+    const postedCodes = [];
+    while (pItemsStmt.step()) {
+      const code = pItemsStmt.getAsObject().item_code;
+      if (code) postedCodes.push(code);
+    }
+    pItemsStmt.free();
+
+    if (postedCodes.length > 0) {
+      syncStockInstant(db, { itemCodes: postedCodes }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on post-purchases:', err.message);
+      });
+    }
 
     // Get count of updated
     const changes = db.getRowsModified();
@@ -3486,6 +3544,14 @@ ipcMain.handle('adjust-stock', async (event, { item_code, adjustment_qty, notes 
       [item_code, adjustment_qty, notes || '']
     );
     saveDatabase();
+
+    // Instant cloud sync for the adjusted item
+    if (item_code) {
+      syncStockInstant(db, { itemCodes: [item_code] }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on adjust-stock:', err.message);
+      });
+    }
+
     return { success: true };
   } catch (error) {
     console.error('Error adjusting stock:', error);
@@ -3505,17 +3571,35 @@ ipcMain.handle('update-variant-sale-rate', async (event, { item_code, new_rate }
 
     // Re-calculate the average sale rate for the parent product to keep base metadata in sync
     const prodRes = db.exec('SELECT product_id FROM product_variants WHERE item_code = ? COLLATE NOCASE', [item_code]);
+    let parentProductId = null;
     if (prodRes.length > 0 && prodRes[0].values.length > 0) {
-      const productId = prodRes[0].values[0][0];
+      parentProductId = prodRes[0].values[0][0];
 
-      const avgRes = db.exec('SELECT AVG(sale_rate) FROM product_variants WHERE product_id = ?', [productId]);
+      const avgRes = db.exec('SELECT AVG(sale_rate) FROM product_variants WHERE product_id = ?', [parentProductId]);
       if (avgRes.length > 0 && avgRes[0].values.length > 0) {
         const avg = avgRes[0].values[0][0];
-        db.run('UPDATE products SET sale_rate = ? WHERE id = ?', [Math.round(avg), productId]);
+        db.run('UPDATE products SET sale_rate = ? WHERE id = ?', [Math.round(avg), parentProductId]);
       }
     }
 
     saveDatabase();
+
+    // Instant cloud sync for variant rate & stock
+    if (item_code) {
+      syncStockInstant(db, { itemCodes: [item_code] }).catch(err => {
+        console.warn('[CLOUD-SYNC] Failed instant stock sync on update-variant-sale-rate:', err.message);
+      });
+      // Also update sale_rate directly in Supabase
+      const { supabase } = require('./cloud-sync');
+      supabase.from('product_variants').update({ sale_rate: saleRate, updated_at: new Date().toISOString() }).ilike('item_code', item_code).catch(() => {});
+      if (parentProductId) {
+        const pAvg = db.exec('SELECT sale_rate FROM products WHERE id = ?', [parentProductId]);
+        if (pAvg.length && pAvg[0].values.length) {
+          supabase.from('products').update({ sale_rate: pAvg[0].values[0][0], updated_at: new Date().toISOString() }).eq('id', parentProductId).catch(() => {});
+        }
+      }
+    }
+
     return { success: true };
   } catch (error) {
     console.error('Error updating sale rate:', error);
@@ -3954,6 +4038,14 @@ ipcMain.handle('print-receipt', async (event, payload) => {
 
       saveDatabase();
 
+      // Instant cloud stock sync for all sold items
+      const soldItemCodes = items.map(it => it.item_code).filter(Boolean);
+      if (soldItemCodes.length > 0) {
+        syncStockInstant(db, { itemCodes: soldItemCodes }).catch(err => {
+          console.warn('[CLOUD-SYNC] Failed instant stock sync on save-sale:', err.message);
+        });
+      }
+
       // Send invoice email if enabled
       // Enrich items with images for PDF
       const enrichedItems = items.map(it => {
@@ -4056,9 +4148,26 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         }
       }
 
+      // Collect item codes before deleting from sale_items
+      const deletedItemCodes = [];
+      const itemCodesStmt = db.prepare('SELECT DISTINCT item_code FROM sale_items WHERE sale_id = ?');
+      itemCodesStmt.bind([saleId]);
+      while (itemCodesStmt.step()) {
+        const c = itemCodesStmt.getAsObject().item_code;
+        if (c) deletedItemCodes.push(c);
+      }
+      itemCodesStmt.free();
+
       db.run('DELETE FROM sale_items WHERE sale_id = ?', [saleId]);
       db.run('DELETE FROM sales WHERE id = ?', [saleId]);
       saveDatabase();
+
+      // Instant cloud stock sync to restore stock in Supabase
+      if (deletedItemCodes.length > 0) {
+        syncStockInstant(db, { itemCodes: deletedItemCodes }).catch(err => {
+          console.warn('[CLOUD-SYNC] Failed instant stock sync on delete-sale:', err.message);
+        });
+      }
 
       return {
         success: true,

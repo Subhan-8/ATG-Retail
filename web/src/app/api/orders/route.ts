@@ -55,6 +55,36 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    // Immediately deduct stock for ordered items in Supabase so subsequent visitors see updated stock
+    if (Array.isArray(items) && items.length > 0) {
+      for (const item of items) {
+        const itemCode = (item.item_code || item.itemCode || '').trim();
+        const qty = parseInt(item.quantity, 10) || 1;
+        if (itemCode) {
+          try {
+            const { data: v } = await supabase
+              .from('product_variants')
+              .select('id, stock_quantity')
+              .ilike('item_code', itemCode)
+              .maybeSingle();
+
+            if (v && v.stock_quantity !== undefined) {
+              const updatedStock = Math.max(0, (v.stock_quantity || 0) - qty);
+              await supabase
+                .from('product_variants')
+                .update({
+                  stock_quantity: updatedStock,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', v.id);
+            }
+          } catch (syncErr) {
+            console.warn('[API/ORDERS] Failed instant stock deduction for', itemCode, syncErr);
+          }
+        }
+      }
+    }
+
     return NextResponse.json({
       success: true,
       order: data,

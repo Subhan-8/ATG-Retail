@@ -8,7 +8,8 @@ export const metadata: Metadata = {
     'Discover our complete collection of handcrafted linen sets, heirloom embroidered dresses, organic babywear, and timeless wardrobe staples from Al-Touheed Garments.',
 };
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export default async function ShopPage() {
   const products = await getLiveProducts(1500);
