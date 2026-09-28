@@ -37,9 +37,13 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
     const s = search.toLowerCase();
     return rows.filter(r => {
       const matchSearch = (r.invoice_no || '').toLowerCase().includes(s) ||
-        (r.customer_name || '').toLowerCase().includes(s);
+        (r.customer_name || '').toLowerCase().includes(s) ||
+        (r.created_by || '').toLowerCase().includes(s) ||
+        (r.web_order_number || '').toLowerCase().includes(s) ||
+        (r.payment_method || '').toLowerCase().includes(s) ||
+        (r.notes || '').toLowerCase().includes(s);
 
-      const matchDate = showAll || ((r.sale_date || '').startsWith(filterDate));
+      const matchDate = showAll || ((r.sale_date || '').startsWith(filterDate)) || ((r.created_at || '').startsWith(filterDate));
 
       return matchSearch && matchDate;
     });
@@ -146,7 +150,17 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
                     <td>
                       {`${String(saleDateTime.getDate()).padStart(2, '0')}-${String(saleDateTime.getMonth() + 1).padStart(2, '0')}-${saleDateTime.getFullYear()}, ${saleDateTime.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase()}`}
                     </td>
-                    <td>{s.created_by || '—'}</td>
+                    <td>
+                      {s.created_by ? (
+                        s.created_by.includes('Online') ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 'bold', color: '#0369a1' }}>
+                            <span style={{ fontSize: '11px' }}>🌐</span> {s.created_by}
+                          </span>
+                        ) : (
+                          s.created_by
+                        )
+                      ) : '—'}
+                    </td>
                     <td className="center-text">{totalQty}</td>
                     <td className="right-text">PKR {Math.round(netAmount(s)).toLocaleString()}</td>
                   </tr>

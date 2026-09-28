@@ -595,14 +595,18 @@ function Reports({ currentUser, isActive }) {
                                                     sale.payment_method.toLowerCase().includes('easypais') ||
                                                     sale.payment_method.toLowerCase().includes('raast') ||
                                                     sale.payment_method.toLowerCase().includes('bank') ||
-                                                    sale.payment_method.toLowerCase().includes('transfer')
+                                                    sale.payment_method.toLowerCase().includes('transfer') ||
+                                                    sale.payment_method.toLowerCase().includes('online') ||
+                                                    sale.payment_method.toLowerCase().includes('card')
                                                 )) ? '#dbeafe' : '#d1fae5',
                                                 color: (sale.payment_method && (
                                                     sale.payment_method.toLowerCase().includes('jazzcash') ||
                                                     sale.payment_method.toLowerCase().includes('easypais') ||
                                                     sale.payment_method.toLowerCase().includes('raast') ||
                                                     sale.payment_method.toLowerCase().includes('bank') ||
-                                                    sale.payment_method.toLowerCase().includes('transfer')
+                                                    sale.payment_method.toLowerCase().includes('transfer') ||
+                                                    sale.payment_method.toLowerCase().includes('online') ||
+                                                    sale.payment_method.toLowerCase().includes('card')
                                                 )) ? '#1e40af' : '#065f46'
                                             }}>
                                                 {sale.payment_method || 'Cash'}

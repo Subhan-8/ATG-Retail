@@ -80,7 +80,13 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const [isManualMode, setIsManualMode] = useState(false); // New state for Manual Mode
   const [isLegacyMode, setIsLegacyMode] = useState(false); // Legacy Alphanumeric Mode
   const [legacySize, setLegacySize] = useState('M');
+  const [itemName, setItemName] = useState(''); // Website item name override
+  const [isLive, setIsLive] = useState(false); // Make live on website
+  const [isTogglingLive, setIsTogglingLive] = useState(false);
+  const [variantPhotos, setVariantPhotos] = useState({}); // { [letter]: { file, preview, path } }
   const fileInputRef = React.useRef(null);
+  const variantFileInputRef = React.useRef(null);
+  const activeVariantLetterRef = React.useRef(null);
   const inputRefs = React.useRef({}); // Combined refs for navigation
   const companyDropdownRef = React.useRef(null);
   const newCompanyInputRef = React.useRef(null);
@@ -245,6 +251,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       setIsEditing(true);
       setItemNo(editItemData.item_no);
       setDescription(editItemData.description);
+      setItemName(editItemData.item_name || '');
+      setIsLive(Boolean(editItemData.is_live));
       setPackingQuantity(editItemData.packing_quantity);
       setSizeRange(editItemData.size_range || editItemData.sizing || 'S-M-L');
       setPurchaseRate(editItemData.purchase_rate.toString());
@@ -279,23 +287,41 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       const loadDetails = async () => {
         const details = await ipcRenderer.invoke('get-product-details', editItemData.id);
 
+        if (details.itemName) {
+          setItemName(details.itemName);
+        }
+
+        if (details.isLive !== undefined) {
+          setIsLive(Boolean(details.isLive));
+        }
+
         if (details.image) {
           setPhotoPreview(details.image);
           // We don't set photoFile as it's existing on server
         }
 
         if (details.variants && details.variants.length > 0) {
-          // Populate Sale Rates map
+          // Populate Sale Rates map and Variant Photos
           const map = {};
           const overrides = {};
+          const loadedVariantPhotos = {};
           details.variants.forEach(v => {
             map[v.size] = String(v.sale_rate || '');
-            if (v.item_no_suffix || v.label) {
-              overrides[v.item_no_suffix || v.label] = String(v.sale_rate || '');
+            const vKey = v.item_no_suffix || v.label || '';
+            if (vKey) {
+              overrides[vKey] = String(v.sale_rate || '');
+            }
+            if (v.photo && (v.label || v.item_no_suffix)) {
+              loadedVariantPhotos[v.label || v.item_no_suffix] = {
+                file: null,
+                preview: v.photo,
+                path: v.photo_path
+              };
             }
           });
           setSaleRates(map);
           setVariantOverrideRates(overrides);
+          setVariantPhotos(loadedVariantPhotos);
 
           // Detect Legacy status
           if (details.variants.length === 1 && (details.variants[0].item_code === editItemData.item_no || !details.variants[0].label)) {
@@ -664,6 +690,95 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     }
   };
 
+  // Variant photo upload helpers
+  const triggerVariantUpload = (letter) => {
+    activeVariantLetterRef.current = letter;
+    if (variantFileInputRef.current) {
+      variantFileInputRef.current.value = '';
+      variantFileInputRef.current.click();
+    }
+  };
+
+  const handleVariantPhotoUpload = (e) => {
+    const file = e.target.files?.[0];
+    const targetLetter = activeVariantLetterRef.current;
+    if (file && targetLetter && file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setVariantPhotos(prev => ({
+          ...prev,
+          [targetLetter]: {
+            file,
+            preview: reader.result
+          }
+        }));
+      };
+      reader.onerror = () => {
+        setSuccessMsg('❌ Error reading variant photo');
+      };
+      reader.readAsDataURL(file);
+    } else if (file) {
+      setSuccessMsg('❌ Please select an image file');
+    }
+  };
+
+  const handleRemoveVariantPhoto = (letter) => {
+    setVariantPhotos(prev => {
+      const copy = { ...prev };
+      delete copy[letter];
+      return copy;
+    });
+  };
+
+  // Toggle or make item live on website
+  const handleToggleLive = async () => {
+    const nextLiveState = !isLive;
+    if (isEditing && editItemData?.id) {
+      setIsTogglingLive(true);
+      setSuccessMsg(nextLiveState ? '🌐 Publishing to website...' : 'Taking offline...');
+
+      const effectivePhoto = photoPreview || variantPhotos['A']?.preview || Object.values(variantPhotos)[0]?.preview || null;
+      const serializedVariantPhotos = {};
+      Object.entries(variantPhotos).forEach(([letter, data]) => {
+        if (data && data.preview) {
+          serializedVariantPhotos[letter] = data.preview;
+        }
+      });
+
+      try {
+        const res = await ipcRenderer.invoke('make-product-live', {
+          productId: editItemData.id,
+          isLive: nextLiveState,
+          itemName: itemName ? itemName.trim() : null,
+          photoPreview: effectivePhoto,
+          variantPhotos: serializedVariantPhotos
+        });
+        if (res && res.success) {
+          setIsLive(nextLiveState);
+          setSuccessMsg(nextLiveState ? `🚀 Item #${itemNo} and photo are now LIVE on website!` : `Item #${itemNo} is now offline.`);
+          setTimeout(() => setSuccessMsg(''), 4000);
+        } else {
+          setSuccessMsg(`❌ Failed: ${res?.error || 'Could not update live status'}`);
+          setTimeout(() => setSuccessMsg(''), 4000);
+        }
+      } catch (err) {
+        setSuccessMsg(`❌ Error: ${err.message}`);
+        setTimeout(() => setSuccessMsg(''), 4000);
+      } finally {
+        setIsTogglingLive(false);
+      }
+    } else {
+      setIsLive(nextLiveState);
+      if (nextLiveState) {
+        setSuccessMsg('🌐 Item will be published LIVE when saved! Click "Save (Ctrl+S)" to create and upload.');
+        setTimeout(() => setSuccessMsg(''), 4000);
+      } else {
+        setSuccessMsg('Item will be saved as local inventory only.');
+        setTimeout(() => setSuccessMsg(''), 3000);
+      }
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -702,21 +817,36 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     setSuccessMsg('Saving...');
 
     const generated = getGeneratedVariants();
-    const variants = generated.map(g => ({
-      size: g.size,
-      label: g.letter,
-      value: g.value,
-      saleRate: variantOverrideRates[g.letter] !== undefined ? variantOverrideRates[g.letter] : saleRates[g.size],
-      itemCode: g.itemCode // Passed for Legacy Mode
-    }));
+    const variants = generated.map(g => {
+      const vLetter = g.letter || (isLegacyMode ? 'Legacy' : 'A');
+      return {
+        size: g.size,
+        label: g.letter,
+        value: g.value,
+        saleRate: variantOverrideRates[g.letter] !== undefined ? variantOverrideRates[g.letter] : saleRates[g.size],
+        itemCode: g.itemCode, // Passed for Legacy Mode
+        photoPreview: variantPhotos[vLetter]?.preview || null
+      };
+    });
 
     // Combine Category and Type
     // If user selected "SALE", keep it as "SALE" (ignore type)
     // Otherwise combine: e.g. "Boy F/S"
     const fullCategory = category === 'SALE' ? 'SALE' : `${category} ${itemType}`;
 
+    const serializedVariantPhotos = {};
+    Object.entries(variantPhotos).forEach(([letter, data]) => {
+      if (data && data.preview) {
+        serializedVariantPhotos[letter] = data.preview;
+      }
+    });
+
+    const effectivePhoto = photoPreview || variantPhotos['A']?.preview || Object.values(variantPhotos)[0]?.preview || null;
+
     const productData = {
       itemNo,
+      itemName: itemName ? itemName.trim() : null,
+      isLive,
       description,
       category: fullCategory,
       sizeRange,
@@ -726,7 +856,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       ),
       sizing: isLegacyMode ? legacySize : sizes.join(','),
       packingQuantity: isLegacyMode ? 1 : packingQuantity,
-      variants
+      variants,
+      variantPhotos: serializedVariantPhotos,
+      photoPreview: effectivePhoto
     };
 
     try {
@@ -735,16 +867,16 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         // Update Logic
         let finalPhotoPath = editItemData.photo_path;
 
-        // If new photo uploaded, save it first
-        if (photoFile) {
+        // If new photo uploaded or selected, save it first
+        if (effectivePhoto && typeof effectivePhoto === 'string' && effectivePhoto.startsWith('data:')) {
           const photoRes = await ipcRenderer.invoke('save-product-photo', {
             productId: editItemData.id,
-            photoData: photoPreview // Base64
+            photoData: effectivePhoto // Base64
           });
           if (photoRes && photoRes.photoPath) {
             finalPhotoPath = photoRes.photoPath;
           }
-        } else if (!photoPreview) {
+        } else if (!effectivePhoto) {
           // Photo removed
           finalPhotoPath = null;
         }
@@ -758,10 +890,6 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         if (result.success) {
           setSuccessMsg(`✅ Updated! Item No: ${itemNo}`);
           setTimeout(() => setSuccessMsg(''), 3000);
-          // Don't reset form fully, maybe just clear edit mode or stay?
-          // Usually better to go back to new item mode or list.
-          // User asked "edit whole item and save it again".
-          // Let's clear edit mode which resets form.
           if (onClearEdit) onClearEdit();
           else handleReset();
         } else {
@@ -773,11 +901,11 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         result = await ipcRenderer.invoke('save-product', productData);
 
         if (result.success) {
-          // Save photo if uploaded
-          if (photoFile) {
+          // Save photo if uploaded separately as fallback
+          if (effectivePhoto && typeof effectivePhoto === 'string' && effectivePhoto.startsWith('data:')) {
             await ipcRenderer.invoke('save-product-photo', {
               productId: result.productId,
-              photoData: photoPreview
+              photoData: effectivePhoto
             });
           }
 
@@ -803,6 +931,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
 
     // Keep category, sizeRange, packingQuantity, and selectedCompany from previous entry
     setDescription('');
+    setItemName('');
+    setIsLive(false);
+    setVariantPhotos({});
     // Keep selectedCompany as is - don't reset it
     setPurchaseRate('');
     setSaleRates({});
@@ -1277,12 +1408,21 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
 
           <section className="dashboard-card full-height">
             <h3 className="card-title">Generated Variants Preview</h3>
+            {/* Hidden file input for variant photo upload */}
+            <input
+              ref={variantFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleVariantPhotoUpload}
+              style={{ display: 'none' }}
+            />
             <div className="table-container">
               <table className="preview-table">
                 <thead>
                   <tr>
                     <th>Item No</th>
                     <th>Variant Name</th>
+                    <th style={{ textAlign: 'center', width: '70px' }}>Photo</th>
                     <th>SALE Rate</th>
                   </tr>
                 </thead>
@@ -1309,6 +1449,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                       '34': '#1bc5bd'
                     };
                     const bg = sizeColors[variant.size] || 'plum'; // Default fallback
+                    const vLetter = variant.letter || (isLegacyMode ? 'Legacy' : 'A');
+                    const hasPhoto = Boolean(variantPhotos[vLetter]?.preview);
 
                     return (
                       <tr key={idx}>
@@ -1318,6 +1460,39 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                           </span>
                         </td>
                         <td>{variant.value}</td>
+                        <td className="center-text" style={{ width: '70px', padding: '3px' }}>
+                          {hasPhoto ? (
+                            <div className="variant-photo-preview-box">
+                              <img
+                                src={variantPhotos[vLetter].preview}
+                                alt={`Variant ${vLetter}`}
+                                className="variant-photo-thumb"
+                                onClick={() => triggerVariantUpload(vLetter)}
+                                title={`Click to change photo for variant ${vLetter}`}
+                              />
+                              <button
+                                type="button"
+                                className="variant-photo-remove-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveVariantPhoto(vLetter);
+                                }}
+                                title={`Remove photo for variant ${vLetter}`}
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-upload-variant-photo"
+                              onClick={() => triggerVariantUpload(vLetter)}
+                              title={`Upload photo for variant ${vLetter}`}
+                            >
+                              📷 +{vLetter}
+                            </button>
+                          )}
+                        </td>
                         <td
                           className="right-text"
                           style={{ backgroundColor: bg }}
@@ -1369,18 +1544,15 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 }
               }}
               style={{
-                marginTop: '12px',
-                padding: '12px',
+                marginTop: '6px',
+                padding: '6px 8px',
                 background: '#f8f9fa',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 border: '1px solid #e4e6ef',
                 display: (isLegacyMode || category === 'SALE' || category === 'New Born') ? 'none' : 'block',
                 outline: 'none' // Remove focus ring
               }}
             >
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', color: '#3f4254', marginBottom: '8px' }}>
-
-              </label>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 {Object.keys(VARIANT_SETS)
                   .filter(type => {
@@ -1419,6 +1591,37 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                       {type}
                     </label>
                   ))}
+              </div>
+            </div>
+
+            {/* Website Display Name & Live Publishing (Below generated previews/variants) */}
+            <div className="website-publishing-panel">
+              <div className="website-publishing-header">
+                <label className="website-publishing-title">
+                  🌐 Website Name & Live Status
+                </label>
+                <span className="website-publishing-hint">
+                  Overrides product title on web store • Toggle to publish
+                </span>
+              </div>
+              <div className="website-publishing-row">
+                <input
+                  ref={el => inputRefs.current.itemName = el}
+                  type="text"
+                  value={itemName}
+                  onChange={(e) => setItemName(e.target.value)}
+                  placeholder="Website Item Name (Optional - leave empty to use default description)..."
+                  className="form-input website-name-input"
+                />
+                <button
+                  type="button"
+                  onClick={handleToggleLive}
+                  disabled={isTogglingLive || isSubmitting}
+                  className={`btn-live-toggle ${isLive ? 'btn-live-card-active' : 'btn-live-card-inactive'}`}
+                  title={isLive ? 'Currently live on website. Click to take offline.' : 'Click to make this item live on website'}
+                >
+                  {isTogglingLive ? '⏳...' : (isLive ? '🟢 Live on Web' : '🌐 Make it Live')}
+                </button>
               </div>
             </div>
           </section>

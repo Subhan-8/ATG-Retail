@@ -7,6 +7,8 @@ yarn.lock
 dist/
 release/
 build/
+.next/
+.vercel/
 
 # Database
 *.db
@@ -16,6 +18,11 @@ build/
 logs/
 *.log
 npm-debug.log*
+
+# Environment files
+.env*
+!.env.example
+.env.local
 
 # IDE
 .vscode/
@@ -29,3 +36,8 @@ Thumbs.db
 
 # Electron
 out/
+
+# Temporary & Scratch
+scratch/
+web_old/
+tmp_*

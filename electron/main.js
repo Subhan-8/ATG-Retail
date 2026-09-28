@@ -9,19 +9,86 @@ const PDFDocument = require('pdfkit');
 const Store = require('electron-store');
 const FormData = require('form-data');
 const fetch = require('node-fetch');
+const WebSocket = require('ws');
+if (typeof global.fetch === 'undefined') global.fetch = fetch;
+if (typeof global.Headers === 'undefined') global.Headers = fetch.Headers;
+if (typeof global.Request === 'undefined') global.Request = fetch.Request;
+if (typeof global.Response === 'undefined') global.Response = fetch.Response;
+if (typeof global.WebSocket === 'undefined') global.WebSocket = WebSocket;
 const { initWhatsApp, sendMessageDirect, sendPDFDirect } = require('./whatsapp-bridge');
 const { exec } = require('child_process');
+const { syncSingleProduct, syncAllProductsToCloud, startRealtimeOrderListener, processWebOrderToSale, syncPendingWebOrders } = require('./cloud-sync');
 
-// Enforce Single Instance
+// ── Session-aware UserData & Single Instance Lock ────────────────────────────
+// In Remote Desktop environments, allow the SAME Windows user to run the app
+// on both the physical PC (Console) and via Remote Desktop (RDP) simultaneously.
+// By giving each RDP session its own userData subfolder, both sessions get their
+// own lock and can run side-by-side, while still preventing duplicates within each session.
+const rawSession = (process.env.SESSIONNAME || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+if (rawSession && rawSession !== 'console') {
+  try {
+    const baseUserData = app.getPath('userData');
+    app.setPath('userData', path.join(baseUserData, `session_${rawSession}`));
+    console.log(`[SESSION] RDP session detected (${rawSession}) — isolated userData path configured`);
+  } catch (err) {
+    console.warn('[SESSION] Could not set session userData:', err);
+  }
+}
+
+// Enforce Single Instance (per session)
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
   app.on('second-instance', (event, commandLine, workingDirectory) => {
-    // Someone tried to run a second instance, we should focus our window.
-    if (mainWindow) {
+    console.log('[INSTANCE] Second instance launched — bringing main window to front');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // If the renderer crashed while RDP was reconnecting, recreate window
+      if (mainWindow.webContents && mainWindow.webContents.isCrashed()) {
+        console.warn('[INSTANCE] webContents was crashed — recreating window');
+        mainWindow.destroy();
+        createWindow();
+        return;
+      }
+
+      // Restore if minimized
       if (mainWindow.isMinimized()) mainWindow.restore();
+
+      // Ensure window is shown
+      mainWindow.show();
+
+      // On Windows, force the window to the foreground over RDP
+      mainWindow.setAlwaysOnTop(true);
       mainWindow.focus();
+      mainWindow.setAlwaysOnTop(false);
+
+      // Check if window coordinates are off-screen due to RDP resolution change
+      try {
+        const { screen } = require('electron');
+        const bounds = mainWindow.getBounds();
+        const display = screen.getDisplayMatching(bounds);
+        const area = display.workArea;
+        if (
+          bounds.x < area.x - 50 ||
+          bounds.y < area.y - 50 ||
+          bounds.x >= area.x + area.width ||
+          bounds.y >= area.y + area.height
+        ) {
+          console.log('[INSTANCE] Window was offscreen after RDP connect — centering');
+          mainWindow.center();
+        }
+      } catch (err) {
+        console.warn('[INSTANCE] Could not verify screen bounds:', err.message);
+      }
+
+      // Request a repaint for the RDP display driver
+      if (mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.invalidate();
+      }
+    } else {
+      // Window was destroyed or never created — create it
+      console.log('[INSTANCE] No active window — creating new window');
+      createWindow();
     }
   });
 }
@@ -61,6 +128,28 @@ function migrateToSharedStorage() {
       }
     }
   });
+
+  // Migrate existing photos folder
+  const oldPhotosDir = path.join(userDataPath, 'photos');
+  const newPhotosDir = path.join(sharedDataDir, 'photos');
+  if (fs.existsSync(oldPhotosDir)) {
+    if (!fs.existsSync(newPhotosDir)) {
+      fs.mkdirSync(newPhotosDir, { recursive: true });
+    }
+    try {
+      const pFiles = fs.readdirSync(oldPhotosDir);
+      pFiles.forEach(f => {
+        const src = path.join(oldPhotosDir, f);
+        const dst = path.join(newPhotosDir, f);
+        if (!fs.existsSync(dst)) {
+          fs.copyFileSync(src, dst);
+          console.log(`[MIGRATION] Migrated photo ${f} to shared storage`);
+        }
+      });
+    } catch (e) {
+      console.error('[MIGRATION] Failed to migrate photos:', e);
+    }
+  }
 }
 
 // Initialization will happen in app.whenReady()
@@ -120,12 +209,46 @@ const LOCAL_CHANNELS = new Set([
 // Enable Chromium print preview instead of system dialog
 app.commandLine.appendSwitch('enable-print-preview');
 
+// ── RDP / Virtual-display compatibility ───────────────────────────────────────
+// Only disable GPU when running inside a Remote Desktop session or on Windows 7.
+// On Windows 10/11 with a local display, full GPU acceleration is kept for
+// smooth scrolling, animations, and overall performance.
+const os = require('os');
+const isRDP = (process.env.SESSIONNAME || '').toLowerCase().startsWith('rdp');
+const isWin7 = os.release().startsWith('6.1');           // Windows 7 = NT 6.1
+
+if (isRDP || isWin7) {
+  console.log(`[GPU] Software rendering enabled (RDP=${isRDP}, Win7=${isWin7})`);
+  app.commandLine.appendSwitch('disable-gpu');                // no hardware GPU — use CPU software rasterizer
+  app.commandLine.appendSwitch('disable-d3d11');              // force D3D9/SW path on Windows 7
+  app.commandLine.appendSwitch('no-sandbox');                 // RDP sessions on Win7 can fail sandbox checks
+  // NOTE: Do NOT use 'disable-software-rasterizer' here — when GPU is disabled,
+  // the software rasterizer is the ONLY rendering path left. Disabling both = blank window.
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 let mainWindow;
 let SQL;
 let db;
 let dbWasJustCreated = false; // Flag to prevent overwriting USB backup with a blank DB
 let isRestoring = false;      // Flag to completely pause auto-backup during restoration flow
 let lastDbLoadTime = 0;
+
+// ── Global crash safety net ──────────────────────────────────────────────────
+// Without these, any uncaught error shows the ugly system "A JavaScript error
+// occurred in the main process" dialog and kills the app.  Instead, log the
+// error and keep running so the user doesn't lose work.
+process.on('uncaughtException', (err) => {
+  console.error('[CRASH] Uncaught exception in main process:', err);
+  // If the mainWindow was destroyed by a GPU/render crash, recreate it
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    try { createWindow(); } catch (e) { console.error('[CRASH] Failed to recreate window:', e); }
+  }
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[CRASH] Unhandled promise rejection:', reason);
+});
+// ─────────────────────────────────────────────────────────────────────────────
 
 
 /**
@@ -200,6 +323,18 @@ async function initDatabase() {
     db.run('ALTER TABLE products ADD COLUMN photo_path TEXT;');
   }
 
+  // Add item_name column for custom website product name
+  const hasItemName = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'item_name');
+  if (!hasItemName) {
+    db.run('ALTER TABLE products ADD COLUMN item_name TEXT;');
+  }
+
+  // Add is_live column to control whether item is published on website
+  const hasIsLive = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'is_live');
+  if (!hasIsLive) {
+    db.run('ALTER TABLE products ADD COLUMN is_live INTEGER DEFAULT 0;');
+  }
+
   // Add updated_at column
   const hasUpdatedAt = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'updated_at');
   if (!hasUpdatedAt) {
@@ -224,6 +359,12 @@ async function initDatabase() {
   const variantHasSaleRate = Array.isArray(variantColumns) && variantColumns.length > 0 && variantColumns[0].values.some((row) => row[1] === 'sale_rate');
   if (!variantHasSaleRate) {
     db.run('ALTER TABLE product_variants ADD COLUMN sale_rate REAL;');
+  }
+
+  // Add photo_path column to variants for variant-specific images (A, B, C, D...)
+  const variantHasPhotoPath = Array.isArray(variantColumns) && variantColumns.length > 0 && variantColumns[0].values.some((row) => row[1] === 'photo_path');
+  if (!variantHasPhotoPath) {
+    db.run('ALTER TABLE product_variants ADD COLUMN photo_path TEXT;');
   }
 
   // Add item_code column to variants if missing (Legacy Alphanumeric Support)
@@ -479,8 +620,15 @@ async function initDatabase() {
 
     // Insert single variant for N (just "N", no size variants)
     db.run(`
-      INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
-      VALUES (?, 'Zero', '', 'Zero+', 0, 0)
+      INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
+      VALUES (?, 'Zero', '', 'Zero+', 0, 0, 'N')
+    `, [productId]);
+
+    // Ensure item_code is set to 'N' for any existing variant of product N
+    db.run(`
+      UPDATE product_variants 
+      SET item_code = 'N' 
+      WHERE product_id = ? AND (item_code IS NULL OR item_code = '' OR item_code != 'N');
     `, [productId]);
 
     console.log('Updated existing placeholder item N to new structure');
@@ -497,8 +645,8 @@ async function initDatabase() {
 
       // Insert single variant for N (just "N", no size variants)
       db.run(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position)
-        VALUES (?, 'Zero', '', 'Zero+', 0, 0)
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
+        VALUES (?, 'Zero', '', 'Zero+', 0, 0, 'N')
       `, [productId]);
     }
 
@@ -598,11 +746,15 @@ async function initDatabase() {
     );
   `);
 
-  // Add item_code column to sale_items if missing and backfill all transaction tables
+  // Add item_code and photo_path columns to sale_items if missing
   const siColumns = db.exec("PRAGMA table_info(sale_items);");
   const siHasItemCode = Array.isArray(siColumns) && siColumns.length > 0 && siColumns[0].values.some((row) => row[1] === 'item_code');
   if (!siHasItemCode) {
     db.run('ALTER TABLE sale_items ADD COLUMN item_code TEXT;');
+  }
+  const siHasPhotoPath = Array.isArray(siColumns) && siColumns.length > 0 && siColumns[0].values.some((row) => row[1] === 'photo_path');
+  if (!siHasPhotoPath) {
+    try { db.run('ALTER TABLE sale_items ADD COLUMN photo_path TEXT;'); } catch (e) { }
   }
 
   // Backfill item_code for all transaction tables (one-time migration check)
@@ -675,7 +827,7 @@ async function loadDatabaseFromFile() {
 function syncDatabaseFromDisk() {
   const dbPath = path.join(sharedDataDir, 'altouheed.db');
   if (!fs.existsSync(dbPath) || !SQL || isRestoring) return;
-  
+
   try {
     const stats = fs.statSync(dbPath);
     // Add a tiny buffer (10ms) to avoid self-reloads due to filesystem precision
@@ -699,22 +851,22 @@ const ipcHandlerFunctions = {};
 // Channels that mutate data, mapped to the event type(s) they affect.
 // broadcastChange uses this to tell all connected renderers what to re-fetch.
 const WRITE_EVENTS = {
-  'save-sale':              ['sales', 'stock'],
-  'update-sale':            ['sales'],
-  'delete-sale':            ['sales', 'stock'],
-  'save-purchase':          ['purchases', 'stock'],
-  'save-purchase-return':   ['purchases', 'stock'],
+  'save-sale': ['sales', 'stock'],
+  'update-sale': ['sales'],
+  'delete-sale': ['sales', 'stock'],
+  'save-purchase': ['purchases', 'stock'],
+  'save-purchase-return': ['purchases', 'stock'],
   'delete-purchase-return': ['purchases', 'stock'],
-  'save-sales-return':      ['sales', 'stock'],
-  'adjust-stock':           ['stock'],
-  'save-product':           ['products'],
-  'update-item':            ['products'],
-  'post-purchases':         ['purchases', 'stock'],
-  'post-sales-returns':     ['sales'],
-  'post-purchase-returns':  ['purchases'],
-  'register':               ['users'],
-  'update-user':            ['users'],
-  'delete-user':            ['users'],
+  'save-sales-return': ['sales', 'stock'],
+  'adjust-stock': ['stock'],
+  'save-product': ['products'],
+  'update-item': ['products'],
+  'post-purchases': ['purchases', 'stock'],
+  'post-sales-returns': ['sales'],
+  'post-purchase-returns': ['purchases'],
+  'register': ['users'],
+  'update-user': ['users'],
+  'delete-user': ['users'],
 };
 
 // All renderer windows connected to /api/events (one per open PC).
@@ -723,7 +875,7 @@ const sseClients = new Set();
 function broadcastChange(type) {
   const data = `data: ${JSON.stringify({ type })}\n\n`;
   for (const client of sseClients) {
-    try { client.write(data); } catch {}
+    try { client.write(data); } catch { }
   }
 }
 
@@ -820,7 +972,7 @@ function startApiServer() {
     }
   });
 
-  expressApp.listen(3001, '0.0.0.0', () => {
+  const server = expressApp.listen(3001, '0.0.0.0', () => {
     console.log('[NETWORK] API server listening on port 3001');
     // Auto-open Windows Firewall so client PCs can reach port 3001 on the LAN.
     // Uses profile=private,domain so it doesn't open on public Wi-Fi.
@@ -838,12 +990,20 @@ function startApiServer() {
       }
     });
   });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.log('[NETWORK] Port 3001 already in use by primary instance on this machine — skipping API server in secondary instance.');
+    } else {
+      console.error('[NETWORK] API server error:', err);
+    }
+  });
 }
 
 // Intercept ALL IPC handlers to ensure we are always reading/writing the latest data.
 // In client mode, non-LOCAL_CHANNELS are forwarded to the server PC instead.
 const originalIpcHandle = ipcMain.handle.bind(ipcMain);
-ipcMain.handle = function(channel, listener) {
+ipcMain.handle = function (channel, listener) {
   ipcHandlerFunctions[channel] = listener;
   if (isClientMode && !LOCAL_CHANNELS.has(channel)) {
     originalIpcHandle(channel, async (event, ...args) => {
@@ -1219,14 +1379,55 @@ ipcMain.handle('select-backup-dir', async () => {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: 1366,
+    height: 768,
+    minWidth: 1100,
+    minHeight: 600,
+    backgroundColor: '#ffffff',
+    show: false, // don't show until ready-to-show fires (prevents blank RDP flash)
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
-      enablePreferredSizeMode: true
+      backgroundThrottling: false, // prevent renderer suspension over RDP / virtual displays
+      // enablePreferredSizeMode removed: caused continuous resize reflow storm over RDP
     },
   });
+
+  // Show the window only after the renderer has painted its first frame.
+  // Over Remote Desktop this is critical — without it the window can appear
+  // blank because the GPU/compositor hasn't finished before RDP captures it.
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
+  });
+
+  // Safety fallback for slow RDP / legacy hardware: ensure window appears
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  }, 3000);
+
+  // ── Crash recovery for RDP / GPU failures ──────────────────────────────────
+  // When the renderer or GPU process dies (common over RDP on Windows 7),
+  // automatically recreate the window instead of leaving the user stuck.
+  mainWindow.webContents.on('render-process-gone', (event, details) => {
+    console.error('[CRASH] Renderer process gone:', details.reason, details.exitCode);
+    if (!mainWindow.isDestroyed()) mainWindow.destroy();
+    setTimeout(() => createWindow(), 500);
+  });
+
+  mainWindow.webContents.on('crashed', (event, killed) => {
+    console.error('[CRASH] WebContents crashed, killed:', killed);
+    if (!mainWindow.isDestroyed()) mainWindow.destroy();
+    setTimeout(() => createWindow(), 500);
+  });
+
+  mainWindow.on('unresponsive', () => {
+    console.warn('[CRASH] Window became unresponsive — waiting for recovery...');
+  });
+  // ───────────────────────────────────────────────────────────────────────────
 
   // Load the app
   const isDev = !app.isPackaged || process.env.NODE_ENV === 'development';
@@ -1249,6 +1450,9 @@ function createWindow() {
   mainWindow.webContents.on('before-input-event', (event, input) => {
     // Explicitly prevent native print and save dialogs from Chromium
     if (input.type === 'keyDown' && input.control && (input.key.toLowerCase() === 'p' || input.key.toLowerCase() === 's' || input.key.toLowerCase() === 'b' || input.key.toLowerCase() === 'r' || input.key.toLowerCase() === 'w')) {
+      // Guard against 'Object has been destroyed' if webContents was destroyed
+      // (e.g. GPU process crash over Remote Desktop)
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
       // Send IPC message to renderer to handle the shortcut
       mainWindow.webContents.send('global-keyboard-shortcut', {
         key: input.key.toLowerCase(),
@@ -1266,7 +1470,7 @@ function rebuildMenu(windowStack = []) {
     {
       label: 'File',
       submenu: [
-        { label: 'New Sale', accelerator: 'CmdOrCtrl+B', click: () => { if (mainWindow) mainWindow.webContents.send('global-keyboard-shortcut', { key: 'b', ctrlKey: true }); } },
+        { label: 'New Sale', accelerator: 'CmdOrCtrl+B', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('global-keyboard-shortcut', { key: 'b', ctrlKey: true }); } },
         { type: 'separator' },
         { role: 'quit' }
       ]
@@ -1306,7 +1510,7 @@ function rebuildMenu(windowStack = []) {
         ...windowStack.map((win) => ({
           label: win.title,
           click: () => {
-            if (mainWindow) mainWindow.webContents.send('switch-to-window', win.id);
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('switch-to-window', win.id);
           }
         })),
         ...(windowStack.length > 0 ? [{ type: 'separator' }] : []),
@@ -1349,8 +1553,8 @@ app.whenReady().then(async () => {
     // The real engine runs on PC1; PC2 forwards calls there automatically.
     ['whatsapp-web-get-status', 'whatsapp-web-logout', 'whatsapp-web-restart',
       'whatsapp-web-send-message', 'whatsapp-web-send-pdf-direct'].forEach(ch => {
-      ipcMain.handle(ch, async () => null);
-    });
+        ipcMain.handle(ch, async () => null);
+      });
   }
   // Ensure existing backup drive is paired for dynamic discovery
   findBackupDrive();
@@ -1369,6 +1573,88 @@ app.whenReady().then(async () => {
 
   createWindow();
   rebuildMenu();
+
+  // ── Cloud Sync: Realtime listener & catchup for incoming web orders ────────
+  if (isServerMode) {
+    // 1. Initial catch-up: process any pending web orders placed while app was offline
+    syncPendingWebOrders(db).then((imported) => {
+      if (imported && imported.length > 0) {
+        saveDatabase();
+        broadcastChange('sales');
+        broadcastChange('stock');
+        broadcastChange('products');
+        imported.forEach(res => {
+          (res.affectedProductIds || []).forEach(pid => {
+            syncSingleProduct(db, pid).catch(() => { });
+          });
+        });
+        console.log(`[MAIN] ✅ Synced ${imported.length} web orders into sales and updated live stock.`);
+      }
+    }).catch(e => console.warn('[MAIN] Error in syncPendingWebOrders:', e.message));
+
+    // 2. Realtime listener: process incoming web orders instantaneously as they are placed
+    try {
+      startRealtimeOrderListener(db, (newOrder) => {
+        console.log('[MAIN] 🔔 Incoming web order:', newOrder.order_number);
+        const result = processWebOrderToSale(db, newOrder);
+        if (result) {
+          saveDatabase();
+          broadcastChange('sales');
+          broadcastChange('stock');
+          broadcastChange('products');
+
+          // Sync reduced stock count back to Supabase cloud
+          (result.affectedProductIds || []).forEach(pid => {
+            syncSingleProduct(db, pid).catch(() => { });
+          });
+
+          // Notify frontend renderer
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('new-web-order', {
+              ...newOrder,
+              invoiceNo: result.invoiceNo,
+              createdByName: result.createdByName
+            });
+          }
+
+          // Show OS desktop notification
+          try {
+            const { Notification } = require('electron');
+            if (Notification.isSupported()) {
+              new Notification({
+                title: `Online Order #${newOrder.order_number}`,
+                body: `${result.customerName} - PKR ${result.totalAmount.toLocaleString()} (${newOrder.payment_method || 'Online'})`
+              }).show();
+            }
+          } catch { }
+        }
+      });
+    } catch (err) {
+      console.warn('[MAIN] Could not initialize cloud realtime order listener:', err.message);
+    }
+
+    // 3. Periodic safety check every 45s in case of connection drop
+    setInterval(() => {
+      syncPendingWebOrders(db).then((imported) => {
+        if (imported && imported.length > 0) {
+          saveDatabase();
+          broadcastChange('sales');
+          broadcastChange('stock');
+          broadcastChange('products');
+          imported.forEach(res => {
+            (res.affectedProductIds || []).forEach(pid => {
+              syncSingleProduct(db, pid).catch(() => { });
+            });
+          });
+        }
+      }).catch(() => { });
+    }, 45000);
+  }
+
+  // IPC handler to manually trigger cloud sync from UI
+  ipcMain.handle('sync-all-to-cloud', async () => {
+    return await syncAllProductsToCloud(db);
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -1393,10 +1679,26 @@ ipcMain.handle('update-item', async (event, itemData) => {
     const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(saleRates).length || 1);
     const calculatedSaleRate = Math.round(avgRate);
 
+    const photosDir = path.join(sharedDataDir, 'photos');
+    if (!fs.existsSync(photosDir)) {
+      fs.mkdirSync(photosDir, { recursive: true });
+    }
+
+    let mainPhotoPath = itemData.photoPath || null;
+    if (itemData.photoPreview && typeof itemData.photoPreview === 'string' && itemData.photoPreview.startsWith('data:')) {
+      const fileName = `product_${itemData.id}_${Date.now()}.png`;
+      const filePath = path.join(photosDir, fileName);
+      const buffer = Buffer.from(itemData.photoPreview.split(',')[1], 'base64');
+      fs.writeFileSync(filePath, buffer);
+      mainPhotoPath = filePath;
+    }
+
     // 1. Update main product details
+    const isLiveVal = itemData.isLive !== undefined ? (itemData.isLive ? 1 : 0) : 0;
     const stmt = db.prepare(`
       UPDATE products 
       SET item_no = @itemNo,
+          item_name = @itemName,
           description = @description, 
           purchase_rate = @purchaseRate, 
           sale_rate = @saleRate, 
@@ -1405,12 +1707,14 @@ ipcMain.handle('update-item', async (event, itemData) => {
           category = @category,
           size_range = @sizeRange,
           photo_path = @photoPath,
+          is_live = @isLive,
           updated_at = datetime('now')
       WHERE id = @id
     `);
 
     stmt.run({
       '@itemNo': itemData.itemNo, // Allow updating item_no if it changed
+      '@itemName': itemData.itemName ? itemData.itemName.trim() : null,
       '@description': itemData.description,
       '@purchaseRate': itemData.purchaseRate,
       '@saleRate': calculatedSaleRate,
@@ -1418,7 +1722,8 @@ ipcMain.handle('update-item', async (event, itemData) => {
       '@packingQuantity': itemData.packingQuantity,
       '@category': itemData.category,
       '@sizeRange': itemData.sizeRange,
-      '@photoPath': itemData.photoPath,
+      '@photoPath': mainPhotoPath,
+      '@isLive': isLiveVal,
       '@id': itemData.id
     });
 
@@ -1426,14 +1731,31 @@ ipcMain.handle('update-item', async (event, itemData) => {
     // First delete existing variants
     db.run('DELETE FROM product_variants WHERE product_id = ?', [itemData.id]);
 
+    let firstVariantPhotoPath = null;
+
     // Then insert new ones
     if (itemData.variants && itemData.variants.length > 0) {
       const variantStmt = db.prepare(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
-        VALUES (@productId, @size, @label, @value, @saleRate, @position, @itemCode)
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code, photo_path)
+        VALUES (@productId, @size, @label, @value, @saleRate, @position, @itemCode, @photoPath)
       `);
 
       itemData.variants.forEach((variant, index) => {
+        let vPhotoPath = variant.photoPath || null;
+        const vPhotoData = variant.photoPreview || (itemData.variantPhotos && itemData.variantPhotos[variant.label]);
+
+        if (vPhotoData && typeof vPhotoData === 'string' && vPhotoData.startsWith('data:')) {
+          const vFileName = `variant_${itemData.id}_${variant.label || index}_${Date.now()}.png`;
+          const vFilePath = path.join(photosDir, vFileName);
+          const buffer = Buffer.from(vPhotoData.split(',')[1], 'base64');
+          fs.writeFileSync(vFilePath, buffer);
+          vPhotoPath = vFilePath;
+        }
+
+        if (!firstVariantPhotoPath && vPhotoPath) {
+          firstVariantPhotoPath = vPhotoPath;
+        }
+
         variantStmt.run({
           '@productId': itemData.id,
           '@size': variant.size,
@@ -1441,13 +1763,22 @@ ipcMain.handle('update-item', async (event, itemData) => {
           '@value': variant.value,
           '@saleRate': variant.saleRate,
           '@position': index,
-          '@itemCode': variant.itemCode || (itemData.itemNo + variant.label)
+          '@itemCode': variant.itemCode || (itemData.itemNo + variant.label),
+          '@photoPath': vPhotoPath
         });
       });
       variantStmt.free();
     }
 
+    // If product has no main photo, use the first variant photo as cover
+    if (!mainPhotoPath && firstVariantPhotoPath) {
+      db.run('UPDATE products SET photo_path = ? WHERE id = ?', [firstVariantPhotoPath, itemData.id]);
+    }
+
     saveDatabase();
+    // Sync update to Supabase cloud in the background
+    syncSingleProduct(db, itemData.id).catch(e => console.error('[CLOUD-SYNC] Failed to sync updated item:', e));
+
     return { success: true };
   } catch (err) {
     console.error('Error updating item:', err);
@@ -1455,7 +1786,7 @@ ipcMain.handle('update-item', async (event, itemData) => {
   }
 });
 
-// Get product details (variants + photo) for editing
+// Get product details (variants + photo + is_live) for editing
 ipcMain.handle('get-product-details', async (event, productId) => {
   try {
     // 1. Fetch variants
@@ -1463,16 +1794,29 @@ ipcMain.handle('get-product-details', async (event, productId) => {
     stmt.bind({ $id: productId });
     const variants = [];
     while (stmt.step()) {
-      variants.push(stmt.getAsObject());
+      const v = stmt.getAsObject();
+      if (v.photo_path && fs.existsSync(v.photo_path)) {
+        try {
+          const buffer = fs.readFileSync(v.photo_path);
+          v.photo = `data:image/png;base64,${buffer.toString('base64')}`;
+        } catch (e) {
+          console.error('Error reading variant photo:', e);
+        }
+      }
+      variants.push(v);
     }
     stmt.free();
 
-    // 2. Fetch photo path and convert to base64
-    const pStmt = db.prepare('SELECT photo_path FROM products WHERE id = $id');
+    // 2. Fetch product info & photo path
+    const pStmt = db.prepare('SELECT photo_path, item_name, is_live FROM products WHERE id = $id');
     pStmt.bind({ $id: productId });
     let image = null;
+    let itemName = null;
+    let isLive = false;
     if (pStmt.step()) {
       const row = pStmt.getAsObject();
+      itemName = row.item_name || null;
+      isLive = Boolean(row.is_live);
       if (row.photo_path && fs.existsSync(row.photo_path)) {
         try {
           const buffer = fs.readFileSync(row.photo_path);
@@ -1484,17 +1828,77 @@ ipcMain.handle('get-product-details', async (event, productId) => {
     }
     pStmt.free();
 
-    return { variants, image };
+    return { variants, image, itemName, isLive };
   } catch (error) {
     console.error('Error fetching product details:', error);
-    return { variants: [], image: null, error: error.message };
+    return { variants: [], image: null, itemName: null, isLive: false, error: error.message };
+  }
+});
+
+// Make product live / toggle live on website
+ipcMain.handle('make-product-live', async (event, { productId, isLive, itemName, photoPreview, variantPhotos }) => {
+  try {
+    const isLiveVal = isLive ? 1 : 0;
+    const photosDir = path.join(sharedDataDir, 'photos');
+    if (!fs.existsSync(photosDir)) {
+      fs.mkdirSync(photosDir, { recursive: true });
+    }
+
+    let mainPhotoPath = null;
+    if (photoPreview && typeof photoPreview === 'string') {
+      if (photoPreview.startsWith('data:')) {
+        const fileName = `product_${productId}_${Date.now()}.png`;
+        mainPhotoPath = path.join(photosDir, fileName);
+        const base64Str = photoPreview.includes(',') ? photoPreview.split(',')[1] : photoPreview;
+        fs.writeFileSync(mainPhotoPath, Buffer.from(base64Str, 'base64'));
+        db.run("UPDATE products SET photo_path = ? WHERE id = ?", [mainPhotoPath, productId]);
+      } else if (fs.existsSync(photoPreview) || photoPreview.startsWith('http://') || photoPreview.startsWith('https://')) {
+        mainPhotoPath = photoPreview;
+        db.run("UPDATE products SET photo_path = ? WHERE id = ?", [mainPhotoPath, productId]);
+      }
+    }
+
+    if (variantPhotos && typeof variantPhotos === 'object') {
+      let firstVPhoto = null;
+      for (const [letter, vData] of Object.entries(variantPhotos)) {
+        const vBase64 = typeof vData === 'string' ? vData : (vData?.preview || vData?.path);
+        if (vBase64 && typeof vBase64 === 'string') {
+          if (vBase64.startsWith('data:')) {
+            const vFileName = `variant_${productId}_${letter}_${Date.now()}.png`;
+            const vFilePath = path.join(photosDir, vFileName);
+            const rawBase64 = vBase64.includes(',') ? vBase64.split(',')[1] : vBase64;
+            fs.writeFileSync(vFilePath, Buffer.from(rawBase64, 'base64'));
+            db.run("UPDATE product_variants SET photo_path = ? WHERE product_id = ? AND label = ?", [vFilePath, productId, letter]);
+            if (!firstVPhoto) firstVPhoto = vFilePath;
+          } else if (fs.existsSync(vBase64) || vBase64.startsWith('http://') || vBase64.startsWith('https://')) {
+            db.run("UPDATE product_variants SET photo_path = ? WHERE product_id = ? AND label = ?", [vBase64, productId, letter]);
+            if (!firstVPhoto) firstVPhoto = vBase64;
+          }
+        }
+      }
+      if (!mainPhotoPath && firstVPhoto) {
+        db.run("UPDATE products SET photo_path = ? WHERE id = ?", [firstVPhoto, productId]);
+      }
+    }
+
+    if (itemName !== undefined) {
+      db.run("UPDATE products SET item_name = ? WHERE id = ?", [itemName ? itemName.trim() : null, productId]);
+    }
+
+    db.run("UPDATE products SET is_live = ?, updated_at = datetime('now') WHERE id = ?", [isLiveVal, productId]);
+    saveDatabase();
+    await syncSingleProduct(db, productId);
+    return { success: true, isLive: Boolean(isLiveVal) };
+  } catch (err) {
+    console.error('Error making product live:', err);
+    return { success: false, error: err.message };
   }
 });
 
 // Print barcode handler - use PDF to avoid Windows print dialog crash
 ipcMain.handle('print-barcodes-pdf', async () => {
   try {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       // Generate PDF instead of showing print dialog
       const data = await mainWindow.webContents.printToPDF({
         printBackground: true,
@@ -1561,7 +1965,22 @@ ipcMain.handle('get-next-item-no', async () => {
 
 ipcMain.handle('save-product', async (event, productData) => {
   try {
-    const { description, purchaseRate, saleRates, sizing, packingQuantity, variants, itemNo: providedItemNo, category, sizeRange } = productData;
+    const {
+      description,
+      itemName,
+      isLive,
+      purchaseRate,
+      saleRates,
+      sizing,
+      packingQuantity,
+      variants,
+      itemNo: providedItemNo,
+      category,
+      sizeRange,
+      variantPhotos,
+      photoPreview,
+      photoData
+    } = productData;
 
     // Use provided item number or generate new one
     let itemNo = providedItemNo;
@@ -1587,27 +2006,80 @@ ipcMain.handle('save-product', async (event, productData) => {
     const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(saleRates).length || 1);
     const saleRate = Math.round(avgRate);
     const roundedPurchaseRate = Math.round(purchaseRate);
+    const isLiveVal = isLive ? 1 : 0;
+
+    const photosDir = path.join(sharedDataDir, 'photos');
+    if (!fs.existsSync(photosDir)) {
+      fs.mkdirSync(photosDir, { recursive: true });
+    }
+
+    let mainPhotoPath = null;
+    const coverPhoto = photoData || photoPreview;
+    if (coverPhoto && typeof coverPhoto === 'string' && coverPhoto.startsWith('data:')) {
+      const fileName = `product_temp_${Date.now()}.png`;
+      const filePath = path.join(photosDir, fileName);
+      const buffer = Buffer.from(coverPhoto.split(',')[1], 'base64');
+      fs.writeFileSync(filePath, buffer);
+      mainPhotoPath = filePath;
+    }
 
     db.run(`
-      INSERT INTO products (item_no, sku, description, purchase_rate, sale_rate, sizing, packing_quantity, category, size_range, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `, [itemNo, sku, description, roundedPurchaseRate, saleRate, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '']);
+      INSERT INTO products (item_no, sku, description, item_name, is_live, purchase_rate, sale_rate, sizing, packing_quantity, category, size_range, photo_path, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `, [itemNo, sku, description, itemName ? itemName.trim() : null, isLiveVal, roundedPurchaseRate, saleRate, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '', mainPhotoPath]);
 
     // Get the last inserted ID
     const idResult = db.exec('SELECT last_insert_rowid() as id');
     const productId = idResult[0].values[0][0];
 
-    // Insert variants with per-size sale rates
+    // If main photo was temporarily named, rename with actual productId
+    if (mainPhotoPath && fs.existsSync(mainPhotoPath)) {
+      const finalFileName = `product_${productId}_${Date.now()}.png`;
+      const finalFilePath = path.join(photosDir, finalFileName);
+      try {
+        fs.renameSync(mainPhotoPath, finalFilePath);
+        mainPhotoPath = finalFilePath;
+        db.run('UPDATE products SET photo_path = ? WHERE id = ?', [mainPhotoPath, productId]);
+      } catch (err) {
+        console.warn('Could not rename photo, keeping existing path:', err);
+      }
+    }
+
+    let firstVariantPhotoPath = null;
+
+    // Insert variants with per-size sale rates and optional variant photos
     variants.forEach((variant, index) => {
       // Use provided itemCode (Legacy Mode) or generate from ItemNo + Label
       const variantItemCode = variant.itemCode || (itemNo + variant.label);
+      let variantPhotoPath = null;
+      const vPhotoData = variant.photoPreview || (variantPhotos && variantPhotos[variant.label]);
+
+      if (vPhotoData && typeof vPhotoData === 'string' && vPhotoData.startsWith('data:')) {
+        const vFileName = `variant_${productId}_${variant.label || index}_${Date.now()}.png`;
+        const vFilePath = path.join(photosDir, vFileName);
+        const buffer = Buffer.from(vPhotoData.split(',')[1], 'base64');
+        fs.writeFileSync(vFilePath, buffer);
+        variantPhotoPath = vFilePath;
+      }
+
+      if (!firstVariantPhotoPath && variantPhotoPath) {
+        firstVariantPhotoPath = variantPhotoPath;
+      }
+
       db.run(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index, variantItemCode]);
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code, photo_path)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index, variantItemCode, variantPhotoPath]);
     });
 
+    // If no main photo was given, fallback to the first variant photo as cover
+    if (!mainPhotoPath && firstVariantPhotoPath) {
+      db.run('UPDATE products SET photo_path = ? WHERE id = ?', [firstVariantPhotoPath, productId]);
+    }
+
     saveDatabase();
+    // Sync new product to Supabase cloud in the background
+    syncSingleProduct(db, productId).catch(e => console.error('[CLOUD-SYNC] Failed to sync new product:', e));
 
     return { success: true, itemNo, productId };
   } catch (error) {
@@ -1692,12 +2164,16 @@ ipcMain.handle('save-product-photo', async (event, { productId, photoData }) => 
     const filePath = path.join(photosDir, fileName);
 
     // photoData is base64 string
-    const buffer = Buffer.from(photoData.split(',')[1], 'base64');
+    const base64Str = photoData.includes(',') ? photoData.split(',')[1] : photoData;
+    const buffer = Buffer.from(base64Str, 'base64');
     fs.writeFileSync(filePath, buffer);
 
     // Update product with photo path
     db.run('UPDATE products SET photo_path = ? WHERE id = ?', [filePath, productId]);
     saveDatabase();
+
+    // Trigger cloud sync to update Supabase immediately
+    syncSingleProduct(db, productId).catch(e => console.error('[CLOUD-SYNC] Failed to sync photo update:', e));
 
     return { success: true, photoPath: filePath };
   } catch (error) {
@@ -2733,17 +3209,17 @@ using System.IO;
 using System.Runtime.InteropServices;
 public class RawPrinterHelper {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct DOCINFOA {
-        [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
-        [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
-        [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+    public struct DOCINFO1 {
+        public string pDocName;
+        public string pOutputFile;
+        public string pDataType;
     }
     [DllImport("winspool.Drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode, ExactSpelling=true)]
-    public static extern bool OpenPrinter([MarshalAs(UnmanagedType.LPWStr)] string szPrinter, out IntPtr hPrinter, IntPtr pd);
+    public static extern bool OpenPrinter(string szPrinter, out IntPtr hPrinter, IntPtr pd);
     [DllImport("winspool.Drv", EntryPoint="ClosePrinter", SetLastError=true, ExactSpelling=true)]
     public static extern bool ClosePrinter(IntPtr hPrinter);
     [DllImport("winspool.Drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode, ExactSpelling=true)]
-    public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+    public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, ref DOCINFO1 di);
     [DllImport("winspool.Drv", EntryPoint="EndDocPrinter", SetLastError=true, ExactSpelling=true)]
     public static extern bool EndDocPrinter(IntPtr hPrinter);
     [DllImport("winspool.Drv", EntryPoint="StartPagePrinter", SetLastError=true, ExactSpelling=true)]
@@ -2755,13 +3231,13 @@ public class RawPrinterHelper {
 
     public static void SendBytesToPrinter(string szPrinterName, byte[] bytes) {
         IntPtr hPrinter;
-        DOCINFOA di = new DOCINFOA();
+        DOCINFO1 di = new DOCINFO1();
         di.pDocName = "ATG Label";
         di.pDataType = "RAW";
         if (!OpenPrinter(szPrinterName, out hPrinter, IntPtr.Zero))
             throw new Exception("OpenPrinter failed (Win32 error " + Marshal.GetLastWin32Error() + "). Printer not found: " + szPrinterName);
         try {
-            if (!StartDocPrinter(hPrinter, 1, di)) throw new Exception("StartDocPrinter failed (" + Marshal.GetLastWin32Error() + ")");
+            if (!StartDocPrinter(hPrinter, 1, ref di)) throw new Exception("StartDocPrinter failed (" + Marshal.GetLastWin32Error() + ")");
             try {
                 if (!StartPagePrinter(hPrinter)) throw new Exception("StartPagePrinter failed (" + Marshal.GetLastWin32Error() + ")");
                 IntPtr p = Marshal.AllocCoTaskMem(bytes.Length);
@@ -2811,8 +3287,8 @@ if (-not $winspoolOk) {
 
     const cleanup = () => {
       setTimeout(() => {
-        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
-        try { if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath); } catch {}
+        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { }
+        try { if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath); } catch { }
       }, 5000);
     };
 
@@ -2847,7 +3323,7 @@ if (-not $winspoolOk) {
         }
         const fallbackCmd = `print /d:"${dest}" "${tempPath}"`;
         console.log(`[PRINT-RAW] Primary methods failed${timeoutMsg}, trying share fallback: ${fallbackCmd}`);
-        
+
         // 10 second timeout for fallback
         exec(fallbackCmd, { windowsHide: true, timeout: 10000 }, (err2, out2) => {
           cleanup();
@@ -3232,17 +3708,60 @@ ipcMain.handle('print-receipt', async (event, payload) => {
   }
 });
 
-// Find item by item code like "10A"
-ipcMain.handle('find-item-by-code', async (event, itemCode) => {
-  try {
-    if (!itemCode) return null;
-    const stmt = db.prepare(`
+  // Helper to resolve product / variant images (URLs, local photos, web/public assets, or catalog fallbacks)
+  const resolveProductPhoto = (pPath, desc = '', cat = '') => {
+    if (pPath) {
+      if (pPath.startsWith('http://') || pPath.startsWith('https://') || pPath.startsWith('data:')) {
+        return pPath;
+      }
+      if (fs.existsSync(pPath)) {
+        try {
+          const ext = path.extname(pPath).toLowerCase();
+          const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+          const buffer = fs.readFileSync(pPath);
+          return `data:${mime};base64,${buffer.toString('base64')}`;
+        } catch (e) {
+          console.error('Error reading item photo', e);
+        }
+      }
+      const webPublicPath = path.join(__dirname, '../web/public', pPath.replace(/^\//, ''));
+      if (fs.existsSync(webPublicPath)) {
+        try {
+          const ext = path.extname(webPublicPath).toLowerCase();
+          const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+          const buffer = fs.readFileSync(webPublicPath);
+          return `data:${mime};base64,${buffer.toString('base64')}`;
+        } catch (e) { }
+      }
+    }
+    // Category / description based fallback for web catalog garments
+    const text = `${desc || ''} ${cat || ''}`.toLowerCase();
+    let fallbackFile = null;
+    if (text.includes('girl') || text.includes('frock') || text.includes('dress') || text.includes('zainab')) {
+      fallbackFile = path.join(__dirname, '../web/public/girl_dress.jpg');
+    } else if (text.includes('boy') || text.includes('kurta') || text.includes('ad boy') || text.includes('baba')) {
+      fallbackFile = path.join(__dirname, '../web/public/boy_kurta.jpg');
+    }
+    if (fallbackFile && fs.existsSync(fallbackFile)) {
+      try {
+        const buffer = fs.readFileSync(fallbackFile);
+        return `data:image/jpeg;base64,${buffer.toString('base64')}`;
+      } catch (e) { }
+    }
+    return null;
+  };
+
+  // Find item by item code like "10A"
+  ipcMain.handle('find-item-by-code', async (event, itemCode) => {
+    try {
+      if (!itemCode) return null;
+      const stmt = db.prepare(`
       SELECT 
         p.id as product_id,
         p.item_no,
         p.description,
         p.purchase_rate,
-        p.photo_path,
+        COALESCE(pv.photo_path, p.photo_path) as photo_path,
         pv.size,
         pv.label,
         pv.value as variant_name,
@@ -3280,266 +3799,306 @@ ipcMain.handle('find-item-by-code', async (event, itemCode) => {
       WHERE pv.item_code = $code
       LIMIT 1
     `);
-    stmt.bind({ $code: String(itemCode).trim().toUpperCase() });
-    let item = null;
-    if (stmt.step()) {
-      item = stmt.getAsObject();
+      const cleanCode = String(itemCode).trim().toUpperCase();
+      stmt.bind({ $code: cleanCode });
+      let item = null;
+      if (stmt.step()) {
+        item = stmt.getAsObject();
+        item.image = resolveProductPhoto(item.photo_path, item.description || item.variant_name);
+      }
+      stmt.free();
+
+      if (!item && cleanCode === 'N') {
+        let prodRes = db.exec("SELECT id FROM products WHERE item_no = 'N' LIMIT 1;");
+        let productId = null;
+        if (prodRes && prodRes.length > 0 && prodRes[0].values.length > 0) {
+          productId = prodRes[0].values[0][0];
+        } else {
+          db.run(`
+          INSERT INTO products (item_no, description, category, size_range, purchase_rate, sale_rate, packing_quantity, sizing, created_at)
+          VALUES ('N', 'Placeholder', 'Boy F/S', 'Zero', 0, 0, 6, 'Zero', datetime('now'))
+        `);
+          prodRes = db.exec("SELECT id FROM products WHERE item_no = 'N' LIMIT 1;");
+          if (prodRes && prodRes.length > 0 && prodRes[0].values.length > 0) {
+            productId = prodRes[0].values[0][0];
+          }
+        }
+        if (productId) {
+          db.run('DELETE FROM product_variants WHERE product_id = ?', [productId]);
+          db.run(`
+          INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code)
+          VALUES (?, 'Zero', '', 'Zero+', 0, 0, 'N')
+        `, [productId]);
+          item = {
+            product_id: productId,
+            item_no: 'N',
+            description: 'Placeholder',
+            purchase_rate: 0,
+            photo_path: null,
+            size: 'Zero',
+            label: '',
+            variant_name: 'Zero+',
+            sale_rate: 0,
+            available_stock: 0
+          };
+        }
+      }
+
+      if (!item) return null;
       if (item.photo_path && fs.existsSync(item.photo_path)) {
         try {
           const buffer = fs.readFileSync(item.photo_path);
           item.image = `data:image/png;base64,${buffer.toString('base64')}`;
-        } catch (e) { console.error('Error reading item photo', e); }
+        } catch (e) { /* ignore */ }
       }
+      // Normalize response: add shorthand fields for frontend consumers
+      return {
+        ...item,
+        found: true,
+        productId: item.product_id,
+        purchaseRate: item.purchase_rate,
+        description: item.variant_name || item.description,
+      };
+    } catch (error) {
+      console.error('Error finding item by code:', error);
+      return null;
     }
-    stmt.free();
-    if (!item) return null;
-    if (item.photo_path && fs.existsSync(item.photo_path)) {
-      try {
-        const buffer = fs.readFileSync(item.photo_path);
-        item.image = `data:image/png;base64,${buffer.toString('base64')}`;
-      } catch (e) { /* ignore */ }
-    }
-    // Normalize response: add shorthand fields for frontend consumers
-    return {
-      ...item,
-      found: true,
-      productId: item.product_id,
-      purchaseRate: item.purchase_rate,
-      description: item.variant_name || item.description,
-    };
-  } catch (error) {
-    console.error('Error finding item by code:', error);
-    return null;
-  }
-});
+  });
 
-// Save sale with items
-ipcMain.handle('save-sale', async (event, saleData) => {
-  try {
-    // Migration: Add user_id to sales if not exists (Idempotent)
+  // Save sale with items
+  ipcMain.handle('save-sale', async (event, saleData) => {
     try {
-      db.exec("ALTER TABLE sales ADD COLUMN user_id INTEGER");
-    } catch (e) { /* Column likely exists */ }
+      // Migration: Add user_id to sales if not exists (Idempotent)
+      try {
+        db.exec("ALTER TABLE sales ADD COLUMN user_id INTEGER");
+      } catch (e) { /* Column likely exists */ }
 
-    const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges, userId } = saleData;
-    if (!Array.isArray(items) || items.length === 0) {
-      return { success: false, error: 'No items to save' };
-    }
-
-    let normalizedInvoiceNo = String(invoiceNo || '').trim();
-
-    // Atomically resolve invoice_no: if the requested number is already taken
-    // (race between two PCs that both pulled the same MAX+1), bump to the next
-    // available numeric one. IPC handlers are serialized in Node's event loop,
-    // so this loop is race-free as long as we don't await between check and INSERT.
-    const isNumeric = /^\d+$/.test(normalizedInvoiceNo);
-    const invoiceTakenStmt = db.prepare('SELECT 1 FROM sales WHERE TRIM(invoice_no) = $i LIMIT 1');
-    const invoiceIsTaken = (candidate) => {
-      invoiceTakenStmt.bind({ $i: candidate });
-      const taken = invoiceTakenStmt.step();
-      invoiceTakenStmt.reset();
-      return taken;
-    };
-
-    if (normalizedInvoiceNo && invoiceIsTaken(normalizedInvoiceNo)) {
-      if (isNumeric) {
-        // Numeric collision — pick the next free number.
-        const maxRes = db.exec(
-          "SELECT MAX(CAST(invoice_no AS INTEGER)) FROM sales WHERE invoice_no GLOB '[0-9]*'"
-        );
-        let next = (maxRes.length && maxRes[0].values[0][0]) ? maxRes[0].values[0][0] + 1 : 1;
-        while (invoiceIsTaken(String(next))) next++;
-        normalizedInvoiceNo = String(next);
-      } else {
-        // Non-numeric (manual) duplicate — surface to the user.
-        invoiceTakenStmt.free();
-        return {
-          success: false,
-          duplicate: true,
-          error: `Invoice ${normalizedInvoiceNo} is already saved`
-        };
+      const { saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges, userId } = saleData;
+      if (!Array.isArray(items) || items.length === 0) {
+        return { success: false, error: 'No items to save' };
       }
-    }
-    invoiceTakenStmt.free();
 
-    const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
-    const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
-    const discountAmount = parseFloat(discount) || 0;
-    const miscAmount = parseFloat(miscCharges) || 0;
+      let normalizedInvoiceNo = String(invoiceNo || '').trim();
 
-    db.run(`
+      // Atomically resolve invoice_no: if the requested number is already taken
+      // (race between two PCs that both pulled the same MAX+1), bump to the next
+      // available numeric one. IPC handlers are serialized in Node's event loop,
+      // so this loop is race-free as long as we don't await between check and INSERT.
+      const isNumeric = /^\d+$/.test(normalizedInvoiceNo);
+      const invoiceTakenStmt = db.prepare('SELECT 1 FROM sales WHERE TRIM(invoice_no) = $i LIMIT 1');
+      const invoiceIsTaken = (candidate) => {
+        invoiceTakenStmt.bind({ $i: candidate });
+        const taken = invoiceTakenStmt.step();
+        invoiceTakenStmt.reset();
+        return taken;
+      };
+
+      if (normalizedInvoiceNo && invoiceIsTaken(normalizedInvoiceNo)) {
+        if (isNumeric) {
+          // Numeric collision — pick the next free number.
+          const maxRes = db.exec(
+            "SELECT MAX(CAST(invoice_no AS INTEGER)) FROM sales WHERE invoice_no GLOB '[0-9]*'"
+          );
+          let next = (maxRes.length && maxRes[0].values[0][0]) ? maxRes[0].values[0][0] + 1 : 1;
+          while (invoiceIsTaken(String(next))) next++;
+          normalizedInvoiceNo = String(next);
+        } else {
+          // Non-numeric (manual) duplicate — surface to the user.
+          invoiceTakenStmt.free();
+          return {
+            success: false,
+            duplicate: true,
+            error: `Invoice ${normalizedInvoiceNo} is already saved`
+          };
+        }
+      }
+      invoiceTakenStmt.free();
+
+      const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+      const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
+      const discountAmount = parseFloat(discount) || 0;
+      const miscAmount = parseFloat(miscCharges) || 0;
+
+      db.run(`
       INSERT INTO sales (sale_date, invoice_no, customer_name, customer_phone, total_amount, total_quantity, payment_method, notes, discount, misc_charges, user_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
     `, [saleDate || new Date().toISOString().slice(0, 10), normalizedInvoiceNo || '', customerName || '', customerPhone || '', totalAmount, totalQuantity, paymentMethod || 'Cash', notes || '', discountAmount, miscAmount, userId || null]);
 
-    const idRes = db.exec('SELECT last_insert_rowid() as id');
-    const saleId = idRes[0].values[0][0];
+      const idRes = db.exec('SELECT last_insert_rowid() as id');
+      const saleId = idRes[0].values[0][0];
 
-    // Insert items
-    const insertItem = db.prepare(`
+      // Insert items
+      const insertItem = db.prepare(`
       INSERT INTO sale_items (sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
       VALUES ($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
     `);
-    for (const it of items) {
-      const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
-      const qty = parseInt(it.quantity) || 0;
-      const rate = Math.round(parseFloat(it.sale_rate) || 0);
-      const amount = qty * rate;
-      const profit = qty * (rate - purchaseRate);
-      insertItem.run({
-        $sale_id: saleId,
-        $product_id: it.product_id || null,
-        $item_code: it.item_code,
-        $desc: it.item_description || it.variant_name || '',
-        $qty: qty,
-        $sale_rate: rate,
-        $purchase_rate: purchaseRate,
-        $amount: amount,
-        $profit: profit
-      });
-    }
-    insertItem.free();
+      for (const it of items) {
+        const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
+        const qty = parseInt(it.quantity) || 0;
+        const rate = Math.round(parseFloat(it.sale_rate) || 0);
+        const amount = qty * rate;
+        const profit = qty * (rate - purchaseRate);
+        insertItem.run({
+          $sale_id: saleId,
+          $product_id: it.product_id || null,
+          $item_code: it.item_code,
+          $desc: it.item_description || it.variant_name || '',
+          $qty: qty,
+          $sale_rate: rate,
+          $purchase_rate: purchaseRate,
+          $amount: amount,
+          $profit: profit
+        });
+      }
+      insertItem.free();
 
-    saveDatabase();
+      saveDatabase();
 
-    // Send invoice email if enabled
-    // Enrich items with images for PDF
-    const enrichedItems = items.map(it => {
-      const item = { ...it };
-      if (it.product_id) {
-        try {
-          const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
-          productStmt.bind([it.product_id]);
-          if (productStmt.step()) {
-            const product = productStmt.getAsObject();
-            if (product.photo_path && fs.existsSync(product.photo_path)) {
-              const buffer = fs.readFileSync(product.photo_path);
-              item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+      // Send invoice email if enabled
+      // Enrich items with images for PDF
+      const enrichedItems = items.map(it => {
+        const item = { ...it };
+        if (it.product_id) {
+          try {
+            const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
+            productStmt.bind([it.product_id]);
+            if (productStmt.step()) {
+              const product = productStmt.getAsObject();
+              if (product.photo_path && fs.existsSync(product.photo_path)) {
+                const buffer = fs.readFileSync(product.photo_path);
+                item.image = `data:image/png;base64,${buffer.toString('base64')}`;
+              }
             }
+            productStmt.free();
+          } catch (e) {
+            console.error('Error loading product image for email:', e);
           }
-          productStmt.free();
-        } catch (e) {
-          console.error('Error loading product image for email:', e);
+        }
+        return item;
+      });
+
+      // Send email asynchronously (don't wait for it)
+      sendInvoiceEmail(saleId, {
+        invoiceNo: normalizedInvoiceNo,
+        saleDate: saleDate || new Date().toISOString().slice(0, 10),
+        customerName,
+        customerPhone,
+        paymentMethod,
+        discount: discountAmount
+      }, enrichedItems).catch(err => {
+        console.error('Failed to send invoice email:', err);
+      });
+
+      // Send whatsapp asynchronously
+      sendInvoiceWhatsapp(saleId, {
+        invoiceNo: normalizedInvoiceNo,
+        saleDate: saleDate || new Date().toISOString().slice(0, 10),
+        customerName,
+        customerPhone,
+        paymentMethod,
+        discount: discountAmount
+      }, enrichedItems).catch(err => {
+        console.error('Failed to send invoice whatsapp:', err);
+      });
+
+      return { success: true, saleId, invoiceNo: normalizedInvoiceNo };
+    } catch (error) {
+      console.error('Error saving sale:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('delete-sale', async (event, payload) => {
+    try {
+      const saleId = payload?.id;
+      if (!saleId) {
+        return { success: false, error: 'Missing sale ID' };
+      }
+
+      const saleStmt = db.prepare('SELECT id, TRIM(COALESCE(invoice_no, \"\")) AS invoice_no FROM sales WHERE id = ? LIMIT 1');
+      saleStmt.bind([saleId]);
+      let sale = null;
+      if (saleStmt.step()) {
+        sale = saleStmt.getAsObject();
+      }
+      saleStmt.free();
+
+      if (!sale) {
+        return { success: false, error: 'Sale not found' };
+      }
+
+      const normalizedInvoiceNo = String(sale.invoice_no || '').trim();
+
+      // Safety: if this invoice already has a posted return and this is the only sale row
+      // for that invoice number, prevent deletion to avoid stock/report mismatches.
+      if (normalizedInvoiceNo) {
+        const countSalesStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
+        countSalesStmt.bind([normalizedInvoiceNo]);
+        let sameInvoiceSalesCount = 0;
+        if (countSalesStmt.step()) {
+          sameInvoiceSalesCount = parseInt(countSalesStmt.getAsObject().cnt || 0);
+        }
+        countSalesStmt.free();
+
+        const countReturnsStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales_returns WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
+        countReturnsStmt.bind([normalizedInvoiceNo]);
+        let linkedReturnsCount = 0;
+        if (countReturnsStmt.step()) {
+          linkedReturnsCount = parseInt(countReturnsStmt.getAsObject().cnt || 0);
+        }
+        countReturnsStmt.free();
+
+        if (linkedReturnsCount > 0 && sameInvoiceSalesCount <= 1) {
+          return {
+            success: false,
+            error: `Cannot delete invoice ${normalizedInvoiceNo} because sales return records exist. Delete linked return entries first.`
+          };
         }
       }
-      return item;
-    });
 
-    // Send email asynchronously (don't wait for it)
-    sendInvoiceEmail(saleId, {
-      invoiceNo: normalizedInvoiceNo,
-      saleDate: saleDate || new Date().toISOString().slice(0, 10),
-      customerName,
-      customerPhone,
-      paymentMethod,
-      discount: discountAmount
-    }, enrichedItems).catch(err => {
-      console.error('Failed to send invoice email:', err);
-    });
+      db.run('DELETE FROM sale_items WHERE sale_id = ?', [saleId]);
+      db.run('DELETE FROM sales WHERE id = ?', [saleId]);
+      saveDatabase();
 
-    // Send whatsapp asynchronously
-    sendInvoiceWhatsapp(saleId, {
-      invoiceNo: normalizedInvoiceNo,
-      saleDate: saleDate || new Date().toISOString().slice(0, 10),
-      customerName,
-      customerPhone,
-      paymentMethod,
-      discount: discountAmount
-    }, enrichedItems).catch(err => {
-      console.error('Failed to send invoice whatsapp:', err);
-    });
-
-    return { success: true, saleId, invoiceNo: normalizedInvoiceNo };
-  } catch (error) {
-    console.error('Error saving sale:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle('delete-sale', async (event, payload) => {
-  try {
-    const saleId = payload?.id;
-    if (!saleId) {
-      return { success: false, error: 'Missing sale ID' };
+      return {
+        success: true,
+        saleId,
+        invoiceNo: normalizedInvoiceNo
+      };
+    } catch (error) {
+      console.error('Error deleting sale:', error);
+      return { success: false, error: error.message };
     }
+  });
 
-    const saleStmt = db.prepare('SELECT id, TRIM(COALESCE(invoice_no, \"\")) AS invoice_no FROM sales WHERE id = ? LIMIT 1');
-    saleStmt.bind([saleId]);
-    let sale = null;
-    if (saleStmt.step()) {
-      sale = saleStmt.getAsObject();
+  // Sales list handlers
+  ipcMain.handle('get-all-sales', async () => {
+    try {
+      const result = db.exec(`
+      SELECT s.*, 
+        COALESCE(u.username, s.created_by_name, CASE WHEN s.web_order_number IS NOT NULL OR s.notes LIKE '%Online%' THEN (s.customer_name || ' Online') ELSE NULL END) AS created_by 
+      FROM sales s 
+      LEFT JOIN users u ON s.user_id = u.id 
+      ORDER BY s.sale_date DESC, s.id DESC
+    `);
+      if (result.length === 0) return [];
+      const cols = result[0].columns;
+      return result[0].values.map(v => {
+        const row = {}; cols.forEach((c, i) => row[c] = v[i]); return row;
+      });
+    } catch (e) {
+      console.error('Error fetching sales:', e);
+      return [];
     }
-    saleStmt.free();
+  });
 
-    if (!sale) {
-      return { success: false, error: 'Sale not found' };
-    }
-
-    const normalizedInvoiceNo = String(sale.invoice_no || '').trim();
-
-    // Safety: if this invoice already has a posted return and this is the only sale row
-    // for that invoice number, prevent deletion to avoid stock/report mismatches.
-    if (normalizedInvoiceNo) {
-      const countSalesStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
-      countSalesStmt.bind([normalizedInvoiceNo]);
-      let sameInvoiceSalesCount = 0;
-      if (countSalesStmt.step()) {
-        sameInvoiceSalesCount = parseInt(countSalesStmt.getAsObject().cnt || 0);
-      }
-      countSalesStmt.free();
-
-      const countReturnsStmt = db.prepare('SELECT COUNT(*) AS cnt FROM sales_returns WHERE TRIM(COALESCE(invoice_no, \"\")) = ?');
-      countReturnsStmt.bind([normalizedInvoiceNo]);
-      let linkedReturnsCount = 0;
-      if (countReturnsStmt.step()) {
-        linkedReturnsCount = parseInt(countReturnsStmt.getAsObject().cnt || 0);
-      }
-      countReturnsStmt.free();
-
-      if (linkedReturnsCount > 0 && sameInvoiceSalesCount <= 1) {
-        return {
-          success: false,
-          error: `Cannot delete invoice ${normalizedInvoiceNo} because sales return records exist. Delete linked return entries first.`
-        };
-      }
-    }
-
-    db.run('DELETE FROM sale_items WHERE sale_id = ?', [saleId]);
-    db.run('DELETE FROM sales WHERE id = ?', [saleId]);
-    saveDatabase();
-
-    return {
-      success: true,
-      saleId,
-      invoiceNo: normalizedInvoiceNo
-    };
-  } catch (error) {
-    console.error('Error deleting sale:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// Sales list handlers
-ipcMain.handle('get-all-sales', async () => {
-  try {
-    const result = db.exec('SELECT s.*, u.username AS created_by FROM sales s LEFT JOIN users u ON s.user_id = u.id ORDER BY s.sale_date DESC, s.id DESC');
-    if (result.length === 0) return [];
-    const cols = result[0].columns;
-    return result[0].values.map(v => {
-      const row = {}; cols.forEach((c, i) => row[c] = v[i]); return row;
-    });
-  } catch (e) {
-    console.error('Error fetching sales:', e);
-    return [];
-  }
-});
-
-ipcMain.handle('get-sale-items', async (event, saleId) => {
-  try {
-    const stmt = db.prepare(`
+  ipcMain.handle('get-sale-items', async (event, saleId) => {
+    try {
+      const stmt = db.prepare(`
       SELECT 
         si.*,
-        p.photo_path,
+        COALESCE(pv.photo_path, p.photo_path, si.photo_path) as photo_path,
+        p.category as current_category,
         p.id as current_product_id,
         p.sizing as current_size,
         p.description as current_description,
@@ -3571,524 +4130,521 @@ ipcMain.handle('get-sale-items', async (event, saleId) => {
         ) as current_stock
       FROM sale_items si 
       LEFT JOIN products p ON si.product_id = p.id
-      LEFT JOIN product_variants pv ON pv.product_id = p.id AND pv.item_code = si.item_code
+      LEFT JOIN product_variants pv ON pv.item_code = si.item_code
       WHERE si.sale_id = $id 
       ORDER BY si.id
     `);
-    const out = [];
-    stmt.bind({ $id: saleId });
-    while (stmt.step()) {
-      const item = stmt.getAsObject();
+      const out = [];
+      stmt.bind({ $id: saleId });
+      while (stmt.step()) {
+        const item = stmt.getAsObject();
 
-      // Handle item image
-      if (item.photo_path && fs.existsSync(item.photo_path)) {
-        try {
-          const buffer = fs.readFileSync(item.photo_path);
-          item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
-        } catch (e) {
-          console.error('Error reading sale item photo', e);
+        // Handle item image (variant photo prioritized, then product photo, web order image, or catalog fallback)
+        item.image = resolveProductPhoto(
+          item.photo_path,
+          item.item_description || item.current_description,
+          item.current_category
+        );
+
+        // Check if this is a placeholder N item
+        const isPlaceholderN = item.item_code.toUpperCase() === 'N';
+
+        // Merge current product details if available and not placeholder
+        if (!isPlaceholderN && item.current_product_id) {
+          item.product_id = item.current_product_id;
+          item.size = item.current_size;
+          item.available_stock = item.current_stock;
+          item.product_purchase_rate = item.current_purchase_rate;
+          item.current_description_formatted = item.current_variant_name ||
+            `${item.current_size} +${item.current_description} ${item.current_label} `;
         }
+
+        item.isPlaceholderN = isPlaceholderN;
+
+        out.push(item);
+      }
+      stmt.free();
+      return out;
+    } catch (e) {
+      console.error('Error fetching sale items:', e);
+      return [];
+    }
+  });
+
+  ipcMain.handle('update-sale', async (event, saleData) => {
+    try {
+      const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges } = saleData;
+
+      if (!id) return { success: false, error: 'Missing sale ID' };
+      if (!Array.isArray(items) || items.length === 0) {
+        return { success: false, error: 'No items to save' };
       }
 
-      // Check if this is a placeholder N item
-      const isPlaceholderN = item.item_code.toUpperCase() === 'N';
+      const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
+      const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
+      const discountAmount = parseFloat(discount) || 0;
+      const miscAmount = parseFloat(miscCharges) || 0;
 
-      // Merge current product details if available and not placeholder
-      if (!isPlaceholderN && item.current_product_id) {
-        item.product_id = item.current_product_id;
-        item.size = item.current_size;
-        item.available_stock = item.current_stock;
-        item.product_purchase_rate = item.current_purchase_rate;
-        item.current_description_formatted = item.current_variant_name ||
-          `${item.current_size} +${item.current_description} ${item.current_label} `;
-      }
-
-      item.isPlaceholderN = isPlaceholderN;
-
-      out.push(item);
-    }
-    stmt.free();
-    return out;
-  } catch (e) {
-    console.error('Error fetching sale items:', e);
-    return [];
-  }
-});
-
-ipcMain.handle('update-sale', async (event, saleData) => {
-  try {
-    const { id, saleDate, invoiceNo, customerName, customerPhone, items, notes, paymentMethod, discount, miscCharges } = saleData;
-
-    if (!id) return { success: false, error: 'Missing sale ID' };
-    if (!Array.isArray(items) || items.length === 0) {
-      return { success: false, error: 'No items to save' };
-    }
-
-    const totalAmount = items.reduce((sum, i) => sum + (i.quantity * i.sale_rate), 0);
-    const totalQuantity = items.reduce((sum, i) => sum + (parseInt(i.quantity) || 0), 0);
-    const discountAmount = parseFloat(discount) || 0;
-    const miscAmount = parseFloat(miscCharges) || 0;
-
-    // Update sale record
-    db.run(`
+      // Update sale record
+      db.run(`
       UPDATE sales 
       SET sale_date = ?, invoice_no = ?, customer_name = ?, customer_phone = ?, total_amount = ?, total_quantity = ?, payment_method = ?, notes = ?, discount = ?, misc_charges = ?, updated_at = datetime('now', 'localtime')
       WHERE id = ?
       `, [saleDate, invoiceNo, customerName, customerPhone || '', totalAmount, totalQuantity, paymentMethod, notes || '', discountAmount, miscAmount, id]);
 
-    // Delete existing items
-    db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
+      // Delete existing items
+      db.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
 
-    // Re-insert items
-    const insertItem = db.prepare(`
+      // Re-insert items
+      const insertItem = db.prepare(`
       INSERT INTO sale_items(sale_id, product_id, item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit)
     VALUES($sale_id, $product_id, $item_code, $desc, $qty, $sale_rate, $purchase_rate, $amount, $profit)
     `);
 
-    for (const it of items) {
-      const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
-      const qty = parseInt(it.quantity) || 0;
-      const rate = Math.round(parseFloat(it.sale_rate) || 0);
-      const amount = qty * rate;
-      const profit = qty * (rate - purchaseRate);
-      insertItem.run({
-        $sale_id: id,
-        $product_id: it.product_id || null,
-        $item_code: it.item_code,
-        $desc: it.item_description || it.variant_name || '',
-        $qty: qty,
-        $sale_rate: rate,
-        $purchase_rate: purchaseRate,
-        $amount: amount,
-        $profit: profit
-      });
-    }
-    insertItem.free();
-
-    saveDatabase();
-
-    // Send updated invoice email if enabled
-    // Enrich items with images for PDF
-    const enrichedItems = items.map(it => {
-      const item = { ...it };
-      if (it.product_id) {
-        try {
-          const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
-          productStmt.bind([it.product_id]);
-          if (productStmt.step()) {
-            const product = productStmt.getAsObject();
-            if (product.photo_path && fs.existsSync(product.photo_path)) {
-              const buffer = fs.readFileSync(product.photo_path);
-              item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
-            }
-          }
-          productStmt.free();
-        } catch (e) {
-          console.error('Error loading product image for email:', e);
-        }
+      for (const it of items) {
+        const purchaseRate = Math.round(parseFloat(it.purchase_rate || it.product_purchase_rate || 0));
+        const qty = parseInt(it.quantity) || 0;
+        const rate = Math.round(parseFloat(it.sale_rate) || 0);
+        const amount = qty * rate;
+        const profit = qty * (rate - purchaseRate);
+        insertItem.run({
+          $sale_id: id,
+          $product_id: it.product_id || null,
+          $item_code: it.item_code,
+          $desc: it.item_description || it.variant_name || '',
+          $qty: qty,
+          $sale_rate: rate,
+          $purchase_rate: purchaseRate,
+          $amount: amount,
+          $profit: profit
+        });
       }
-      return item;
-    });
+      insertItem.free();
 
-    // Send email asynchronously (don't wait for it)
-    sendInvoiceEmail(id, {
-      invoiceNo,
-      saleDate,
-      customerName,
-      customerPhone,
-      paymentMethod,
-      discount: discountAmount
-    }, enrichedItems).catch(err => {
-      console.error('Failed to send updated invoice email:', err);
-    });
+      saveDatabase();
 
-    // Send updated invoice whatsapp
-    sendInvoiceWhatsapp(id, {
-      invoiceNo,
-      saleDate,
-      customerName,
-      customerPhone,
-      paymentMethod,
-      discount: discountAmount
-    }, enrichedItems).catch(err => {
-      console.error('Failed to send updated invoice whatsapp:', err);
-    });
-
-    return { success: true };
-  } catch (error) {
-    console.error('Error updating sale:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// ==================== PAYMENT ACCOUNTS HANDLERS ====================
-// Stored in the server's electron-store so all PCs share the same saved
-// JazzCash/EasyPaisa account numbers and per-method defaults.
-
-ipcMain.handle('get-payment-accounts', async () => {
-  return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
-});
-
-ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {
-  store.set('paymentAccounts', { savedAccounts, defaultAccounts });
-  return { success: true };
-});
-
-// ==================== RECEIPT SETTINGS HANDLERS ====================
-// Stored in the server's electron-store so both PCs print receipts with
-// the same business name / address / phone / footer.
-
-ipcMain.handle('get-receipt-settings', async () => {
-  try {
-    const settings = store.get('receiptSettings');
-    return settings || {
-      businessName: 'AL-TOUHEED GARMENTS',
-      address: 'Your Address Here',
-      phone: 'Contact: 03XX-XXXXXXX',
-      footerText: 'Visit Again!'
-    };
-  } catch (error) {
-    console.error('Error getting receipt settings:', error);
-    return null;
-  }
-});
-
-ipcMain.handle('save-receipt-settings', async (event, settings) => {
-  try {
-    store.set('receiptSettings', settings);
-    return { success: true };
-  } catch (error) {
-    console.error('Error saving receipt settings:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// ==================== EMAIL SETTINGS HANDLERS ====================
-
-ipcMain.handle('get-email-settings', async () => {
-  try {
-    const settings = store.get('emailSettings');
-    return settings || {
-      enabled: false,
-      smtpHost: 'smtp.gmail.com',
-      smtpPort: '587',
-      smtpSecure: false,
-      smtpUser: '',
-      smtpPass: '',
-      recipientEmail: '',
-      senderName: 'Al-Touheed Garments'
-    };
-  } catch (error) {
-    console.error('Error getting email settings:', error);
-    return null;
-  }
-});
-
-ipcMain.handle('save-email-settings', async (event, settings) => {
-  try {
-    store.set('emailSettings', settings);
-    return { success: true };
-  } catch (error) {
-    console.error('Error saving email settings:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle('test-email', async (event, settings) => {
-  try {
-    const transporter = nodemailer.createTransport({
-      host: settings.smtpHost,
-      port: parseInt(settings.smtpPort),
-      secure: settings.smtpSecure,
-      auth: {
-        user: settings.smtpUser,
-        pass: settings.smtpPass
-      }
-    });
-
-    await transporter.sendMail({
-      from: `"${settings.senderName}" < ${settings.smtpUser}> `,
-      to: settings.recipientEmail || settings.smtpUser,
-      subject: 'Test Email - Al-Touheed Garments',
-      text: 'This is a test email from Al-Touheed Garments billing system.',
-      html: '<p>This is a <b>test email</b> from Al-Touheed Garments billing system.</p><p>Your email settings are working correctly!</p>'
-    });
-
-    return { success: true };
-  } catch (error) {
-    console.error('Error sending test email:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// ==================== WHATSAPP SETTINGS HANDLERS ====================
-
-ipcMain.handle('get-whatsapp-settings', async () => {
-  try {
-    const settings = store.get('whatsappSettings');
-    return settings || {
-      enabled: false,
-      phoneNumberId: '',
-      accessToken: '',
-      alwaysSendTo: ''
-    };
-  } catch (error) {
-    console.error('Error getting whatsapp settings:', error);
-    return null;
-  }
-});
-
-ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
-  try {
-    store.set('whatsappSettings', settings);
-    return { success: true };
-  } catch (error) {
-    console.error('Error saving whatsapp settings:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
-  try {
-    if (settings.mode === 'web') {
-      return { success: true };
-    }
-
-    console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
-    const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
-      headers: {
-        'Authorization': `Bearer ${settings.accessToken}`
-      }
-    });
-
-    if (!res.ok) {
-      const errorText = await res.text();
-      let parsed;
-      try { parsed = JSON.parse(errorText); } catch (e) { parsed = { error: { message: errorText } }; }
-
-      const errMsg = parsed.error?.message || errorText;
-      const errCode = parsed.error?.code;
-
-      if (errCode === 190) {
-        throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
-      } else if (errCode === 100) {
-        throw new Error('Invalid Phone Number ID. Please ensure you are using the ID from the "WhatsApp Setup" page.');
-      }
-      throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
-    }
-
-    const data = await res.json();
-    return { success: true, phone: data.display_phone_number };
-  } catch (error) {
-    console.error('[WHATSAPP] Connection test failed:', error.message);
-    return { success: false, error: error.message };
-  }
-});
-
-// ==================== PDF GENERATION & EMAIL/WHATSAPP SENDING ====================
-
-async function generateInvoicePDF(saleId, saleData, items) {
-  return new Promise((resolve, reject) => {
-    try {
-      const doc = new PDFDocument({ size: 'A4', margin: 50 });
-      const chunks = [];
-
-      doc.on('data', chunk => chunks.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
-
-      // Header
-      doc.fontSize(24).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
-      doc.fontSize(12).font('Helvetica-Bold').text('Invoice', { align: 'center' });
-      doc.moveDown();
-
-      // Invoice Details
-      doc.fontSize(12);
-      doc.font('Helvetica-Bold').text('Invoice #:', 50, 120);
-      doc.font('Helvetica').text(`${saleData.invoiceNo} `, 120, 120);
-      
-      // Fetch the actual save time from database to avoid timezone issues
-      let displayDate = saleData.saleDate;
-      if (saleId) {
-        try {
-          const timeStmt = db.prepare('SELECT created_at FROM sales WHERE id = ?');
-          timeStmt.bind([saleId]);
-          if (timeStmt.step()) {
-            displayDate = timeStmt.getAsObject().created_at;
-          }
-          timeStmt.free();
-        } catch (e) {
-          console.error('Failed to fetch sale time:', e);
-        }
-      }
-
-      // Format date/time
-      const formattedDate = new Date(displayDate.replace(' ', 'T')).toLocaleString('en-GB', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true
-      }).toUpperCase();
-
-      doc.font('Helvetica-Bold').text('Date:', 50, 140);
-      doc.font('Helvetica').text(formattedDate, 120, 140);
-
-      if (saleData.customerName) {
-        doc.font('Helvetica-Bold').text('Customer:', 50, 160);
-        doc.font('Helvetica').text(saleData.customerName, 120, 160);
-        if (saleData.customerPhone) {
-          doc.font('Helvetica-Bold').text('Phone:', 50, 180);
-          doc.font('Helvetica').text(saleData.customerPhone, 120, 180);
-        }
-      }
-
-      // Items Table Header
-      const tableTop = saleData.customerName ? 220 : 180;
-      doc.moveDown();
-      doc.fontSize(12).font('Helvetica-Bold');
-
-      const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
-      const lineY = tableTop - 5;
-
-      doc.text('#', colX.no, tableTop);
-      doc.text('Code', colX.code, tableTop);
-      doc.text('Description', colX.desc, tableTop);
-      doc.text('Qty', colX.qty, tableTop);
-      doc.text('Rate', colX.rate, tableTop);
-      doc.text('Total', colX.total, tableTop);
-
-      doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
-
-      // Items
-      doc.font('Helvetica').fontSize(11);
-      let yPos = tableTop + 25;
-      const lineHeight = 20;
-
-      items.forEach((item, index) => {
-        // Check if we need a new page
-        if (yPos > 700) {
-          doc.addPage();
-          yPos = 50;
-          doc.fontSize(11).font('Helvetica');
-        }
-
-        const total = (item.quantity || 0) * (item.sale_rate || 0);
-
-        doc.text(`${index + 1} `, colX.no, yPos, { width: 25 });
-        doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
-        doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
-        doc.text(`${item.quantity} `, colX.qty, yPos, { width: 55 });
-        doc.text(`${item.sale_rate} `, colX.rate, yPos, { width: 65 });
-        doc.text(`${total.toFixed(0)} `, colX.total, yPos, { width: 65 });
-
-        yPos += lineHeight;
-
-        // Add image if available
-        if (item.image && item.image.startsWith('data:image')) {
+      // Send updated invoice email if enabled
+      // Enrich items with images for PDF
+      const enrichedItems = items.map(it => {
+        const item = { ...it };
+        if (it.product_id) {
           try {
-            // Extract base64 data
-            const base64Data = item.image.split(',')[1];
-            const imgBuffer = Buffer.from(base64Data, 'base64');
-
-            // Check if we need a new page for image
-            if (yPos > 650) {
-              doc.addPage();
-              yPos = 50;
-              doc.fontSize(11).font('Helvetica');
+            const productStmt = db.prepare('SELECT photo_path FROM products WHERE id = ?');
+            productStmt.bind([it.product_id]);
+            if (productStmt.step()) {
+              const product = productStmt.getAsObject();
+              if (product.photo_path && fs.existsSync(product.photo_path)) {
+                const buffer = fs.readFileSync(product.photo_path);
+                item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
+              }
             }
-
-            doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
-            yPos += 90;
-          } catch (imgError) {
-            console.error('Error adding image to PDF:', imgError);
+            productStmt.free();
+          } catch (e) {
+            console.error('Error loading product image for email:', e);
           }
         }
+        return item;
       });
 
-      // Totals Section
-      yPos += 20;
-      if (yPos > 680) {
-        doc.addPage();
-        yPos = 50;
-      }
+      // Send email asynchronously (don't wait for it)
+      sendInvoiceEmail(id, {
+        invoiceNo,
+        saleDate,
+        customerName,
+        customerPhone,
+        paymentMethod,
+        discount: discountAmount
+      }, enrichedItems).catch(err => {
+        console.error('Failed to send updated invoice email:', err);
+      });
 
-      doc.moveTo(350, yPos).lineTo(550, yPos).stroke();
-      yPos += 10;
+      // Send updated invoice whatsapp
+      sendInvoiceWhatsapp(id, {
+        invoiceNo,
+        saleDate,
+        customerName,
+        customerPhone,
+        paymentMethod,
+        discount: discountAmount
+      }, enrichedItems).catch(err => {
+        console.error('Failed to send updated invoice whatsapp:', err);
+      });
 
-      const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0);
-      const discount = parseFloat(saleData.discount) || 0;
-      const grandTotal = subtotal - discount;
-
-      doc.fontSize(12).font('Helvetica-Bold');
-      doc.text('Subtotal:', 350, yPos);
-      doc.font('Helvetica').text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
-
-      if (discount > 0) {
-        yPos += 20;
-        doc.font('Helvetica-Bold').text('Discount:', 350, yPos);
-        doc.font('Helvetica').text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
-      }
-
-      yPos += 20;
-      doc.fontSize(14).font('Helvetica-Bold');
-      doc.text('Grand Total:', 350, yPos);
-      doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
-
-      if (saleData.paymentMethod) {
-        yPos += 25;
-        doc.fontSize(11).font('Helvetica-Bold');
-        doc.text('Payment:', 350, yPos);
-        doc.font('Helvetica').text(saleData.paymentMethod, 450, yPos);
-      }
-
-      // Footer
-      doc.fontSize(10).font('Helvetica-Oblique');
-      doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
-
-      doc.end();
+      return { success: true };
     } catch (error) {
-      reject(error);
+      console.error('Error updating sale:', error);
+      return { success: false, error: error.message };
     }
   });
-}
 
-async function sendInvoiceEmail(saleId, saleData, items) {
-  try {
-    const settings = store.get('emailSettings');
+  // ==================== PAYMENT ACCOUNTS HANDLERS ====================
+  // Stored in the server's electron-store so all PCs share the same saved
+  // JazzCash/EasyPaisa account numbers and per-method defaults.
 
-    if (!settings || !settings.enabled) {
-      console.log('Email sending is disabled');
-      return { success: false, reason: 'disabled' };
+  ipcMain.handle('get-payment-accounts', async () => {
+    return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
+  });
+
+  ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {
+    store.set('paymentAccounts', { savedAccounts, defaultAccounts });
+    return { success: true };
+  });
+
+  // ==================== RECEIPT SETTINGS HANDLERS ====================
+  // Stored in the server's electron-store so both PCs print receipts with
+  // the same business name / address / phone / footer.
+
+  ipcMain.handle('get-receipt-settings', async () => {
+    try {
+      const settings = store.get('receiptSettings');
+      return settings || {
+        businessName: 'AL-TOUHEED GARMENTS',
+        address: 'Your Address Here',
+        phone: 'Contact: 03XX-XXXXXXX',
+        footerText: 'Visit Again!'
+      };
+    } catch (error) {
+      console.error('Error getting receipt settings:', error);
+      return null;
     }
+  });
 
-    if (!settings.recipientEmail) {
-      console.log('No recipient email configured');
-      return { success: false, reason: 'no-recipient' };
+  ipcMain.handle('save-receipt-settings', async (event, settings) => {
+    try {
+      store.set('receiptSettings', settings);
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving receipt settings:', error);
+      return { success: false, error: error.message };
     }
+  });
 
-    // Generate PDF
-    const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+  // ==================== EMAIL SETTINGS HANDLERS ====================
 
-    // Create transporter
-    const transporter = nodemailer.createTransport({
-      host: settings.smtpHost,
-      port: parseInt(settings.smtpPort),
-      secure: settings.smtpSecure,
-      auth: {
-        user: settings.smtpUser,
-        pass: settings.smtpPass
+  ipcMain.handle('get-email-settings', async () => {
+    try {
+      const settings = store.get('emailSettings');
+      return settings || {
+        enabled: false,
+        smtpHost: 'smtp.gmail.com',
+        smtpPort: '587',
+        smtpSecure: false,
+        smtpUser: '',
+        smtpPass: '',
+        recipientEmail: '',
+        senderName: 'Al-Touheed Garments'
+      };
+    } catch (error) {
+      console.error('Error getting email settings:', error);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-email-settings', async (event, settings) => {
+    try {
+      store.set('emailSettings', settings);
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving email settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-email', async (event, settings) => {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: settings.smtpHost,
+        port: parseInt(settings.smtpPort),
+        secure: settings.smtpSecure,
+        auth: {
+          user: settings.smtpUser,
+          pass: settings.smtpPass
+        }
+      });
+
+      await transporter.sendMail({
+        from: `"${settings.senderName}" < ${settings.smtpUser}> `,
+        to: settings.recipientEmail || settings.smtpUser,
+        subject: 'Test Email - Al-Touheed Garments',
+        text: 'This is a test email from Al-Touheed Garments billing system.',
+        html: '<p>This is a <b>test email</b> from Al-Touheed Garments billing system.</p><p>Your email settings are working correctly!</p>'
+      });
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending test email:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // ==================== WHATSAPP SETTINGS HANDLERS ====================
+
+  ipcMain.handle('get-whatsapp-settings', async () => {
+    try {
+      const settings = store.get('whatsappSettings');
+      return settings || {
+        enabled: false,
+        phoneNumberId: '',
+        accessToken: '',
+        alwaysSendTo: ''
+      };
+    } catch (error) {
+      console.error('Error getting whatsapp settings:', error);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
+    try {
+      store.set('whatsappSettings', settings);
+      return { success: true };
+    } catch (error) {
+      console.error('Error saving whatsapp settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
+    try {
+      if (settings.mode === 'web') {
+        return { success: true };
+      }
+
+      console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
+      const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`
+        }
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        let parsed;
+        try { parsed = JSON.parse(errorText); } catch (e) { parsed = { error: { message: errorText } }; }
+
+        const errMsg = parsed.error?.message || errorText;
+        const errCode = parsed.error?.code;
+
+        if (errCode === 190) {
+          throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
+        } else if (errCode === 100) {
+          throw new Error('Invalid Phone Number ID. Please ensure you are using the ID from the "WhatsApp Setup" page.');
+        }
+        throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
+      }
+
+      const data = await res.json();
+      return { success: true, phone: data.display_phone_number };
+    } catch (error) {
+      console.error('[WHATSAPP] Connection test failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // ==================== PDF GENERATION & EMAIL/WHATSAPP SENDING ====================
+
+  async function generateInvoicePDF(saleId, saleData, items) {
+    return new Promise((resolve, reject) => {
+      try {
+        const doc = new PDFDocument({ size: 'A4', margin: 50 });
+        const chunks = [];
+
+        doc.on('data', chunk => chunks.push(chunk));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        // Header
+        doc.fontSize(24).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
+        doc.fontSize(12).font('Helvetica-Bold').text('Invoice', { align: 'center' });
+        doc.moveDown();
+
+        // Invoice Details
+        doc.fontSize(12);
+        doc.font('Helvetica-Bold').text('Invoice #:', 50, 120);
+        doc.font('Helvetica').text(`${saleData.invoiceNo} `, 120, 120);
+
+        // Fetch the actual save time from database to avoid timezone issues
+        let displayDate = saleData.saleDate;
+        if (saleId) {
+          try {
+            const timeStmt = db.prepare('SELECT created_at FROM sales WHERE id = ?');
+            timeStmt.bind([saleId]);
+            if (timeStmt.step()) {
+              displayDate = timeStmt.getAsObject().created_at;
+            }
+            timeStmt.free();
+          } catch (e) {
+            console.error('Failed to fetch sale time:', e);
+          }
+        }
+
+        // Format date/time
+        const formattedDate = new Date(displayDate.replace(' ', 'T')).toLocaleString('en-GB', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        }).toUpperCase();
+
+        doc.font('Helvetica-Bold').text('Date:', 50, 140);
+        doc.font('Helvetica').text(formattedDate, 120, 140);
+
+        if (saleData.customerName) {
+          doc.font('Helvetica-Bold').text('Customer:', 50, 160);
+          doc.font('Helvetica').text(saleData.customerName, 120, 160);
+          if (saleData.customerPhone) {
+            doc.font('Helvetica-Bold').text('Phone:', 50, 180);
+            doc.font('Helvetica').text(saleData.customerPhone, 120, 180);
+          }
+        }
+
+        // Items Table Header
+        const tableTop = saleData.customerName ? 220 : 180;
+        doc.moveDown();
+        doc.fontSize(12).font('Helvetica-Bold');
+
+        const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
+        const lineY = tableTop - 5;
+
+        doc.text('#', colX.no, tableTop);
+        doc.text('Code', colX.code, tableTop);
+        doc.text('Description', colX.desc, tableTop);
+        doc.text('Qty', colX.qty, tableTop);
+        doc.text('Rate', colX.rate, tableTop);
+        doc.text('Total', colX.total, tableTop);
+
+        doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
+
+        // Items
+        doc.font('Helvetica').fontSize(11);
+        let yPos = tableTop + 25;
+        const lineHeight = 20;
+
+        items.forEach((item, index) => {
+          // Check if we need a new page
+          if (yPos > 700) {
+            doc.addPage();
+            yPos = 50;
+            doc.fontSize(11).font('Helvetica');
+          }
+
+          const total = (item.quantity || 0) * (item.sale_rate || 0);
+
+          doc.text(`${index + 1} `, colX.no, yPos, { width: 25 });
+          doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
+          doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
+          doc.text(`${item.quantity} `, colX.qty, yPos, { width: 55 });
+          doc.text(`${item.sale_rate} `, colX.rate, yPos, { width: 65 });
+          doc.text(`${total.toFixed(0)} `, colX.total, yPos, { width: 65 });
+
+          yPos += lineHeight;
+
+          // Add image if available
+          if (item.image && item.image.startsWith('data:image')) {
+            try {
+              // Extract base64 data
+              const base64Data = item.image.split(',')[1];
+              const imgBuffer = Buffer.from(base64Data, 'base64');
+
+              // Check if we need a new page for image
+              if (yPos > 650) {
+                doc.addPage();
+                yPos = 50;
+                doc.fontSize(11).font('Helvetica');
+              }
+
+              doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
+              yPos += 90;
+            } catch (imgError) {
+              console.error('Error adding image to PDF:', imgError);
+            }
+          }
+        });
+
+        // Totals Section
+        yPos += 20;
+        if (yPos > 680) {
+          doc.addPage();
+          yPos = 50;
+        }
+
+        doc.moveTo(350, yPos).lineTo(550, yPos).stroke();
+        yPos += 10;
+
+        const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0);
+        const discount = parseFloat(saleData.discount) || 0;
+        const grandTotal = subtotal - discount;
+
+        doc.fontSize(12).font('Helvetica-Bold');
+        doc.text('Subtotal:', 350, yPos);
+        doc.font('Helvetica').text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+
+        if (discount > 0) {
+          yPos += 20;
+          doc.font('Helvetica-Bold').text('Discount:', 350, yPos);
+          doc.font('Helvetica').text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
+        }
+
+        yPos += 20;
+        doc.fontSize(14).font('Helvetica-Bold');
+        doc.text('Grand Total:', 350, yPos);
+        doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+
+        if (saleData.paymentMethod) {
+          yPos += 25;
+          doc.fontSize(11).font('Helvetica-Bold');
+          doc.text('Payment:', 350, yPos);
+          doc.font('Helvetica').text(saleData.paymentMethod, 450, yPos);
+        }
+
+        // Footer
+        doc.fontSize(10).font('Helvetica-Oblique');
+        doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
+
+        doc.end();
+      } catch (error) {
+        reject(error);
       }
     });
+  }
 
-    // Send email with PDF attachment
-    await transporter.sendMail({
-      from: `"${settings.senderName}" < ${settings.smtpUser}> `,
-      to: settings.recipientEmail,
-      subject: `Invoice #${saleData.invoiceNo} - Al - Touheed Garments`,
-      text: `Please find attached invoice #${saleData.invoiceNo} from Al - Touheed Garments.`,
-      html: `
+  async function sendInvoiceEmail(saleId, saleData, items) {
+    try {
+      const settings = store.get('emailSettings');
+
+      if (!settings || !settings.enabled) {
+        console.log('Email sending is disabled');
+        return { success: false, reason: 'disabled' };
+      }
+
+      if (!settings.recipientEmail) {
+        console.log('No recipient email configured');
+        return { success: false, reason: 'no-recipient' };
+      }
+
+      // Generate PDF
+      const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+      // Create transporter
+      const transporter = nodemailer.createTransport({
+        host: settings.smtpHost,
+        port: parseInt(settings.smtpPort),
+        secure: settings.smtpSecure,
+        auth: {
+          user: settings.smtpUser,
+          pass: settings.smtpPass
+        }
+      });
+
+      // Send email with PDF attachment
+      await transporter.sendMail({
+        from: `"${settings.senderName}" < ${settings.smtpUser}> `,
+        to: settings.recipientEmail,
+        subject: `Invoice #${saleData.invoiceNo} - Al - Touheed Garments`,
+        text: `Please find attached invoice #${saleData.invoiceNo} from Al - Touheed Garments.`,
+        html: `
       < div style = "font-family: Arial, sans-serif; padding: 20px;" >
           <h2>Invoice #${saleData.invoiceNo}</h2>
           <p>Date: ${new Date(saleData.saleDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
@@ -4099,229 +4655,244 @@ async function sendInvoiceEmail(saleId, saleData, items) {
           <p style="color: #666; font-size: 12px;">Al-Touheed Garments</p>
         </div >
       `,
-      attachments: [
-        {
-          filename: `Invoice - ${saleData.invoiceNo}.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf'
-        }
-      ]
-    });
+        attachments: [
+          {
+            filename: `Invoice - ${saleData.invoiceNo}.pdf`,
+            content: pdfBuffer,
+            contentType: 'application/pdf'
+          }
+        ]
+      });
 
-    console.log(`Invoice email sent successfully for sale #${saleId}`);
-    return { success: true };
-  } catch (error) {
-    console.error('Error sending invoice email:', error);
-    return { success: false, error: error.message };
+      console.log(`Invoice email sent successfully for sale #${saleId}`);
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending invoice email:', error);
+      return { success: false, error: error.message };
+    }
   }
-}
 
-async function sendInvoiceWhatsapp(saleId, saleData, items) {
-  try {
-    const settings = store.get('whatsappSettings');
+  async function sendInvoiceWhatsapp(saleId, saleData, items) {
+    try {
+      const settings = store.get('whatsappSettings');
 
-    if (!settings || !settings.enabled) {
-      console.log('WhatsApp sending is disabled');
-      return { success: false, reason: 'disabled' };
-    }
+      if (!settings || !settings.enabled) {
+        console.log('WhatsApp sending is disabled');
+        return { success: false, reason: 'disabled' };
+      }
 
-    const recipient = settings.alwaysSendTo || saleData.customerPhone;
-    if (!recipient) {
-      console.log('No recipient phone number provided');
-      return { success: false, reason: 'no-phone' };
-    }
+      const recipient = settings.alwaysSendTo || saleData.customerPhone;
+      if (!recipient) {
+        console.log('No recipient phone number provided');
+        return { success: false, reason: 'no-phone' };
+      }
 
-    // --- MODE 1: WhatsApp Web (Direct Internal Engine) ---
-    if (settings.mode === 'web') {
-      console.log('[WHATSAPP-WEB] Sending via internal engine...');
-      
+      // --- MODE 1: WhatsApp Web (Direct Internal Engine) ---
+      if (settings.mode === 'web') {
+        console.log('[WHATSAPP-WEB] Sending via internal engine...');
+
+        // Generate PDF
+        const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+        // Call bridge directly
+        const result = await sendPDFDirect(
+          recipient,
+          pdfBuffer,
+          `Invoice-${saleData.invoiceNo}.pdf`,
+          `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`
+        );
+
+        if (result) {
+          console.log(`Invoice sent via WhatsApp Web for sale #${saleId}`);
+          return { success: true };
+        } else {
+          throw new Error('Failed to send via internal WhatsApp engine');
+        }
+      }
+
+      // --- MODE 2: WhatsApp Cloud API (Existing Meta implementation) ---
+      if (!settings.phoneNumberId || !settings.accessToken) {
+        console.log('WhatsApp API details missing');
+        return { success: false, reason: 'no-credentials' };
+      }
+
       // Generate PDF
       const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
 
-      // Call bridge directly
-      const result = await sendPDFDirect(
-        recipient,
-        pdfBuffer,
-        `Invoice-${saleData.invoiceNo}.pdf`,
-        `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`
-      );
-
-      if (result) {
-        console.log(`Invoice sent via WhatsApp Web for sale #${saleId}`);
-        return { success: true };
-      } else {
-        throw new Error('Failed to send via internal WhatsApp engine');
+      // Format phone for Meta API (No plus, no leading zero for Pak)
+      let phoneStr = recipient.replace(/[^0-9]/g, '');
+      if (phoneStr.startsWith('0')) {
+        phoneStr = '92' + phoneStr.substring(1);
       }
-    }
 
-    // --- MODE 2: WhatsApp Cloud API (Existing Meta implementation) ---
-    if (!settings.phoneNumberId || !settings.accessToken) {
-      console.log('WhatsApp API details missing');
-      return { success: false, reason: 'no-credentials' };
-    }
+      // 1. Upload Media Document
+      const formData = new FormData();
+      formData.append('messaging_product', 'whatsapp');
+      formData.append('file', pdfBuffer, {
+        filename: `Invoice-${saleData.invoiceNo}.pdf`,
+        contentType: 'application/pdf'
+      });
 
-    // Generate PDF
-    const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+      const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
+        method: 'POST',
+        body: formData,
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`
+        }
+      });
 
-    // Format phone for Meta API (No plus, no leading zero for Pak)
-    let phoneStr = recipient.replace(/[^0-9]/g, '');
-    if (phoneStr.startsWith('0')) {
-      phoneStr = '92' + phoneStr.substring(1);
-    }
-
-    // 1. Upload Media Document
-    const formData = new FormData();
-    formData.append('messaging_product', 'whatsapp');
-    formData.append('file', pdfBuffer, {
-      filename: `Invoice-${saleData.invoiceNo}.pdf`,
-      contentType: 'application/pdf'
-    });
-
-    const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
-      method: 'POST',
-      body: formData,
-      headers: {
-        'Authorization': `Bearer ${settings.accessToken}`
+      if (!uploadRes.ok) {
+        const respText = await uploadRes.text();
+        throw new Error(`Media upload error ${uploadRes.status}: ${respText}`);
       }
-    });
 
-    if (!uploadRes.ok) {
-      const respText = await uploadRes.text();
-      throw new Error(`Media upload error ${uploadRes.status}: ${respText}`);
-    }
+      const uploadData = await uploadRes.json();
+      const mediaId = uploadData.id;
 
-    const uploadData = await uploadRes.json();
-    const mediaId = uploadData.id;
+      // 2. Send Message Payload
+      const payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: phoneStr,
+        type: "document",
+        document: {
+          id: mediaId,
+          caption: `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
+          filename: `Invoice-${saleData.invoiceNo}.pdf`
+        }
+      };
 
-    // 2. Send Message Payload
-    const payload = {
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: phoneStr,
-      type: "document",
-      document: {
-        id: mediaId,
-        caption: `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
-        filename: `Invoice-${saleData.invoiceNo}.pdf`
+      const sendRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (!sendRes.ok) {
+        const respText = await sendRes.text();
+        throw new Error(`Message send error ${sendRes.status}: ${respText}`);
       }
-    };
 
-    const sendRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${settings.accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (!sendRes.ok) {
-      const respText = await sendRes.text();
-      throw new Error(`Message send error ${sendRes.status}: ${respText}`);
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending invoice whatsapp:', error);
+      return { success: false, error: error.message };
     }
-
-    return { success: true };
-  } catch (error) {
-    console.error('Error sending invoice whatsapp:', error);
-    return { success: false, error: error.message };
   }
-}
 
-// Note: Local WhatsApp Service Handlers moved to electron/whatsapp-bridge.js
+  // Note: Local WhatsApp Service Handlers moved to electron/whatsapp-bridge.js
 
+  // Helper to determine if a payment method is digital (non-cash)
+  const isDigitalPaymentMethod = (method) => {
+    if (!method) return false;
+    const m = String(method).toLowerCase();
+    return (
+      m.includes('jazzcash') ||
+      m.includes('easypais') ||
+      m.includes('raast') ||
+      m.includes('transfer') ||
+      m.includes('bank') ||
+      m.includes('online') ||
+      m.includes('card') ||
+      m.includes('stripe')
+    );
+  };
 
-// --- Reports Handlers ---
+  // --- Reports Handlers ---
 
-ipcMain.handle('get-daily-report', async (event, { startDate, endDate, startTime, endTime }) => {
-  try {
-    const start = startDate;
-    const end = endDate;
+  ipcMain.handle('get-daily-report', async (event, { startDate, endDate, startTime, endTime }) => {
+    try {
+      const start = startDate;
+      const end = endDate;
 
-    // Optional time-of-day filter. created_at is stored in LOCAL time
-    // (datetime('now','localtime')), so time(created_at) lines up with the
-    // times shown in the report. <input type="time"> gives "HH:MM"; pad to a
-    // full "HH:MM:SS" so the start/end minutes are fully inclusive.
-    const hasTimeFilter = !!(startTime || endTime);
-    const timeStart = startTime ? `${startTime}:00` : '00:00:00';
-    const timeEnd = endTime ? `${endTime}:59` : '23:59:59';
-    const timeClause = hasTimeFilter ? ' AND time(created_at) BETWEEN ? AND ?' : '';
+      // Optional time-of-day filter. created_at is stored in LOCAL time
+      // (datetime('now','localtime')), so time(created_at) lines up with the
+      // times shown in the report. <input type="time"> gives "HH:MM"; pad to a
+      // full "HH:MM:SS" so the start/end minutes are fully inclusive.
+      const hasTimeFilter = !!(startTime || endTime);
+      const timeStart = startTime ? `${startTime}:00` : '00:00:00';
+      const timeEnd = endTime ? `${endTime}:59` : '23:59:59';
+      const timeClause = hasTimeFilter ? ' AND time(created_at) BETWEEN ? AND ?' : '';
 
-    // Fetch all sales in range
-    const salesStmt = db.prepare(`
+      // Fetch all sales in range
+      const salesStmt = db.prepare(`
       SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount, misc_charges
       FROM sales
       WHERE date(sale_date) BETWEEN ? AND ?${timeClause}
       ORDER BY sale_date ASC, created_at ASC
     `);
-    salesStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
-    const sales = [];
-    while (salesStmt.step()) sales.push(salesStmt.getAsObject());
-    salesStmt.free();
+      salesStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
+      const sales = [];
+      while (salesStmt.step()) sales.push(salesStmt.getAsObject());
+      salesStmt.free();
 
-    // For each sale, fetch its items
-    const enrichedSales = sales.map(sale => {
-      const itemsStmt = db.prepare(`
+      // For each sale, fetch its items
+      const enrichedSales = sales.map(sale => {
+        const itemsStmt = db.prepare(`
         SELECT item_code, item_description, quantity, sale_rate, purchase_rate, amount, profit
         FROM sale_items
         WHERE sale_id = ?
         ORDER BY id
       `);
-      itemsStmt.bind([sale.id]);
-      const items = [];
-      while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
-      itemsStmt.free();
+        itemsStmt.bind([sale.id]);
+        const items = [];
+        while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
+        itemsStmt.free();
 
-      // Parse payment_method string to extract DIGITAL amounts and collect breakdown.
-      let digital = 0;
-      const breakdown = {};
-      if (sale.payment_method) {
-        const parts = sale.payment_method.split(',');
-        for (const part of parts) {
-          const colonIdx = part.lastIndexOf(':');
-          if (colonIdx === -1) continue;
-          const fullMethod = part.slice(0, colonIdx).trim(); // e.g. "JazzCash (1234)"
-          const methodName = fullMethod.toLowerCase();
-          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+        // Parse payment_method string to extract DIGITAL amounts and collect breakdown.
+        let digital = 0;
+        const breakdown = {};
+        if (sale.payment_method) {
+          const parts = sale.payment_method.split(',');
+          for (const part of parts) {
+            const colonIdx = part.lastIndexOf(':');
+            if (colonIdx === -1) continue;
+            const fullMethod = part.slice(0, colonIdx).trim(); // e.g. "JazzCash (1234)"
+            const methodName = fullMethod.toLowerCase();
+            const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
 
-          if (methodName.includes('jazzcash') || methodName.includes('easypais') || methodName.includes('raast') || methodName.includes('transfer') || methodName.includes('bank')) {
-            digital += amt;
-            breakdown[fullMethod] = (breakdown[fullMethod] || 0) + amt;
+            if (isDigitalPaymentMethod(methodName)) {
+              digital += amt;
+              breakdown[fullMethod] = (breakdown[fullMethod] || 0) + amt;
+            }
           }
         }
-      }
-      // Fallback: old plain-text format with no amounts
-      if (digital === 0 && sale.payment_method) {
-        const pm = sale.payment_method.toLowerCase();
-        const netAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
-        if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
-          digital = netAmt;
-          breakdown[sale.payment_method] = netAmt;
+        // Fallback: old plain-text format with no amounts
+        if (digital === 0 && sale.payment_method) {
+          const pm = sale.payment_method.toLowerCase();
+          const netAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
+          if (isDigitalPaymentMethod(pm)) {
+            digital = netAmt;
+            breakdown[sale.payment_method] = netAmt;
+          }
         }
-      }
 
-      // Cash retained = what the customer owed minus what was paid digitally
-      const billAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
-      const cash = billAmt - digital;
+        // Cash retained = what the customer owed minus what was paid digitally
+        const billAmt = (sale.total_amount || 0) + (sale.misc_charges || 0) - (sale.discount || 0);
+        const cash = billAmt - digital;
 
-      const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0) + (sale.misc_charges || 0) - (sale.discount || 0);
-      return { ...sale, items, cash, digital, profit: totalProfit, breakdown };
-    });
+        const totalProfit = items.reduce((s, i) => s + (i.profit || 0), 0) + (sale.misc_charges || 0) - (sale.discount || 0);
+        return { ...sale, items, cash, digital, profit: totalProfit, breakdown };
+      });
 
-    // Fetch all sales returns in range
-    const returnsStmt = db.prepare(`
+      // Fetch all sales returns in range
+      const returnsStmt = db.prepare(`
       SELECT id, return_no, invoice_no, return_date, created_at, customer_name, total_amount
       FROM sales_returns
       WHERE date(return_date) BETWEEN ? AND ?${timeClause}
       ORDER BY return_date ASC, created_at ASC
     `);
-    returnsStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
-    const returns = [];
-    while (returnsStmt.step()) returns.push(returnsStmt.getAsObject());
-    returnsStmt.free();
+      returnsStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
+      const returns = [];
+      while (returnsStmt.step()) returns.push(returnsStmt.getAsObject());
+      returnsStmt.free();
 
-    // For each return, fetch its items WITH original purchase_rate for profit calc
-    const enrichedReturns = returns.map(ret => {
-      const itemsStmt = db.prepare(`
+      // For each return, fetch its items WITH original purchase_rate for profit calc
+      const enrichedReturns = returns.map(ret => {
+        const itemsStmt = db.prepare(`
         SELECT 
           sri.item_code, sri.item_description, sri.quantity, sri.price as sale_rate, sri.amount,
           COALESCE(
@@ -4332,72 +4903,72 @@ ipcMain.handle('get-daily-report', async (event, { startDate, endDate, startTime
         WHERE sri.return_id = ?
         ORDER BY sri.id
       `);
-      itemsStmt.bind([ret.id]);
-      const items = [];
-      while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
-      itemsStmt.free();
+        itemsStmt.bind([ret.id]);
+        const items = [];
+        while (itemsStmt.step()) items.push(itemsStmt.getAsObject());
+        itemsStmt.free();
 
-      // Profit that was LOST because items came back (margin per item × qty)
-      const profitLost = items.reduce((s, i) => s + Math.max(0, (i.sale_rate - i.purchase_rate) * i.quantity), 0);
-      return { ...ret, items, profitLost };
-    });
+        // Profit that was LOST because items came back (margin per item × qty)
+        const profitLost = items.reduce((s, i) => s + Math.max(0, (i.sale_rate - i.purchase_rate) * i.quantity), 0);
+        return { ...ret, items, profitLost };
+      });
 
-    // Summary totals
-    const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) + (i.misc_charges || 0) - (i.discount || 0)), 0);
-    const totalSoldItems = enrichedSales.reduce((s, i) => s + (i.total_quantity || 0), 0);
-    const totalReturns = enrichedReturns.reduce((s, i) => s + (i.total_amount || 0), 0);
-    const totalReturnedItems = enrichedReturns.reduce((s, i) => s + (i.items.reduce((sum, item) => sum + (item.quantity || 0), 0)), 0);
-    const totalCash = enrichedSales.reduce((s, i) => s + (i.cash || 0), 0);
-    const totalDigital = enrichedSales.reduce((s, i) => s + (i.digital || 0), 0);
-    const grossProfit = enrichedSales.reduce((s, i) => s + (i.profit || 0), 0);
-    const profitLostOnReturns = enrichedReturns.reduce((s, i) => s + (i.profitLost || 0), 0);
-    const netProfit = grossProfit - profitLostOnReturns;
+      // Summary totals
+      const totalSales = enrichedSales.reduce((s, i) => s + ((i.total_amount || 0) + (i.misc_charges || 0) - (i.discount || 0)), 0);
+      const totalSoldItems = enrichedSales.reduce((s, i) => s + (i.total_quantity || 0), 0);
+      const totalReturns = enrichedReturns.reduce((s, i) => s + (i.total_amount || 0), 0);
+      const totalReturnedItems = enrichedReturns.reduce((s, i) => s + (i.items.reduce((sum, item) => sum + (item.quantity || 0), 0)), 0);
+      const totalCash = enrichedSales.reduce((s, i) => s + (i.cash || 0), 0);
+      const totalDigital = enrichedSales.reduce((s, i) => s + (i.digital || 0), 0);
+      const grossProfit = enrichedSales.reduce((s, i) => s + (i.profit || 0), 0);
+      const profitLostOnReturns = enrichedReturns.reduce((s, i) => s + (i.profitLost || 0), 0);
+      const netProfit = grossProfit - profitLostOnReturns;
 
-    // Aggregate digital breakdown across all sales
-    const digitalBreakdown = {};
-    enrichedSales.forEach(sale => {
-      if (sale.breakdown) {
-        Object.entries(sale.breakdown).forEach(([method, amt]) => {
-          if (!digitalBreakdown[method]) {
-            digitalBreakdown[method] = { amount: 0, count: 0 };
-          }
-          digitalBreakdown[method].amount += amt;
-          digitalBreakdown[method].count += 1;
-        });
-      }
-    });
+      // Aggregate digital breakdown across all sales
+      const digitalBreakdown = {};
+      enrichedSales.forEach(sale => {
+        if (sale.breakdown) {
+          Object.entries(sale.breakdown).forEach(([method, amt]) => {
+            if (!digitalBreakdown[method]) {
+              digitalBreakdown[method] = { amount: 0, count: 0 };
+            }
+            digitalBreakdown[method].amount += amt;
+            digitalBreakdown[method].count += 1;
+          });
+        }
+      });
 
-    // Net cash = cash collected from sales minus cash refunded for returns
-    const netCash = totalCash - totalReturns;
+      // Net cash = cash collected from sales minus cash refunded for returns
+      const netCash = totalCash - totalReturns;
 
-    return {
-      sales: enrichedSales,
-      returns: enrichedReturns,
-      summary: {
-        totalSales, totalSoldItems, totalReturns, totalReturnedItems,
-        netSales: totalSales - totalReturns,
-        totalCash,
-        netCash,
-        totalDigital,
-        digitalBreakdown,
-        grossProfit,
-        profitLostOnReturns,
-        netProfit
-      }
-    };
-  } catch (err) {
-    console.error('Error getting daily report:', err);
-    return { error: err.message };
-  }
-});
+      return {
+        sales: enrichedSales,
+        returns: enrichedReturns,
+        summary: {
+          totalSales, totalSoldItems, totalReturns, totalReturnedItems,
+          netSales: totalSales - totalReturns,
+          totalCash,
+          netCash,
+          totalDigital,
+          digitalBreakdown,
+          grossProfit,
+          profitLostOnReturns,
+          netProfit
+        }
+      };
+    } catch (err) {
+      console.error('Error getting daily report:', err);
+      return { error: err.message };
+    }
+  });
 
-ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
-  try {
-    const start = startDate; // plain date e.g. '2026-02-22'
-    const end = endDate;
+  ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
+    try {
+      const start = startDate; // plain date e.g. '2026-02-22'
+      const end = endDate;
 
-    // Aggregated Totals
-    const tStmt = db.prepare(`
+      // Aggregated Totals
+      const tStmt = db.prepare(`
         SELECT 
             COUNT(id) as total_invoices,
             SUM(total_amount) as total_sales,
@@ -4407,25 +4978,25 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
         FROM sales 
         WHERE date(sale_date) BETWEEN ? AND ?
     `);
-    tStmt.bind([start, end]);
-    let totals = {};
-    if (tStmt.step()) totals = tStmt.getAsObject();
-    tStmt.free();
+      tStmt.bind([start, end]);
+      let totals = {};
+      if (tStmt.step()) totals = tStmt.getAsObject();
+      tStmt.free();
 
-    // Calculate Profit
-    const pStmt = db.prepare(`
+      // Calculate Profit
+      const pStmt = db.prepare(`
         SELECT SUM(profit) as total_profit
         FROM sale_items si
         JOIN sales s ON si.sale_id = s.id
         WHERE date(s.sale_date) BETWEEN ? AND ?
     `);
-    pStmt.bind([start, end]);
-    let profitRes = {};
-    if (pStmt.step()) profitRes = pStmt.getAsObject();
-    pStmt.free();
+      pStmt.bind([start, end]);
+      let profitRes = {};
+      if (pStmt.step()) profitRes = pStmt.getAsObject();
+      pStmt.free();
 
-    // Daily Breakdown
-    const dStmt = db.prepare(`
+      // Daily Breakdown
+      const dStmt = db.prepare(`
         SELECT 
             sale_date,
             COUNT(id) as invoices,
@@ -4437,95 +5008,95 @@ ipcMain.handle('get-sales-report', async (event, { startDate, endDate }) => {
         GROUP BY sale_date
         ORDER BY sale_date DESC
     `);
-    dStmt.bind([start, end]);
-    const daily = [];
-    while (dStmt.step()) {
-      daily.push(dStmt.getAsObject());
+      dStmt.bind([start, end]);
+      const daily = [];
+      while (dStmt.step()) {
+        daily.push(dStmt.getAsObject());
+      }
+      dStmt.free();
+
+      return {
+        ...totals,
+        total_profit: (profitRes?.total_profit || 0) + (totals.total_misc_charges || 0) - (totals.total_discount || 0),
+        daily: daily.map(d => ({
+          ...d,
+          net_profit: (d.profit || 0) + (d.misc_charges || 0) - (d.discount || 0) // Optional: if we want to add net_profit to daily breakdown
+        }))
+      };
+    } catch (err) {
+      console.error('Error getting sales report:', err);
+      return { error: err.message };
     }
-    dStmt.free();
+  });
 
-    return {
-      ...totals,
-      total_profit: (profitRes?.total_profit || 0) + (totals.total_misc_charges || 0) - (totals.total_discount || 0),
-      daily: daily.map(d => ({
-        ...d,
-        net_profit: (d.profit || 0) + (d.misc_charges || 0) - (d.discount || 0) // Optional: if we want to add net_profit to daily breakdown
-      }))
-    };
-  } catch (err) {
-    console.error('Error getting sales report:', err);
-    return { error: err.message };
-  }
-});
-
-ipcMain.handle('get-stock-report', async () => {
-  try {
-    const pvQuery = `
+  ipcMain.handle('get-stock-report', async () => {
+    try {
+      const pvQuery = `
       SELECT 
         p.id as product_id, p.purchase_rate as p_purchase_rate, p.sale_rate as p_sale_rate,
         pv.sale_rate, pv.item_code
       FROM (SELECT * FROM product_variants GROUP BY item_code COLLATE NOCASE) pv
       JOIN products p ON pv.product_id = p.id
     `;
-    const pvResult = db.exec(pvQuery);
-    if (!pvResult.length) return {};
+      const pvResult = db.exec(pvQuery);
+      if (!pvResult.length) return {};
 
-    const columns = pvResult[0].columns;
-    let stockList = pvResult[0].values.map(row => {
-      const item = {};
-      columns.forEach((col, idx) => item[col] = row[idx]);
-      item.total_purchased = 0;
-      item.total_returned = 0;
-      item.total_sold = 0;
-      item.s_returned = 0;
-      item.total_adjustment = 0;
-      return item;
-    });
+      const columns = pvResult[0].columns;
+      let stockList = pvResult[0].values.map(row => {
+        const item = {};
+        columns.forEach((col, idx) => item[col] = row[idx]);
+        item.total_purchased = 0;
+        item.total_returned = 0;
+        item.total_sold = 0;
+        item.s_returned = 0;
+        item.total_adjustment = 0;
+        return item;
+      });
 
-    const stockMap = {};
-    stockList.forEach(item => {
-      if (item.item_code) {
-        stockMap[String(item.item_code).toUpperCase()] = item;
-      }
-    });
+      const stockMap = {};
+      stockList.forEach(item => {
+        if (item.item_code) {
+          stockMap[String(item.item_code).toUpperCase()] = item;
+        }
+      });
 
-    const fetchAggregate = (query) => {
-      const res = db.exec(query);
-      if (!res.length) return [];
-      return res[0].values.map(row => ({ itemCode: String(row[0] || '').toUpperCase(), qty: parseInt(row[1]) || 0 }));
-    };
+      const fetchAggregate = (query) => {
+        const res = db.exec(query);
+        if (!res.length) return [];
+        return res[0].values.map(row => ({ itemCode: String(row[0] || '').toUpperCase(), qty: parseInt(row[1]) || 0 }));
+      };
 
-    const purchases = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_items pi INNER JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code COLLATE NOCASE`);
-    const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code COLLATE NOCASE`);
-    const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code COLLATE NOCASE`);
-    const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code COLLATE NOCASE`);
-    const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code COLLATE NOCASE`);
+      const purchases = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_items pi INNER JOIN purchases pu ON pi.purchase_id = pu.id WHERE pu.is_posted = 1 GROUP BY item_code COLLATE NOCASE`);
+      const returns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM purchase_return_items GROUP BY item_code COLLATE NOCASE`);
+      const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code COLLATE NOCASE`);
+      const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code COLLATE NOCASE`);
+      const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code COLLATE NOCASE`);
 
-    let missingCodes = new Set();
-    purchases.forEach(p => {
-      if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty;
-      else if (p.itemCode && p.itemCode !== 'N') missingCodes.add(p.itemCode);
-    });
-    if (missingCodes.size > 0) console.log('[DEBUG] Orphaned purchase item_codes (deleted products):', Array.from(missingCodes));
+      let missingCodes = new Set();
+      purchases.forEach(p => {
+        if (stockMap[p.itemCode]) stockMap[p.itemCode].total_purchased += p.qty;
+        else if (p.itemCode && p.itemCode !== 'N') missingCodes.add(p.itemCode);
+      });
+      if (missingCodes.size > 0) console.log('[DEBUG] Orphaned purchase item_codes (deleted products):', Array.from(missingCodes));
 
-    returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
-    sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
-    sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
-    adjustments.forEach(a => { if (stockMap[a.itemCode]) stockMap[a.itemCode].total_adjustment += a.qty; });
+      returns.forEach(r => { if (stockMap[r.itemCode]) stockMap[r.itemCode].total_returned += r.qty; });
+      sReturns.forEach(sr => { if (stockMap[sr.itemCode]) stockMap[sr.itemCode].s_returned += sr.qty; });
+      sales.forEach(s => { if (stockMap[s.itemCode]) stockMap[s.itemCode].total_sold += s.qty; });
+      adjustments.forEach(a => { if (stockMap[a.itemCode]) stockMap[a.itemCode].total_adjustment += a.qty; });
 
-    let total_items_in_stock = 0;
-    let total_purchase_value = 0;
-    let total_sale_value = 0;
+      let total_items_in_stock = 0;
+      let total_purchase_value = 0;
+      let total_sale_value = 0;
 
-    stockList.forEach(item => {
-      const available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned + item.total_adjustment;
-      total_items_in_stock += available_stock;
-      total_purchase_value += available_stock * (item.p_purchase_rate || 0);
-      total_sale_value += available_stock * (item.sale_rate || item.p_sale_rate || 0);
-    });
+      stockList.forEach(item => {
+        const available_stock = item.total_purchased - item.total_returned - item.total_sold + item.s_returned + item.total_adjustment;
+        total_items_in_stock += available_stock;
+        total_purchase_value += available_stock * (item.p_purchase_rate || 0);
+        total_sale_value += available_stock * (item.sale_rate || item.p_sale_rate || 0);
+      });
 
-    try {
-      const mismatchRes = db.exec(`
+      try {
+        const mismatchRes = db.exec(`
         SELECT p.item_no, p.description, pi.rate as bought_rate, p.purchase_rate as current_rate, SUM(pi.quantity) as qty
         FROM purchase_items pi
         JOIN products p ON pi.product_id = p.id
@@ -4533,46 +5104,46 @@ ipcMain.handle('get-stock-report', async () => {
         WHERE pu.is_posted = 1 AND p.purchase_rate != pi.rate
         GROUP BY p.id, pi.rate
       `);
-      if (mismatchRes.length) {
-        console.log('[DEBUG] Items with mismatched purchase rates (Old Invoice Rate vs Current Catalog Rate):');
-        let totalDiff = 0;
-        mismatchRes[0].values.forEach(row => {
-          const diff = row[4] * (row[3] - row[2]);
-          totalDiff += diff;
-          console.log(`- Item No: ${row[0]} | Desc: ${row[1]} | Bought @ ${row[2]} PKR | Current Rate: ${row[3]} PKR | Qty: ${row[4]} | Impact on Stock Value: ${diff > 0 ? '+' : ''}${diff} PKR`);
-        });
-        console.log(`[DEBUG] Total Absolute Difference Caused: ${totalDiff > 0 ? '+' : ''}${totalDiff} PKR`);
-      }
-    } catch (e) { console.error('Mismatch debug failed', e); }
+        if (mismatchRes.length) {
+          console.log('[DEBUG] Items with mismatched purchase rates (Old Invoice Rate vs Current Catalog Rate):');
+          let totalDiff = 0;
+          mismatchRes[0].values.forEach(row => {
+            const diff = row[4] * (row[3] - row[2]);
+            totalDiff += diff;
+            console.log(`- Item No: ${row[0]} | Desc: ${row[1]} | Bought @ ${row[2]} PKR | Current Rate: ${row[3]} PKR | Qty: ${row[4]} | Impact on Stock Value: ${diff > 0 ? '+' : ''}${diff} PKR`);
+          });
+          console.log(`[DEBUG] Total Absolute Difference Caused: ${totalDiff > 0 ? '+' : ''}${totalDiff} PKR`);
+        }
+      } catch (e) { console.error('Mismatch debug failed', e); }
 
-    return {
-      total_variants: stockList.length,
-      total_items_in_stock,
-      total_purchase_value,
-      total_sale_value
-    };
-  } catch (err) {
-    console.error('Error getting stock report:', err);
-    return { error: err.message };
-  }
-});
-
-ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
-  try {
-    const start = startDate; // plain date e.g. '2026-02-22'
-    const end = endDate;
-
-    // Get Users
-    const uStmt = db.prepare('SELECT id, username FROM users');
-    const users = [];
-    while (uStmt.step()) {
-      users.push(uStmt.getAsObject());
+      return {
+        total_variants: stockList.length,
+        total_items_in_stock,
+        total_purchase_value,
+        total_sale_value
+      };
+    } catch (err) {
+      console.error('Error getting stock report:', err);
+      return { error: err.message };
     }
-    uStmt.free();
+  });
 
-    const report = users.map(user => {
-      // Sales Stats (basic counts and total - no payment method parsing in SQL)
-      const sStmt = db.prepare(`
+  ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
+    try {
+      const start = startDate; // plain date e.g. '2026-02-22'
+      const end = endDate;
+
+      // Get Users
+      const uStmt = db.prepare('SELECT id, username FROM users');
+      const users = [];
+      while (uStmt.step()) {
+        users.push(uStmt.getAsObject());
+      }
+      uStmt.free();
+
+      const report = users.map(user => {
+        // Sales Stats (basic counts and total - no payment method parsing in SQL)
+        const sStmt = db.prepare(`
             SELECT 
                 COUNT(id) as invoice_count,
                 SUM(total_quantity) as item_count,
@@ -4580,26 +5151,26 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
             FROM sales
             WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
         `);
-      sStmt.bind([user.id, start, end]);
-      let salesStats = {};
-      if (sStmt.step()) salesStats = sStmt.getAsObject();
-      sStmt.free();
+        sStmt.bind([user.id, start, end]);
+        let salesStats = {};
+        if (sStmt.step()) salesStats = sStmt.getAsObject();
+        sStmt.free();
 
-      // Sales Returns
-      const rStmt = db.prepare(`
+        // Sales Returns
+        const rStmt = db.prepare(`
             SELECT 
                 COUNT(id) as return_count,
                 SUM(total_amount) as total_returned
             FROM sales_returns
             WHERE user_id = ? AND date(return_date) BETWEEN ? AND ?
         `);
-      rStmt.bind([user.id, start, end]);
-      let returnStats = {};
-      if (rStmt.step()) returnStats = rStmt.getAsObject();
-      rStmt.free();
+        rStmt.bind([user.id, start, end]);
+        let returnStats = {};
+        if (rStmt.step()) returnStats = rStmt.getAsObject();
+        rStmt.free();
 
-      // Detailed Invoices — fetch payment_method to parse split amounts in JS
-      const iStmt = db.prepare(`
+        // Detailed Invoices — fetch payment_method to parse split amounts in JS
+        const iStmt = db.prepare(`
             SELECT 
                 sale_date, 
                 created_at, 
@@ -4613,86 +5184,86 @@ ipcMain.handle('get-user-report', async (event, { startDate, endDate }) => {
             WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
             ORDER BY created_at DESC
         `);
-      iStmt.bind([user.id, start, end]);
-      const invoices = [];
-      while (iStmt.step()) {
-        invoices.push(iStmt.getAsObject());
-      }
-      iStmt.free();
-
-      // Helper: parse "Cash Received: 90, JazzCash: 500" → {cash, digital, breakdown}
-      const parsePayment = (pm) => {
-        let c = 0, d = 0;
-        const b = {};
-        if (!pm) return { c, d, b };
-        const parts = pm.split(',');
-        for (const part of parts) {
-          const colonIdx = part.lastIndexOf(':');
-          if (colonIdx === -1) continue;
-          const fullMethod = part.slice(0, colonIdx).trim();
-          const mName = fullMethod.toLowerCase();
-          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          if (mName.includes('jazzcash') || mName.includes('easypais') || mName.includes('raast') || mName.includes('bank') || mName.includes('transfer')) {
-            d += amt;
-            b[fullMethod] = (b[fullMethod] || 0) + amt;
-          }
-          else if (mName.includes('cash')) c += amt;
+        iStmt.bind([user.id, start, end]);
+        const invoices = [];
+        while (iStmt.step()) {
+          invoices.push(iStmt.getAsObject());
         }
-        // Fallback for old plain-text format
-        if (c === 0 && d === 0 && pm) {
-          const p = pm.toLowerCase();
-          if (p.includes('jazzcash') || p.includes('easypais') || p.includes('raast') || p.includes('bank') || p.includes('transfer')) {
-            d = 1;
-            b[pm] = 1;
+        iStmt.free();
+
+        // Helper: parse "Cash Received: 90, JazzCash: 500" → {cash, digital, breakdown}
+        const parsePayment = (pm) => {
+          let c = 0, d = 0;
+          const b = {};
+          if (!pm) return { c, d, b };
+          const parts = pm.split(',');
+          for (const part of parts) {
+            const colonIdx = part.lastIndexOf(':');
+            if (colonIdx === -1) continue;
+            const fullMethod = part.slice(0, colonIdx).trim();
+            const mName = fullMethod.toLowerCase();
+            const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+            if (isDigitalPaymentMethod(mName)) {
+              d += amt;
+              b[fullMethod] = (b[fullMethod] || 0) + amt;
+            }
+            else if (mName.includes('cash')) c += amt;
           }
-          else if (p.includes('cash')) c = 1;
+          // Fallback for old plain-text format
+          if (c === 0 && d === 0 && pm) {
+            const p = pm.toLowerCase();
+            if (isDigitalPaymentMethod(p)) {
+              d = 1;
+              b[pm] = 1;
+            }
+            else if (p.includes('cash')) c = 1;
+          }
+          return { c, d, b };
+        };
+
+        let cash_sales = 0, digital_sales = 0;
+        const combinedBreakdown = {};
+        for (const inv of invoices) {
+          const { c, d, b } = parsePayment(inv.payment_method);
+          cash_sales += c;
+          digital_sales += d;
+          Object.entries(b).forEach(([meth, amt]) => {
+            if (!combinedBreakdown[meth]) {
+              combinedBreakdown[meth] = { amount: 0, count: 0 };
+            }
+            const numericAmt = typeof amt === 'number' ? amt : 1;
+            combinedBreakdown[meth].amount += numericAmt;
+            combinedBreakdown[meth].count += 1;
+          });
         }
-        return { c, d, b };
-      };
 
-      let cash_sales = 0, digital_sales = 0;
-      const combinedBreakdown = {};
-      for (const inv of invoices) {
-        const { c, d, b } = parsePayment(inv.payment_method);
-        cash_sales += c;
-        digital_sales += d;
-        Object.entries(b).forEach(([meth, amt]) => {
-          if (!combinedBreakdown[meth]) {
-            combinedBreakdown[meth] = { amount: 0, count: 0 };
-          }
-          const numericAmt = typeof amt === 'number' ? amt : 1;
-          combinedBreakdown[meth].amount += numericAmt;
-          combinedBreakdown[meth].count += 1;
-        });
-      }
+        return {
+          user: user.username,
+          invoices_count: salesStats.invoice_count || 0,
+          items_sold: salesStats.item_count || 0,
+          total_sales: salesStats.total_sales || 0,
+          total_returns: returnStats.total_returned || 0,
+          net_sales: (salesStats.total_sales || 0) - (returnStats.total_returned || 0),
+          cash_sales,
+          digital_sales,
+          digital_breakdown: combinedBreakdown,
+          invoices_list: invoices
+        };
+      });
 
-      return {
-        user: user.username,
-        invoices_count: salesStats.invoice_count || 0,
-        items_sold: salesStats.item_count || 0,
-        total_sales: salesStats.total_sales || 0,
-        total_returns: returnStats.total_returned || 0,
-        net_sales: (salesStats.total_sales || 0) - (returnStats.total_returned || 0),
-        cash_sales,
-        digital_sales,
-        digital_breakdown: combinedBreakdown,
-        invoices_list: invoices
-      };
-    });
+      return report;
 
-    return report;
+    } catch (err) {
+      console.error('Error getting user report:', err);
+      return { error: err.message };
+    }
+  });
 
-  } catch (err) {
-    console.error('Error getting user report:', err);
-    return { error: err.message };
-  }
-});
-
-// --- Date Summary Report ---
-ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
-  try {
-    // Fetch all sales in range grouped by date
-    const salesStmt = db.prepare(`
+  // --- Date Summary Report ---
+  ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
+    try {
+      // Fetch all sales in range grouped by date
+      const salesStmt = db.prepare(`
       SELECT date(sale_date) as day,
              SUM(total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as total_sales,
              SUM(total_quantity) as total_items,
@@ -4702,13 +5273,13 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
       GROUP BY date(sale_date)
       ORDER BY day ASC
     `);
-    salesStmt.bind([startDate, endDate]);
-    const rawSales = [];
-    while (salesStmt.step()) rawSales.push(salesStmt.getAsObject());
-    salesStmt.free();
+      salesStmt.bind([startDate, endDate]);
+      const rawSales = [];
+      while (salesStmt.step()) rawSales.push(salesStmt.getAsObject());
+      salesStmt.free();
 
-    // Fetch all returns in range grouped by date
-    const returnsStmt = db.prepare(`
+      // Fetch all returns in range grouped by date
+      const returnsStmt = db.prepare(`
       SELECT date(return_date) as day,
              SUM(total_amount) as total_returns,
              id as return_id
@@ -4717,102 +5288,102 @@ ipcMain.handle('get-date-summary', async (event, { startDate, endDate }) => {
       GROUP BY date(return_date), id
       ORDER BY day ASC
     `);
-    returnsStmt.bind([startDate, endDate]);
-    const rawReturns = [];
-    while (returnsStmt.step()) rawReturns.push(returnsStmt.getAsObject());
-    returnsStmt.free();
+      returnsStmt.bind([startDate, endDate]);
+      const rawReturns = [];
+      while (returnsStmt.step()) rawReturns.push(returnsStmt.getAsObject());
+      returnsStmt.free();
 
-    // Fetch return item counts
-    const returnItemsStmt = db.prepare(`
+      // Fetch return item counts
+      const returnItemsStmt = db.prepare(`
       SELECT sr.id, COUNT(sri.id) as item_count
       FROM sales_returns sr
       JOIN sales_return_items sri ON sri.return_id = sr.id
       WHERE date(sr.return_date) BETWEEN ? AND ?
       GROUP BY sr.id
     `);
-    returnItemsStmt.bind([startDate, endDate]);
-    const returnItemMap = {};
-    while (returnItemsStmt.step()) {
-      const r = returnItemsStmt.getAsObject();
-      returnItemMap[r.id] = r.item_count;
-    }
-    returnItemsStmt.free();
+      returnItemsStmt.bind([startDate, endDate]);
+      const returnItemMap = {};
+      while (returnItemsStmt.step()) {
+        const r = returnItemsStmt.getAsObject();
+        returnItemMap[r.id] = r.item_count;
+      }
+      returnItemsStmt.free();
 
-    // Build per-day map
-    const dayMap = {};
+      // Build per-day map
+      const dayMap = {};
 
-    rawSales.forEach(s => {
-      if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
-      const netAmt = parseFloat(s.total_sales) || 0;
-      dayMap[s.day].totalSales += netAmt;
-      dayMap[s.day].totalItems += parseInt(s.total_items) || 0;
+      rawSales.forEach(s => {
+        if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+        const netAmt = parseFloat(s.total_sales) || 0;
+        dayMap[s.day].totalSales += netAmt;
+        dayMap[s.day].totalItems += parseInt(s.total_items) || 0;
 
-      // Parse payment breakdown from grouped string if needed, 
-      // but since we grouped by day, we need to handle the concat or iterate sales differently.
-      // Better: let's re-run a detailed fetch for payments or handle it in the day loop.
-    });
+        // Parse payment breakdown from grouped string if needed, 
+        // but since we grouped by day, we need to handle the concat or iterate sales differently.
+        // Better: let's re-run a detailed fetch for payments or handle it in the day loop.
+      });
 
-    // Actually, it's easier to fetch all individual sales and aggregate in JS for payments 
-    // to keep the complex logic for multi-method payments correct.
-    const detailedSalesStmt = db.prepare(`
+      // Actually, it's easier to fetch all individual sales and aggregate in JS for payments 
+      // to keep the complex logic for multi-method payments correct.
+      const detailedSalesStmt = db.prepare(`
       SELECT date(sale_date) as day, payment_method, (total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as bill_amt
       FROM sales
       WHERE date(sale_date) BETWEEN ? AND ?
     `);
-    detailedSalesStmt.bind([startDate, endDate]);
-    while (detailedSalesStmt.step()) {
-      const s = detailedSalesStmt.getAsObject();
-      if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+      detailedSalesStmt.bind([startDate, endDate]);
+      while (detailedSalesStmt.step()) {
+        const s = detailedSalesStmt.getAsObject();
+        if (!dayMap[s.day]) dayMap[s.day] = { day: s.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
 
-      let digital = 0;
-      if (s.payment_method) {
-        const parts = s.payment_method.split(',');
-        for (const part of parts) {
-          const colonIdx = part.lastIndexOf(':');
-          if (colonIdx === -1) continue;
-          const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
-          const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
-          if (fullMethod.includes('jazzcash') || fullMethod.includes('easypais') || fullMethod.includes('raast') || fullMethod.includes('transfer') || fullMethod.includes('bank')) {
-            digital += amt;
+        let digital = 0;
+        if (s.payment_method) {
+          const parts = s.payment_method.split(',');
+          for (const part of parts) {
+            const colonIdx = part.lastIndexOf(':');
+            if (colonIdx === -1) continue;
+            const fullMethod = part.slice(0, colonIdx).trim().toLowerCase();
+            const amt = parseFloat(part.slice(colonIdx + 1).trim()) || 0;
+            if (isDigitalPaymentMethod(fullMethod)) {
+              digital += amt;
+            }
+          }
+          if (digital === 0) {
+            const pm = s.payment_method.toLowerCase();
+            if (isDigitalPaymentMethod(pm)) {
+              digital = s.bill_amt;
+            }
           }
         }
-        if (digital === 0) {
-          const pm = s.payment_method.toLowerCase();
-          if (pm.includes('jazzcash') || pm.includes('easypais') || pm.includes('raast') || pm.includes('transfer') || pm.includes('bank')) {
-            digital = s.bill_amt;
-          }
-        }
+        dayMap[s.day].totalDigital += digital;
+        dayMap[s.day].totalCash += (s.bill_amt - digital);
       }
-      dayMap[s.day].totalDigital += digital;
-      dayMap[s.day].totalCash += (s.bill_amt - digital);
+      detailedSalesStmt.free();
+
+      rawReturns.forEach(r => {
+        if (!dayMap[r.day]) dayMap[r.day] = { day: r.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
+        const retAmt = parseFloat(r.total_returns) || 0;
+        dayMap[r.day].returnAmount += retAmt;
+        dayMap[r.day].returnItems += returnItemMap[r.return_id] || 0;
+        // Subtract returns from cash to show "Net Cash" in the cash column
+        dayMap[r.day].totalCash -= retAmt;
+      });
+
+      const rows = Object.values(dayMap).sort((a, b) => a.day.localeCompare(b.day));
+
+      // Grand totals
+      const totals = rows.reduce((acc, r) => {
+        acc.totalSales += r.totalSales;
+        acc.totalItems += r.totalItems;
+        acc.returnAmount += r.returnAmount;
+        acc.returnItems += r.returnItems;
+        acc.totalCash += r.totalCash;
+        acc.totalDigital += r.totalDigital;
+        return acc;
+      }, { totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 });
+
+      return { rows, totals };
+    } catch (err) {
+      console.error('Error getting date summary:', err);
+      return { error: err.message };
     }
-    detailedSalesStmt.free();
-
-    rawReturns.forEach(r => {
-      if (!dayMap[r.day]) dayMap[r.day] = { day: r.day, totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 };
-      const retAmt = parseFloat(r.total_returns) || 0;
-      dayMap[r.day].returnAmount += retAmt;
-      dayMap[r.day].returnItems += returnItemMap[r.return_id] || 0;
-      // Subtract returns from cash to show "Net Cash" in the cash column
-      dayMap[r.day].totalCash -= retAmt;
-    });
-
-    const rows = Object.values(dayMap).sort((a, b) => a.day.localeCompare(b.day));
-
-    // Grand totals
-    const totals = rows.reduce((acc, r) => {
-      acc.totalSales += r.totalSales;
-      acc.totalItems += r.totalItems;
-      acc.returnAmount += r.returnAmount;
-      acc.returnItems += r.returnItems;
-      acc.totalCash += r.totalCash;
-      acc.totalDigital += r.totalDigital;
-      return acc;
-    }, { totalSales: 0, totalItems: 0, returnAmount: 0, returnItems: 0, totalCash: 0, totalDigital: 0 });
-
-    return { rows, totals };
-  } catch (err) {
-    console.error('Error getting date summary:', err);
-    return { error: err.message };
-  }
-});
+  });

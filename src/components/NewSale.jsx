@@ -91,6 +91,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       setSaleDate(new Date(displayDate));
       setCustomerName(saleToEdit.customer_name || '');
       setCustomerPhone(saleToEdit.customer_phone || '');
+      if (saleToEdit.customer_name || saleToEdit.customer_phone || saleToEdit.notes || saleToEdit.web_order_number) {
+        setCustomerDetailsOpen(true);
+      }
 
       // Load items and enrich with current product details (Size, Stock, etc.)
       ipcRenderer.invoke('get-sale-items', saleToEdit.id).then((loadedItems) => {
@@ -104,7 +107,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               product_purchase_rate: item.purchase_rate,
               total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0),
               isPlaceholderN: true,
-              available_stock: null
+              available_stock: null,
+              image: item.image || null
             };
           }
 
@@ -119,7 +123,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             sale_rate: item.sale_rate,
             product_purchase_rate: item.current_purchase_rate || item.purchase_rate,
             total: (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0),
-            isPlaceholderN: false
+            isPlaceholderN: false,
+            image: item.image || (item.photo_path && item.photo_path.startsWith('http') ? item.photo_path : null)
           };
         });
         setItems(enriched);
@@ -136,17 +141,25 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
 
       // Parse payments
       if (saleToEdit.payment_method) {
-        // format: "Cash Received: 500, JazzCash (1234): 200"
+        // format: "Cash Received: 500, JazzCash (1234): 200" or "Card Payment: 3500" or "Bank Transfer (Ref: 123456): 3500"
         const methods = saleToEdit.payment_method.split(', ');
         const payments = {};
+        let parsedAny = false;
         methods.forEach(m => {
           const splitIdx = m.lastIndexOf(': ');
           if (splitIdx !== -1) {
-            const type = m.substring(0, splitIdx);
-            const amount = m.substring(splitIdx + 2);
-            if (type && amount) payments[type] = parseFloat(amount);
+            const type = m.substring(0, splitIdx).trim();
+            const amount = m.substring(splitIdx + 2).trim();
+            if (type && amount) {
+              payments[type] = parseFloat(amount) || 0;
+              parsedAny = true;
+            }
           }
         });
+        if (!parsedAny) {
+          const netAmt = Math.max(0, (saleToEdit.total_amount || 0) + (saleToEdit.misc_charges || 0) - (saleToEdit.discount || 0));
+          payments[saleToEdit.payment_method] = netAmt;
+        }
         setReceivedPayments(payments);
       }
 
@@ -179,7 +192,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       // Skip if actively editing a description or rate field for placeholder N items
       const activeEl = document.activeElement;
       const isEditingPlaceholder = activeEl?.classList.contains('desc-field') ||
-        (activeEl?.classList.contains('editable-rate'));
+        activeEl?.classList.contains('rate-field') ||
+        activeEl?.classList.contains('editable-rate');
 
       if (!isEditingPlaceholder) {
         inputRef.current?.focus();
@@ -264,7 +278,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       {
         product_id: found.product_id,
         item_code: cleaned,
-        item_description: isPlaceholderN ? '' : (found.variant_name || `${found.size}+${found.description} ${found.label}`),
+        item_description: isPlaceholderN ? 'New Item' : (found.variant_name || `${found.size}+${found.description} ${found.label}`),
         variant_name: found.variant_name,
         size: found.size,
         image: found.image,
@@ -287,16 +301,17 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     // Use requestAnimationFrame for better timing
     requestAnimationFrame(() => {
       setTimeout(() => {
-        // For placeholder N, focus on description field, otherwise on code field
+        // For placeholder N, focus on rate field so user can enter rate immediately
         if (isPlaceholderN) {
-          const descField = descRefs.current[newIndex];
-          if (descField) {
-            descField.focus();
+          const rateField = rateRefs.current[newIndex];
+          if (rateField) {
+            rateField.focus();
+            rateField.select();
           }
         } else {
           codeRefs.current[newIndex]?.focus();
         }
-      }, 50);
+      }, 120);
     });
   };
 
@@ -1267,7 +1282,48 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             </span>
           )}
           {onNewSale && !saleToEdit && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab" style={{ marginLeft: '10px' }}>+ New Sale</button>}
-          <span className="topbar-title yellow">New Sale</span>
+          <span className="topbar-title yellow">{saleToEdit ? 'Sale Invoice' : 'New Sale'}</span>
+          {saleToEdit?.payment_method && (
+            <span
+              style={{
+                marginLeft: '12px',
+                background: '#ecfdf5',
+                border: '1px solid #6ee7b7',
+                color: '#065f46',
+                fontWeight: '700',
+                fontSize: '12px',
+                padding: '3px 10px',
+                borderRadius: '6px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px'
+              }}
+              title="Payment method specified for this order"
+            >
+              <span>💳 Payment:</span>
+              <strong>{saleToEdit.payment_method.split(':')[0]}</strong>
+            </span>
+          )}
+          {saleToEdit?.web_order_number && (
+            <span
+              style={{
+                marginLeft: '8px',
+                background: '#eff6ff',
+                border: '1px solid #93c5fd',
+                color: '#1d4ed8',
+                fontWeight: '700',
+                fontSize: '12px',
+                padding: '3px 10px',
+                borderRadius: '6px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px'
+              }}
+            >
+              <span>🌐 Web Order:</span>
+              <strong>#{saleToEdit.web_order_number}</strong>
+            </span>
+          )}
         </div>
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
@@ -1296,8 +1352,39 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       </div>
 
       <div className="customer-section">
-        <button type="button" className="customer-toggle" onClick={() => setCustomerDetailsOpen(!customerDetailsOpen)} aria-expanded={customerDetailsOpen}>
-          Customer Details {customerDetailsOpen ? '▼' : '▶'}
+        <button
+          type="button"
+          className="customer-toggle"
+          onClick={() => setCustomerDetailsOpen(!customerDetailsOpen)}
+          aria-expanded={customerDetailsOpen}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 12px',
+            background: customerDetailsOpen ? '#eff6ff' : '#fafbff',
+            borderBottom: '1px solid #dbeafe',
+            cursor: 'pointer'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: '700', color: '#1e40af', fontSize: '13px' }}>
+              Customer Details {customerDetailsOpen ? '▼' : '▶'}
+            </span>
+            {customerName && (
+              <span style={{ color: '#0f172a', fontWeight: '700', fontSize: '13px' }}>
+                👤 {customerName} {customerPhone ? `(${customerPhone})` : ''}
+              </span>
+            )}
+            {saleToEdit?.web_order_number && (
+              <span style={{ color: '#1d4ed8', background: '#dbeafe', padding: '1px 8px', borderRadius: '4px', fontWeight: '700', fontSize: '11px' }}>
+                🌐 Web Order #{saleToEdit.web_order_number}
+              </span>
+            )}
+          </div>
+          <span style={{ fontSize: '11px', color: '#64748b' }}>
+            {customerDetailsOpen ? '▲ Click to collapse' : '▼ Click to view full details'}
+          </span>
         </button>
         <div className={`customer-details ${customerDetailsOpen ? 'open' : ''}`}>
           <div className="customer-fields">
@@ -1309,6 +1396,110 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               <label>Customer Phone</label>
               <input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="03XX-XXXXXXX" />
             </div>
+            {saleToEdit?.payment_method && (
+              <div className="field">
+                <label>Payment Method</label>
+                <input 
+                  value={saleToEdit.payment_method} 
+                  readOnly 
+                  style={{ background: '#f8fafc', color: '#0f172a', fontWeight: 'bold' }} 
+                />
+              </div>
+            )}
+            {saleToEdit?.notes && (() => {
+              const isWebOrder = saleToEdit.notes.includes('Online Web Order') || saleToEdit.notes.includes('Delivery:');
+              if (isWebOrder) {
+                const deliveryMatch = saleToEdit.notes.match(/Delivery:\s*([^|]+)/i);
+                const emailMatch = saleToEdit.notes.match(/Email:\s*([^|]+)/i);
+                const paymentStatusMatch = saleToEdit.notes.match(/Payment Status:\s*([^|]+)/i);
+                const orderMatch = saleToEdit.notes.match(/#(ATG-[0-9A-Z]+)/i);
+                const delivery = deliveryMatch ? deliveryMatch[1].trim() : '';
+                const email = emailMatch ? emailMatch[1].trim() : '';
+                const paymentStatus = paymentStatusMatch ? paymentStatusMatch[1].trim() : '';
+                const orderNum = orderMatch ? orderMatch[1].trim() : '';
+
+                return (
+                  <div className="field" style={{ gridColumn: '1 / -1' }}>
+                    <label>Delivery Address & Order Details</label>
+                    <div style={{
+                      background: '#f0f7ff',
+                      border: '1.5px solid #93c5fd',
+                      borderRadius: '8px',
+                      padding: '10px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+                    }}>
+                      {delivery && (
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px' }}>
+                          <span style={{ fontSize: '16px', lineHeight: 1 }}>🚚</span>
+                          <div>
+                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Delivery Address: </strong>
+                            <span style={{ fontWeight: '600', color: '#0f172a' }}>{delivery}</span>
+                          </div>
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', paddingTop: '4px', borderTop: '1px solid #bfdbfe' }}>
+                        {orderNum && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px' }}>
+                            <span style={{ color: '#1e3a8a', fontWeight: '700' }}>Order Ref:</span>
+                            <span style={{ fontWeight: '700', color: '#1d4ed8', fontFamily: 'monospace' }}>#{orderNum}</span>
+                          </div>
+                        )}
+                        {email && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px' }}>
+                            <span style={{ fontSize: '13px' }}>✉️</span>
+                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Email:</strong>
+                            <span style={{ fontWeight: '600', color: '#0f172a' }}>{email}</span>
+                          </div>
+                        )}
+                        {paymentStatus && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
+                            <strong style={{ color: '#1e3a8a', fontWeight: '700' }}>Payment:</strong>
+                            <span style={{
+                              background: paymentStatus.toLowerCase() === 'paid' ? '#dcfce7' : '#fef3c7',
+                              color: paymentStatus.toLowerCase() === 'paid' ? '#15803d' : '#b45309',
+                              fontWeight: '800',
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              textTransform: 'uppercase',
+                              fontSize: '11px',
+                              letterSpacing: '0.04em'
+                            }}>
+                              ✓ {paymentStatus}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="field" style={{ gridColumn: '1 / -1' }}>
+                  <label>Delivery Address & Order Details</label>
+                  <textarea 
+                    value={saleToEdit.notes} 
+                    readOnly 
+                    rows={2}
+                    style={{
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      fontSize: '13px',
+                      padding: '8px 10px',
+                      border: '1.5px solid #cbd5e1',
+                      borderRadius: '6px',
+                      resize: 'none',
+                      fontWeight: '600',
+                      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+                      lineHeight: '1.4'
+                    }} 
+                  />
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -1419,8 +1610,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                       value={item.sale_rate}
                       onChange={(e) => updateRate(index, e.target.value)}
                       onKeyDown={(e) => handleItemKeyDown(e, index)}
-                      className={`rate-field right ${!canEditRate ? 'disabled' : ''}`}
-                      disabled={!canEditRate}
+                      onFocus={(e) => e.target.select()}
+                      className={`rate-field right ${(!canEditRate && !item.isPlaceholderN) ? 'disabled' : ''}`}
+                      disabled={!canEditRate && !item.isPlaceholderN}
                     />
                   </td>
 

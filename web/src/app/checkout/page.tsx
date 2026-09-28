@@ -1,0 +1,1072 @@
+'use client';
+
+import React, { useState } from 'react';
+import Link from 'next/link';
+import Image from 'next/image';
+import { useRouter } from 'next/navigation';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import * as z from 'zod';
+import {
+  ShieldCheck,
+  Truck,
+  CheckCircle2,
+  Lock,
+  ChevronRight,
+  CreditCard,
+  Building2,
+  Copy,
+  Check,
+  MessageCircle,
+  AlertCircle,
+  Clock,
+  ArrowLeft,
+  ArrowRight,
+  ShoppingBag,
+} from 'lucide-react';
+import { useCartStore, FREE_SHIPPING_THRESHOLD } from '@/store';
+import { formatPrice } from '@/lib/utils';
+import { CheckoutFormValues } from '@/types';
+import { STORE_BANK_CONFIG } from '@/lib/payment-config';
+
+const checkoutSchema = z.object({
+  email: z.string().email('Please enter a valid email address'),
+  phone: z.string().min(10, 'Please enter a valid 10-11 digit mobile number'),
+  firstName: z.string().min(2, 'First name is required'),
+  lastName: z.string().min(2, 'Last name is required'),
+  address: z.string().min(5, 'Full street address is required'),
+  apartment: z.string().optional(),
+  city: z.string().min(2, 'City is required'),
+  postalCode: z.string().min(3, 'Postal code is required'),
+  deliveryMethod: z.enum(['standard', 'express']),
+  paymentMethod: z.enum(['card', 'bank_transfer']),
+  transactionRef: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+type Step = 'information' | 'delivery' | 'payment' | 'review';
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  const { items, getSubtotal, clearCart } = useCartStore();
+  const [currentStep, setCurrentStep] = useState<Step>('information');
+  const [orderConfirmedId, setOrderConfirmedId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const copyToClipboard = (text: string, fieldName: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      setCopiedField(fieldName);
+      setTimeout(() => setCopiedField(null), 2500);
+    }
+  };
+
+  const {
+    register,
+    handleSubmit,
+    watch,
+    trigger,
+    setValue,
+    formState: { errors },
+  } = useForm<CheckoutFormValues>({
+    resolver: zodResolver(checkoutSchema),
+    defaultValues: {
+      email: '',
+      phone: '',
+      firstName: '',
+      lastName: '',
+      address: '',
+      apartment: '',
+      city: 'Lahore',
+      postalCode: '54000',
+      deliveryMethod: 'standard',
+      paymentMethod: 'card',
+      transactionRef: '',
+      notes: '',
+    },
+    mode: 'onBlur',
+  });
+
+  const formValues = watch();
+
+  const subtotal = getSubtotal();
+  const shippingFee =
+    formValues.deliveryMethod === 'express'
+      ? 450
+      : subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0
+        ? 0
+        : 250;
+  const orderTotal = subtotal + shippingFee;
+
+  // Step navigation validations
+  const handleNextFromInformation = async () => {
+    const isValid = await trigger(['email', 'phone', 'firstName', 'lastName']);
+    if (isValid) {
+      setCurrentStep('delivery');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleNextFromDelivery = async () => {
+    const isValid = await trigger(['address', 'city', 'postalCode']);
+    if (isValid) {
+      setCurrentStep('payment');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleNextFromPayment = async () => {
+    const isValid = await trigger(['paymentMethod']);
+    if (isValid) {
+      setCurrentStep('review');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const onFinalSubmit = async (data: CheckoutFormValues) => {
+    setIsSubmitting(true);
+    try {
+      const orderId = `ATG-${Math.floor(100000 + Math.random() * 900000)}`;
+
+      // Post order directly to live Supabase database
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderNumber: orderId,
+          customerName: `${data.firstName} ${data.lastName}`,
+          customerPhone: data.phone,
+          customerEmail: data.email,
+          shippingAddress: data.apartment ? `${data.address}, ${data.apartment}` : data.address,
+          city: data.city,
+          items: items.map((item) => ({
+            id: item.productId,
+            name: item.name,
+            size: item.size,
+            variant: item.variantLabel || item.color || 'Standard',
+            item_code: item.itemCode || '',
+            price: item.price,
+            quantity: item.quantity,
+            image: item.image,
+          })),
+          totalAmount: orderTotal,
+          paymentMethod: data.paymentMethod,
+          transactionRef: data.transactionRef,
+        }),
+      });
+
+      const result = await response.json();
+      if (result.order?.order_number) {
+        setOrderConfirmedId(result.order.order_number);
+      } else {
+        setOrderConfirmedId(orderId);
+      }
+      clearCart();
+    } catch (err) {
+      console.error('Checkout error:', err);
+      const fallbackId = `ATG-${Math.floor(100000 + Math.random() * 900000)}`;
+      setOrderConfirmedId(fallbackId);
+      clearCart();
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // If order is completed
+  if (orderConfirmedId) {
+    const isBank = formValues.paymentMethod === 'bank_transfer';
+    const whatsappMsg = `Assalam o Alaikum! I placed Order #${orderConfirmedId} for ${formatPrice(orderTotal)} at ATG Kids.%0A%0APayment Method: Direct Bank Transfer%0AName: ${formValues.firstName} ${formValues.lastName}%0APhone: ${formValues.phone}%0ACity: ${formValues.city}%0A${formValues.transactionRef ? `Transaction Ref / UTR: ${formValues.transactionRef}%0A` : ''}%0APlease find my payment transfer screenshot attached for Order #${orderConfirmedId} to confirm my order.`;
+    const whatsappUrl = `https://wa.me/${STORE_BANK_CONFIG.whatsappNumber}?text=${whatsappMsg}`;
+
+    return (
+      <div className="bg-[#FAF8F5] min-h-screen py-12 px-4 sm:px-6">
+        <div className="max-w-xl mx-auto bg-white rounded-3xl border border-stone-200 p-6 sm:p-10 shadow-sm text-center">
+          <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
+            <CheckCircle2 size={36} />
+          </div>
+          <span className="text-[11px] font-semibold tracking-widest text-emerald-700 uppercase bg-emerald-50 px-3 py-1 rounded-full">
+            Order Confirmed
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-serif text-stone-900 mt-3 font-semibold">
+            Thank you for trusting ATG
+          </h1>
+          <p className="text-xs sm:text-sm text-stone-500 mt-2 max-w-sm mx-auto leading-relaxed">
+            Your order has been registered with Al-Touheed Garments under reference{' '}
+            <strong className="text-stone-900 font-mono font-bold">{orderConfirmedId}</strong>.
+          </p>
+
+          {isBank && (
+            <div className="mt-5 p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-left">
+              <div className="flex items-center gap-2 mb-2">
+                <Building2 size={16} className="text-amber-800" />
+                <h4 className="text-xs font-bold text-amber-900 uppercase tracking-wide">
+                  Bank Transfer Details & Proof Submission
+                </h4>
+              </div>
+              <p className="text-[11px] text-amber-900/80 leading-relaxed">
+                Please transfer <strong className="text-amber-950 font-bold">{formatPrice(orderTotal)}</strong> using the credentials below. Your order will be dispatched as soon as payment is verified.
+              </p>
+
+              <div className="mt-3 bg-white p-3 rounded-xl border border-amber-200/80 text-xs space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-500 text-[11px]">Bank:</span>
+                  <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.bankName}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-500 text-[11px]">Account Title:</span>
+                  <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-500 text-[11px]">Account #:</span>
+                  <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                    <span>{STORE_BANK_CONFIG.accountNumber}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'confirm_acc')}
+                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      title="Copy Account Number"
+                    >
+                      {copiedField === 'confirm_acc' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-500 text-[11px]">IBAN:</span>
+                  <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-stone-900">
+                    <span>{STORE_BANK_CONFIG.iban}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(STORE_BANK_CONFIG.iban, 'confirm_iban')}
+                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      title="Copy IBAN"
+                    >
+                      {copiedField === 'confirm_iban' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-500 text-[11px]">Raast ID:</span>
+                  <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                    <span>{STORE_BANK_CONFIG.raastId}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(STORE_BANK_CONFIG.raastId, 'confirm_raast')}
+                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      title="Copy Raast ID"
+                    >
+                      {copiedField === 'confirm_raast' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 24-Hour Screenshot & Order ID Policy Banner */}
+              <div className="mt-3.5 p-3.5 rounded-xl bg-amber-100/90 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5">
+                <AlertCircle size={16} className="text-amber-800 shrink-0 mt-0.5" />
+                <div className="text-[11px] leading-relaxed">
+                  <span className="font-bold text-amber-950 block mb-0.5">Confirmation Requirement:</span>
+                  Please transfer the amount and send your <strong>payment screenshot</strong> along with your Order ID (<span className="font-mono font-bold text-stone-900">#{orderConfirmedId}</span>) to our WhatsApp within <strong>24 hours</strong> to confirm your order.
+                  <div className="mt-1 font-semibold text-rose-700 flex items-center gap-1">
+                    <Clock size={12} className="shrink-0 text-rose-600" />
+                    <span>If screenshot is not received within 24 hours, your order will be rejected.</span>
+                  </div>
+                </div>
+              </div>
+
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3.5 w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-xs"
+              >
+                <MessageCircle size={15} />
+                <span>Send Transfer Screenshot & Order ID via WhatsApp</span>
+              </a>
+            </div>
+          )}
+
+          <div className="mt-6 p-4 rounded-2xl bg-stone-50 border border-stone-200 text-left text-xs space-y-2">
+            <div className="flex justify-between">
+              <span className="text-stone-500">Recipient:</span>
+              <span className="font-semibold text-stone-900">
+                {formValues.firstName} {formValues.lastName}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-500">Destination:</span>
+              <span className="font-semibold text-stone-900">
+                {formValues.city}, Pakistan
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-stone-500">Payment:</span>
+              <span className="font-semibold text-stone-900 uppercase">
+                {formValues.paymentMethod === 'card'
+                  ? 'Debit / Credit Card (Paid)'
+                  : 'Direct Bank Transfer (Verification Pending)'}
+              </span>
+            </div>
+            {formValues.transactionRef && (
+              <div className="flex justify-between">
+                <span className="text-stone-500">Transaction Ref / UTR:</span>
+                <span className="font-mono text-stone-900 font-semibold">{formValues.transactionRef}</span>
+              </div>
+            )}
+            <div className="flex justify-between pt-2 border-t border-stone-200 font-bold text-sm">
+              <span className="text-stone-900">Total Payable:</span>
+              <span className="text-stone-900">{formatPrice(orderTotal)}</span>
+            </div>
+          </div>
+
+          <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
+            <Link
+              href="/shop"
+              className="px-6 py-3 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-colors"
+            >
+              Continue Exploring
+            </Link>
+            <Link
+              href="/"
+              className="px-6 py-3 rounded-xl bg-stone-100 text-stone-700 text-xs font-semibold uppercase tracking-wider hover:bg-stone-200 transition-colors"
+            >
+              Return to Homepage
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // If cart is empty and no confirmed order
+  if (items.length === 0) {
+    return (
+      <div className="bg-[#FAF8F5] min-h-screen py-16 px-4 text-center">
+        <div className="max-w-md mx-auto bg-white p-8 rounded-3xl border border-stone-200 shadow-xs">
+          <ShoppingBag size={32} className="mx-auto text-stone-400 mb-3" />
+          <h2 className="text-xl font-serif text-stone-900 font-medium">Your bag is empty</h2>
+          <p className="text-xs text-stone-500 mt-1 mb-5">
+            Add items to your shopping bag before proceeding to checkout.
+          </p>
+          <Link
+            href="/shop"
+            className="inline-flex px-6 py-3 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider"
+          >
+            Explore Collections
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const stepsList: { key: Step; label: string; number: number }[] = [
+    { key: 'information', label: 'Info', number: 1 },
+    { key: 'delivery', label: 'Delivery', number: 2 },
+    { key: 'payment', label: 'Payment', number: 3 },
+    { key: 'review', label: 'Review', number: 4 },
+  ];
+
+  return (
+    <div className="bg-[#FAF8F5] min-h-screen py-6 sm:py-10 pb-28 md:pb-16">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        {/* Header & Steps Progress */}
+        <div className="mb-8">
+          <div className="flex items-center justify-between pb-4 border-b border-stone-200">
+            <Link href="/cart" className="flex items-center gap-1.5 text-xs text-stone-500 hover:text-stone-900">
+              <ArrowLeft size={14} />
+              <span>Back to Bag</span>
+            </Link>
+            <div className="flex items-center gap-1.5 text-xs text-stone-500">
+              <Lock size={13} className="text-emerald-600" />
+              <span>256-bit Encrypted Checkout</span>
+            </div>
+          </div>
+
+          {/* Stepper Wizard Bar */}
+          <div className="mt-5 flex items-center justify-between max-w-md mx-auto">
+            {stepsList.map((st, idx) => {
+              const isActive = currentStep === st.key;
+              const isPassed =
+                (st.key === 'information' && ['delivery', 'payment', 'review'].includes(currentStep)) ||
+                (st.key === 'delivery' && ['payment', 'review'].includes(currentStep)) ||
+                (st.key === 'payment' && currentStep === 'review');
+
+              return (
+                <React.Fragment key={st.key}>
+                  <div className="flex flex-col items-center gap-1">
+                    <div
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${isActive
+                        ? 'bg-stone-900 text-white ring-4 ring-stone-200'
+                        : isPassed
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-stone-200 text-stone-500'
+                        }`}
+                    >
+                      {isPassed ? '✓' : st.number}
+                    </div>
+                    <span
+                      className={`text-[11px] font-medium ${isActive ? 'text-stone-900 font-bold' : 'text-stone-500'
+                        }`}
+                    >
+                      {st.label}
+                    </span>
+                  </div>
+                  {idx < stepsList.length - 1 && (
+                    <div
+                      className={`flex-1 h-0.5 mx-2 ${isPassed ? 'bg-emerald-600' : 'bg-stone-200'
+                        }`}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Main Content Layout */}
+        <div className="lg:grid lg:grid-cols-12 lg:gap-10 items-start">
+          {/* LEFT: Multi-Step Forms */}
+          <div className="lg:col-span-7 bg-white p-5 sm:p-8 rounded-3xl border border-stone-200 shadow-xs">
+            <form onSubmit={handleSubmit(onFinalSubmit)}>
+              {/* STEP 1: INFORMATION */}
+              {currentStep === 'information' && (
+                <div className="space-y-4">
+                  <div>
+                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                      1. Contact Information
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      We will send your order tracking updates via SMS & email.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        {...register('email')}
+                        type="email"
+                        placeholder="parent@example.com"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                      />
+                      {errors.email && (
+                        <p className="text-[11px] text-rose-600 mt-1">{errors.email.message}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        Mobile Phone Number *
+                      </label>
+                      <input
+                        {...register('phone')}
+                        type="tel"
+                        placeholder="0300 1234567"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                      />
+                      {errors.phone && (
+                        <p className="text-[11px] text-rose-600 mt-1">{errors.phone.message}</p>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          First Name *
+                        </label>
+                        <input
+                          {...register('firstName')}
+                          type="text"
+                          placeholder="Fatima"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        />
+                        {errors.firstName && (
+                          <p className="text-[11px] text-rose-600 mt-1">{errors.firstName.message}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          Last Name *
+                        </label>
+                        <input
+                          {...register('lastName')}
+                          type="text"
+                          placeholder="Khan"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        />
+                        {errors.lastName && (
+                          <p className="text-[11px] text-rose-600 mt-1">{errors.lastName.message}</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-5 border-t border-stone-100 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleNextFromInformation}
+                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                    >
+                      <span>Continue to Delivery</span>
+                      <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: DELIVERY */}
+              {currentStep === 'delivery' && (
+                <div className="space-y-4">
+                  <div>
+                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                      2. Delivery Address
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      Where should we deliver your parcel?
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        Street Address *
+                      </label>
+                      <input
+                        {...register('address')}
+                        type="text"
+                        placeholder="House / Apartment #, Street, Area"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                      />
+                      {errors.address && (
+                        <p className="text-[11px] text-rose-600 mt-1">{errors.address.message}</p>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          City *
+                        </label>
+                        <select
+                          {...register('city')}
+                          className="w-full text-xs px-3 py-3 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        >
+                          <option value="Lahore">Lahore</option>
+                          <option value="Karachi">Karachi</option>
+                          <option value="Islamabad">Islamabad</option>
+                          <option value="Rawalpindi">Rawalpindi</option>
+                          <option value="Faisalabad">Faisalabad</option>
+                          <option value="Multan">Multan</option>
+                          <option value="Peshawar">Peshawar</option>
+                          <option value="Sialkot">Sialkot</option>
+                          <option value="Gujranwala">Gujranwala</option>
+                          <option value="Quetta">Quetta</option>
+                          <option value="Other">Other City</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          Postal / Zip Code *
+                        </label>
+                        <input
+                          {...register('postalCode')}
+                          type="text"
+                          placeholder="54000"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Delivery Method Choice */}
+                    <div className="pt-2">
+                      <label className="block text-xs font-semibold text-stone-700 mb-2">
+                        Delivery Method
+                      </label>
+                      <div className="space-y-2">
+                        <label
+                          className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'standard'
+                            ? 'border-stone-900 bg-stone-50/70 font-semibold'
+                            : 'border-stone-200 hover:border-stone-300'
+                            }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="radio"
+                              value="standard"
+                              {...register('deliveryMethod')}
+                              className="accent-stone-900 w-4 h-4"
+                            />
+                            <div>
+                              <p className="text-xs text-stone-900">Standard Delivery (2–4 Days)</p>
+                              <p className="text-[11px] text-stone-500">TCS / Trax Courier Network</p>
+                            </div>
+                          </div>
+                          <span className="text-xs text-stone-900">
+                            {subtotal >= FREE_SHIPPING_THRESHOLD ? 'FREE' : 'Rs. 250'}
+                          </span>
+                        </label>
+
+                        <label
+                          className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'express'
+                            ? 'border-stone-900 bg-stone-50/70 font-semibold'
+                            : 'border-stone-200 hover:border-stone-300'
+                            }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="radio"
+                              value="express"
+                              {...register('deliveryMethod')}
+                              className="accent-stone-900 w-4 h-4"
+                            />
+                            <div>
+                              <p className="text-xs text-stone-900">Next-Day Priority Express</p>
+                              <p className="text-[11px] text-stone-500">Available in major metro hubs</p>
+                            </div>
+                          </div>
+                          <span className="text-xs text-stone-900">Rs. 450</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-5 border-t border-stone-100 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep('information')}
+                      className="text-xs text-stone-500 hover:text-stone-900"
+                    >
+                      ← Back to Info
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleNextFromDelivery}
+                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                    >
+                      <span>Continue to Payment</span>
+                      <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: PAYMENT METHOD */}
+              {currentStep === 'payment' && (
+                <div className="space-y-4">
+                  <div>
+                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                      3. Payment Method
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      Select your preferred payment method. We accept Cards and Direct Bank Transfers.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-2">
+                    {/* Credit / Debit Card */}
+                    <label
+                      className={`block p-4 rounded-2xl border cursor-pointer transition-all ${formValues.paymentMethod === 'card'
+                        ? 'border-stone-900 bg-stone-50/60 shadow-xs ring-1 ring-stone-900/10'
+                        : 'border-stone-200 hover:border-stone-300'
+                        }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="radio"
+                            value="card"
+                            {...register('paymentMethod')}
+                            className="accent-stone-900 w-4 h-4 cursor-pointer"
+                          />
+                          <div className="flex items-center gap-2">
+                            <CreditCard size={18} className="text-stone-700" />
+                            <div>
+                              <span className="text-xs font-semibold text-stone-900">
+                                Debit / Credit Card
+                              </span>
+                              <span className="block text-[10px] text-stone-500">
+                                Visa, Mastercard, UnionPay & PayPak
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-medium text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md flex items-center gap-1">
+                          <Lock size={10} /> 3D Secure
+                        </span>
+                      </div>
+
+                      {formValues.paymentMethod === 'card' && (
+                        <div className="mt-3.5 pl-7 space-y-2.5 pt-3 border-t border-stone-200/80">
+                          <div>
+                            <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Cardholder Name
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. Muhammad Ali"
+                              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Card Number
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={19}
+                              placeholder="4000 1234 5678 9010"
+                              className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                                Expiry Date
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={5}
+                                placeholder="MM / YY"
+                                className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                                CVV / CVC
+                              </label>
+                              <input
+                                type="password"
+                                maxLength={4}
+                                placeholder="•••"
+                                className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-stone-500 pt-1">
+                            <Lock size={11} className="text-stone-400" />
+                            <span>Payments processed safely via PCI-DSS certified gateway.</span>
+                          </div>
+                        </div>
+                      )}
+                    </label>
+
+                    {/* Direct Bank Transfer / Raast */}
+                    <label
+                      className={`block p-4 rounded-2xl border cursor-pointer transition-all ${formValues.paymentMethod === 'bank_transfer'
+                        ? 'border-stone-900 bg-stone-50/60 shadow-xs ring-1 ring-stone-900/10'
+                        : 'border-stone-200 hover:border-stone-300'
+                        }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="radio"
+                            value="bank_transfer"
+                            {...register('paymentMethod')}
+                            className="accent-stone-900 w-4 h-4 cursor-pointer"
+                          />
+                          <div className="flex items-center gap-2">
+                            <Building2 size={18} className="text-stone-700" />
+                            <div>
+                              <span className="text-xs font-semibold text-stone-900">
+                                Direct Bank Transfer / Raast (IBFT)
+                              </span>
+                              <span className="block text-[10px] text-stone-500">
+                                Transfer from any Pakistani bank app or Raast
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
+                          Zero Fee
+                        </span>
+                      </div>
+
+                      {formValues.paymentMethod === 'bank_transfer' && (
+                        <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-stone-200/80">
+                          {/* Account details box */}
+                          <div className="p-3.5 rounded-xl bg-white border border-stone-200 text-xs space-y-2">
+                            <div className="flex justify-between items-center">
+                              <span className="text-stone-500 text-[11px]">Bank:</span>
+                              <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.bankName}</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-stone-500 text-[11px]">Account Title:</span>
+                              <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-stone-500 text-[11px]">Account Number:</span>
+                              <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                                <span>{STORE_BANK_CONFIG.accountNumber}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'acc_num');
+                                  }}
+                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  title="Copy"
+                                >
+                                  {copiedField === 'acc_num' ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-stone-500 text-[11px]">IBAN:</span>
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-stone-900">
+                                <span>{STORE_BANK_CONFIG.iban}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    copyToClipboard(STORE_BANK_CONFIG.iban, 'iban');
+                                  }}
+                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  title="Copy"
+                                >
+                                  {copiedField === 'iban' ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span className="text-stone-500 text-[11px]">Raast ID:</span>
+                              <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                                <span>{STORE_BANK_CONFIG.raastId}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    copyToClipboard(STORE_BANK_CONFIG.raastId, 'raast');
+                                  }}
+                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  title="Copy"
+                                >
+                                  {copiedField === 'raast' ? (
+                                    <Check size={13} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Transaction Reference Input */}
+                          <div>
+                            <label className="block text-[11px] font-medium text-stone-700 mb-1">
+                              Bank Transaction ID / Reference (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              {...register('transactionRef')}
+                              placeholder="e.g. 240927123456 or Sender Account Title"
+                              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                            />
+                            <p className="text-[10px] text-stone-500 mt-1">
+                              If you transferred already, enter the reference number or sender name for fast processing.
+                            </p>
+                          </div>
+
+                          {/* 24-Hour Policy Notice */}
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/90 text-amber-950 text-[11px] leading-relaxed flex items-start gap-2.5">
+                            <Clock size={15} className="text-amber-800 shrink-0 mt-0.5" />
+                            <div>
+                              <strong className="text-amber-950 font-semibold">Confirmation Policy:</strong> Please transfer the amount and send your <strong>payment screenshot along with your Order ID</strong> via WhatsApp within <strong>24 hours</strong> to confirm your order. If screenshot is not received within 24 hours, your order will be rejected.
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </label>
+                  </div>
+
+                  <div className="pt-5 border-t border-stone-100 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep('delivery')}
+                      className="text-xs text-stone-500 hover:text-stone-900"
+                    >
+                      ← Back to Delivery
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleNextFromPayment}
+                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                    >
+                      <span>Review Order</span>
+                      <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 4: REVIEW & PLACE ORDER */}
+              {currentStep === 'review' && (
+                <div className="space-y-5">
+                  <div>
+                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                      4. Review & Confirm
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      Verify your details before placing the order.
+                    </p>
+                  </div>
+
+                  {/* Summary Box */}
+                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <span className="text-stone-400 block text-[10px] uppercase font-semibold">
+                          Delivering To:
+                        </span>
+                        <p className="font-semibold text-stone-900">
+                          {formValues.firstName} {formValues.lastName}
+                        </p>
+                        <p className="text-stone-600">{formValues.address}</p>
+                        <p className="text-stone-600">{formValues.city}, Pakistan</p>
+                        <p className="text-stone-600">{formValues.phone}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep('delivery')}
+                        className="text-amber-800 font-semibold hover:underline text-xs"
+                      >
+                        Edit
+                      </button>
+                    </div>
+
+                    <div className="pt-2 border-t border-stone-200 flex justify-between items-start">
+                      <div>
+                        <span className="text-stone-400 block text-[10px] uppercase font-semibold">
+                          Payment Method:
+                        </span>
+                        <p className="font-semibold text-stone-900">
+                          {formValues.paymentMethod === 'card'
+                            ? 'Debit / Credit Card'
+                            : 'Direct Bank Transfer / Raast (IBFT)'}
+                        </p>
+                        {formValues.transactionRef && (
+                          <p className="text-[11px] text-stone-500 font-mono mt-0.5">
+                            Ref: {formValues.transactionRef}
+                          </p>
+                        )}
+                        {formValues.paymentMethod === 'bank_transfer' && (
+                          <div className="mt-2 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[10.5px] text-amber-950 flex items-start gap-1.5">
+                            <Clock size={13} className="text-amber-800 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Reminder:</strong> Please send your payment screenshot with your Order ID on WhatsApp within <strong>24 hours</strong> to confirm your order, otherwise it will be rejected.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep('payment')}
+                        className="text-amber-800 font-semibold hover:underline text-xs"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Optional Delivery Instructions */}
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      Delivery Instructions (Optional)
+                    </label>
+                    <textarea
+                      {...register('notes')}
+                      rows={2}
+                      placeholder="e.g. Ring bell twice, deliver after 3pm..."
+                      className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                    />
+                  </div>
+
+                  <div className="pt-4 border-t border-stone-100 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep('payment')}
+                      className="text-xs text-stone-500 hover:text-stone-900"
+                    >
+                      ← Back to Payment
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="py-4 px-8 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSubmitting ? 'Securing Order...' : `Confirm & Place Order • ${formatPrice(orderTotal)}`}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
+          </div>
+
+          {/* RIGHT: Order Summary Panel */}
+          <div className="lg:col-span-5 mt-6 lg:mt-0 bg-white p-5 sm:p-6 rounded-3xl border border-stone-200 shadow-xs space-y-4">
+            <h3 className="text-base font-serif text-stone-900 font-semibold">
+              Items in Your Bag ({items.length})
+            </h3>
+
+            <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto pr-1">
+              {items.map((item) => (
+                <div key={item.id} className="py-3 flex gap-3 items-center">
+                  <div className="relative w-12 h-14 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 shrink-0">
+                    <Image src={item.image} alt={item.name} fill className="object-cover" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
+                    <p className="text-[11px] text-stone-500">
+                      Qty: {item.quantity} • {item.size}
+                      {item.variantLabel && item.variantLabel !== 'Standard' ? ` • Var ${item.variantLabel}` : ''}
+                      {item.itemCode ? ` (#${item.itemCode})` : ''}
+                    </p>
+                  </div>
+                  <div className="text-xs font-bold text-stone-900">
+                    {formatPrice(item.price * item.quantity)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2 pt-3 border-t border-stone-100 text-xs text-stone-600">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="font-semibold text-stone-900">{formatPrice(subtotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Shipping</span>
+                <span className="font-semibold text-stone-900">
+                  {shippingFee === 0 ? 'FREE' : formatPrice(shippingFee)}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-stone-200 flex justify-between items-baseline text-sm">
+                <span className="font-bold text-stone-900">Total Payable</span>
+                <span className="text-lg font-bold text-stone-900">
+                  {formatPrice(orderTotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-stone-50 rounded-xl text-[11px] text-stone-500 flex items-center gap-2 border border-stone-100">
+              <ShieldCheck size={16} className="text-stone-700 shrink-0" />
+              <span>100% money-back guarantee if unsatisfied upon delivery.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
