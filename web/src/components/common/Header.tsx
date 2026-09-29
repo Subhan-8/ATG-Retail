@@ -40,9 +40,11 @@ export function Header() {
       {/* Top Announcement Bar */}
       <div className="bg-[#171717] text-[#EDE8E1] text-[11px] sm:text-xs tracking-wider uppercase py-2 px-4 text-center font-medium">
         <div className="max-w-7xl mx-auto flex items-center justify-center gap-2">
-          <span>Free Delivery on Orders Over Rs. 3,500</span>
+          <span>Free Delivery Min Order Rs. 3,000</span>
+          <span className="opacity-40">•</span>
+          <span>Lifetime Returns</span>
           <span className="hidden sm:inline opacity-40">•</span>
-          <span className="hidden sm:inline">Card Payments & Bank Transfers Only </span>
+          <span className="hidden sm:inline">Cards & Direct Bank Transfer</span>
         </div>
       </div>
 

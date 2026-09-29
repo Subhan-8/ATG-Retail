@@ -243,7 +243,7 @@ export default function CartPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <RotateCcw size={16} className="text-stone-800 shrink-0" />
-                  <span>14-day seamless exchange policy</span>
+                  <span>Lifetime Returns & exchange guarantee</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <ShieldCheck size={16} className="text-stone-800 shrink-0" />

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { CartItem, WishlistItem, Product } from '@/types';
 
-export const FREE_SHIPPING_THRESHOLD = 3500;
+export const FREE_SHIPPING_THRESHOLD = 3000;
 
 interface CartStore {
   items: CartItem[];

@@ -601,8 +601,12 @@ export default function CheckoutPage() {
                               className="accent-stone-900 w-4 h-4"
                             />
                             <div>
-                              <p className="text-xs text-stone-900">Standard Delivery (2–4 Days)</p>
-                              <p className="text-[11px] text-stone-500">TCS / Trax Courier Network</p>
+                              <p className="text-xs text-stone-900 font-medium">Standard Delivery (2–4 Days)</p>
+                              <p className="text-[11px] text-stone-500">
+                                {subtotal >= FREE_SHIPPING_THRESHOLD
+                                  ? 'Free Delivery unlocked (Orders over Rs. 3,000)'
+                                  : 'TCS / Trax Courier (Free on orders over Rs. 3,000)'}
+                              </p>
                             </div>
                           </div>
                           <span className="text-xs text-stone-900">
@@ -1060,9 +1064,9 @@ export default function CheckoutPage() {
               </div>
             </div>
 
-            <div className="p-3 bg-stone-50 rounded-xl text-[11px] text-stone-500 flex items-center gap-2 border border-stone-100">
+            <div className="p-3 bg-stone-50 rounded-xl text-[11px] text-stone-600 flex items-center gap-2 border border-stone-100">
               <ShieldCheck size={16} className="text-stone-700 shrink-0" />
-              <span>100% money-back guarantee if unsatisfied upon delivery.</span>
+              <span>Lifetime Returns Guarantee & full customer satisfaction.</span>
             </div>
           </div>
         </div>

@@ -323,8 +323,8 @@ export default async function HomePage() {
             </div>
             <div className="p-4 rounded-2xl bg-white border border-[#EBE6DE]">
               <HeartHandshake className="text-[#B36B4F] mb-2" size={24} />
-              <h4 className="text-xs font-bold text-slate-900">Hassle-Free Size Swaps</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Need a different size? Exchange at your doorstep in 7 days.</p>
+              <h4 className="text-xs font-bold text-slate-900">Lifetime Returns</h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">Need a different size or style? Enjoy our lifetime returns and exchange guarantee.</p>
             </div>
           </div>
         </div>

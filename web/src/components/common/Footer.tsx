@@ -14,13 +14,13 @@ export function Footer() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6 pb-12 border-b border-slate-800">
           <div className="flex flex-col items-center text-center p-3">
             <Truck size={24} className="text-[#D9A036] mb-2.5" />
-            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">Express Delivery</h4>
-            <p className="text-[11px] text-slate-400 mt-1">2-4 working days nationwide</p>
+            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">Free Delivery</h4>
+            <p className="text-[11px] text-slate-400 mt-1">Min. order Rs. 3,000 nationwide</p>
           </div>
           <div className="flex flex-col items-center text-center p-3">
             <RotateCcw size={24} className="text-[#D9A036] mb-2.5" />
-            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">Effortless Exchanges</h4>
-            <p className="text-[11px] text-slate-400 mt-1">7-day hassle-free size swaps</p>
+            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">Lifetime Returns</h4>
+            <p className="text-[11px] text-slate-400 mt-1">Hassle-free size swaps & returns</p>
           </div>
           <div className="flex flex-col items-center text-center p-3">
             <ShieldCheck size={24} className="text-[#D9A036] mb-2.5" />
@@ -73,7 +73,7 @@ export function Footer() {
             <ul className="space-y-2 text-slate-400">
               <li><Link href="/shop" className="hover:text-white transition-colors">Size Guide & Measuring Chart</Link></li>
               <li><Link href="/cart" className="hover:text-white transition-colors">Order Tracking</Link></li>
-              <li><Link href="/shop" className="hover:text-white transition-colors">Shipping & Returns Policy</Link></li>
+              <li><Link href="/shop" className="hover:text-white transition-colors">Lifetime Returns & Shipping Policy</Link></li>
               <li><Link href="/wishlist" className="hover:text-white transition-colors">Saved Wishlist</Link></li>
               <li><Link href="/login" className="hover:text-white transition-colors">My Account</Link></li>
             </ul>

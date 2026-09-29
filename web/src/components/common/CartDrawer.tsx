@@ -197,6 +197,12 @@ export function CartDrawer() {
                   View Full Cart & Order Summary
                 </button>
               </Link>
+
+              <div className="text-center pt-0.5">
+                <span className="text-[10px] text-slate-400 font-medium">
+                  Lifetime Returns Guarantee • Free Delivery Min. Rs. 3,000
+                </span>
+              </div>
             </div>
           </div>
         )}

@@ -543,12 +543,12 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
               <div className="flex flex-col items-center gap-1 p-2 rounded-xl bg-stone-50/70">
                 <Truck size={17} className="text-stone-700" />
                 <span className="font-semibold text-stone-800">Free Delivery</span>
-                <span className="text-[10px] text-stone-400">Orders over Rs. 3,500</span>
+                <span className="text-[10px] text-stone-400">Min. order Rs. 3,000</span>
               </div>
               <div className="flex flex-col items-center gap-1 p-2 rounded-xl bg-stone-50/70">
                 <RotateCcw size={17} className="text-stone-700" />
-                <span className="font-semibold text-stone-800">14-Day Exchanges</span>
-                <span className="text-[10px] text-stone-400">Easy size swap</span>
+                <span className="font-semibold text-stone-800">Lifetime Returns</span>
+                <span className="text-[10px] text-stone-400">Hassle-free guarantee</span>
               </div>
               <div className="flex flex-col items-center gap-1 p-2 rounded-xl bg-stone-50/70">
                 <ShieldCheck size={17} className="text-stone-700" />
@@ -653,10 +653,10 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                 {openSections.shipping && (
                   <div className="mt-2 text-xs text-stone-600 leading-relaxed space-y-1.5">
                     <p>
-                      <strong>Standard Delivery:</strong> 2–4 business days across Pakistan.
+                      <strong>Free Delivery:</strong> Minimum order Rs. 3,000 across Pakistan (flat Rs. 250 for orders below Rs. 3,000). Delivered in 2–4 business days nationwide.
                     </p>
                     <p>
-                      <strong>Shipping Charges:</strong> Free on orders over Rs. 3,500. Flat Rs. 250 for orders below.
+                      <strong>Lifetime Returns:</strong> We offer lifetime returns and size exchanges on all unworn, unwashed items with tags intact.
                     </p>
                     <p>
                       <strong>Secure Payments:</strong> Debit/Credit Cards & Direct Bank Transfer (IBFT/Raast) only.
