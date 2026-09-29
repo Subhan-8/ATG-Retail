@@ -90,25 +90,18 @@ export function mapSupabaseToProduct(
     mainImageUrl = variantImages['A'] || Object.values(variantImages)[0];
   }
 
-  // Fallback high-fashion editorial imagery based on category
-  const fallbackImages =
-    gender === 'girls'
-      ? ['/atg_girls_banner.jpg', '/girl_dress.jpg']
-      : gender === 'baby'
-      ? ['/atg_baby_banner.jpg', '/hero_banner.jpg']
-      : ['/atg_boys_banner.jpg', '/boy_kurta.jpg'];
-
   const collectedImages: string[] = [];
-  if (mainImageUrl) {
+  if (mainImageUrl && !mainImageUrl.includes('banner') && !mainImageUrl.includes('unsplash')) {
     collectedImages.push(mainImageUrl);
   }
   Object.values(variantImages).forEach((vUrl) => {
-    if (vUrl && !collectedImages.includes(vUrl)) {
+    if (vUrl && !vUrl.includes('banner') && !vUrl.includes('unsplash') && !collectedImages.includes(vUrl)) {
       collectedImages.push(vUrl);
     }
   });
 
-  const images = collectedImages.length > 0 ? [...collectedImages, ...fallbackImages] : fallbackImages;
+  // Only real photos uploaded for this piece — strictly no mock banners or stock photos
+  const images = collectedImages;
 
   // Clean name: If custom item name was typed in Item Entry, use it. Otherwise, display as it currently does.
   const customTitle = (customItemName || raw.item_name || '').trim();
@@ -120,10 +113,13 @@ export function mapSupabaseToProduct(
   // Clean slug
   const slug = `${formattedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}-${raw.id}`;
 
-  // Map and deduplicate variants by label / size / item_code
+  // Filter ONLY in-stock variants: if some variants are not in stock, do not show them
+  const inStockRawVariants = variants.filter((v) => (v.stock_quantity || 0) > 0);
+
+  // Map and deduplicate in-stock variants
   const seenKeys = new Set<string>();
   const mappedVariants: ProductVariant[] = [];
-  for (const v of variants) {
+  for (const v of inStockRawVariants) {
     const key = `${v.label || ''}-${v.size || ''}-${v.item_code || ''}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -141,13 +137,24 @@ export function mapSupabaseToProduct(
     });
   }
 
-  const sizes = mappedVariants.length > 0
-    ? Array.from(new Set(mappedVariants.map((v) => v.size)))
-    : raw.size_range
-    ? raw.size_range.split('-').map((s) => s.trim())
-    : ['Standard'];
+  // Sort in-stock variants from smallest size to largest size
+  mappedVariants.sort((a, b) => {
+    const weightDiff = getSizeWeight(a.size) - getSizeWeight(b.size);
+    if (weightDiff !== 0) return weightDiff;
+    const priceDiff = a.salePrice - b.salePrice;
+    if (priceDiff !== 0) return priceDiff;
+    return a.label.localeCompare(b.label);
+  });
+
+  // Only show sizes that are currently in stock
+  const sizes = Array.from(new Set(mappedVariants.map((v) => v.size)));
 
   const totalStock = mappedVariants.reduce((sum, v) => sum + v.stock, 0);
+
+  // Price must show the price of the smallest in-stock size (not average price)
+  const smallestInStockVariant = mappedVariants[0];
+  const displayPrice = smallestInStockVariant ? smallestInStockVariant.salePrice : (raw.sale_rate || 1450);
+  const compareAtPrice = Math.round(displayPrice * 1.25);
 
   return {
     id: `atg-sp-${raw.id}`,
@@ -157,12 +164,12 @@ export function mapSupabaseToProduct(
     category,
     gender,
     ageRange: raw.size_range || '2-8Y',
-    price: raw.sale_rate || 1450,
-    compareAtPrice: Math.round((raw.sale_rate || 1450) * 1.25),
+    price: displayPrice,
+    compareAtPrice,
     discount: 20,
-    rating: 4.8,
-    reviewCount: 18,
-    inStock: totalStock > 0 || mappedVariants.length === 0,
+    rating: 0,
+    reviewCount: 0,
+    inStock: totalStock > 0 && mappedVariants.length > 0,
     isNew: true,
     isFeatured: true,
     images,
@@ -188,6 +195,26 @@ export function mapSupabaseToProduct(
     sku: raw.sku,
     posCategory: raw.category,
   };
+}
+
+/**
+ * Helper to calculate weight for sorting clothing sizes ascending
+ */
+export function getSizeWeight(sizeStr: string): number {
+  if (!sizeStr) return 999;
+  const s = sizeStr.trim().toLowerCase();
+  if (s === 'zero' || s === '0') return 0;
+  if (s === 'nb' || s === 'newborn') return 0.5;
+  if (s === 'xs') return 40;
+  if (s === 's') return 41;
+  if (s === 'm') return 42;
+  if (s === 'l') return 43;
+  if (s === 'xl') return 44;
+  if (s === 'xxl' || s === '2xl') return 45;
+  if (s === '3xl') return 46;
+  const num = parseFloat(s);
+  if (!isNaN(num)) return num;
+  return 500;
 }
 
 /**
@@ -234,10 +261,10 @@ export async function getLiveProducts(limit = 1500): Promise<Product[]> {
       return [];
     }
 
-    // Only return pieces that were published or uploaded with images from the app
+    // Only return pieces that have real images AND are currently in stock (fully out-of-stock items excluded)
     const liveProducts = rawProducts
       .map((p) => mapSupabaseToProduct(p, p.product_variants || []))
-      .filter((p) => p.isLive === true || Boolean(p.itemNo && (p.images.length > 0 && !p.images[0].includes('banner'))));
+      .filter((p) => p.images.length > 0 && p.inStock && p.variants.length > 0);
 
     return liveProducts;
   } catch (err) {

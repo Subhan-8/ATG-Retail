@@ -25,7 +25,6 @@ import { formatPrice } from '@/lib/utils';
 import { RatingStars } from '@/components/common/RatingStars';
 import { SizeGuideModal } from '@/components/product/SizeGuideModal';
 import { ProductCarousel } from '@/components/product/ProductCarousel';
-import { MOCK_REVIEWS } from '@/lib/mock-data';
 
 interface ProductDetailClientProps {
   product: Product;
@@ -135,9 +134,6 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
     router.push('/checkout');
   };
 
-  // Reviews for this product or general mock reviews
-  const productReviews = MOCK_REVIEWS.slice(0, 3);
-
   return (
     <div className="bg-[#FAF8F5] min-h-screen pb-28 md:pb-20">
       {/* Breadcrumb Navigation */}
@@ -170,7 +166,7 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
           <div className="lg:col-span-7 space-y-3">
             <div className="relative aspect-[3/4] w-full rounded-2xl sm:rounded-3xl overflow-hidden bg-[#F8F6F2] border border-stone-200 shadow-xs">
               <Image
-                src={product.images[activeImageIndex] || product.images[0] || '/boy_kurta.jpg'}
+                src={product.images[activeImageIndex] || product.images[0] || '/placeholder-clothing.svg'}
                 alt={product.name}
                 fill
                 priority
@@ -307,13 +303,15 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
               </h1>
 
               {/* Rating */}
-              <div className="flex items-center gap-2 mt-2">
-                <RatingStars rating={product.rating} />
-                <span className="text-xs font-semibold text-stone-900">
-                  {product.rating.toFixed(1)}
-                </span>
-                <span className="text-xs text-stone-400">({product.reviewCount} customer reviews)</span>
-              </div>
+              {product.reviewCount > 0 && (
+                <div className="flex items-center gap-2 mt-2">
+                  <RatingStars rating={product.rating} />
+                  <span className="text-xs font-semibold text-stone-900">
+                    {product.rating.toFixed(1)}
+                  </span>
+                  <span className="text-xs text-stone-400">({product.reviewCount} customer reviews)</span>
+                </div>
+              )}
 
               {/* Price Display */}
               <div className="flex items-baseline gap-3 mt-4 pb-4 border-b border-stone-100">
@@ -349,14 +347,14 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                 </button>
               </div>
 
-              {/* Size Buttons Grid */}
+              {/* Size Buttons Grid - Only show sizes currently in stock */}
               <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
                 {product.sizes.map((sz) => {
                   const isSelected = selectedSize.toLowerCase() === sz.toLowerCase();
-                  const sizeVars = product.variants.filter((v) => v.size.toLowerCase() === sz.toLowerCase());
+                  const sizeVars = product.variants.filter((v) => v.size.toLowerCase() === sz.toLowerCase() && (v.stock || 0) > 0);
                   const totalSizeStock = sizeVars.reduce((sum, v) => sum + v.stock, 0);
+                  if (totalSizeStock <= 0) return null;
                   const isLowStock = totalSizeStock <= 3 && totalSizeStock > 0;
-                  const isSizeSoldOut = totalSizeStock <= 0;
 
                   return (
                     <button
@@ -374,8 +372,6 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                       className={`relative py-2.5 px-1 text-center rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
                         isSelected
                           ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
-                          : isSizeSoldOut
-                          ? 'bg-stone-100 text-stone-400 border-stone-200 opacity-60'
                           : 'bg-stone-50 text-stone-800 border-stone-200 hover:border-stone-400'
                       }`}
                     >
@@ -385,18 +381,13 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                           {totalSizeStock} left
                         </span>
                       )}
-                      {isSizeSoldOut && (
-                        <span className="absolute -top-1.5 -right-1 bg-stone-500 text-[8px] text-white px-1 rounded-full font-semibold">
-                          0
-                        </span>
-                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Respective Variants for the selected size (e.g. A/B for S, C/D for M) */}
+            {/* Respective Variants for the selected size - Only in-stock variants */}
             {variantsForSelectedSize.length > 0 && (
               <div className="mt-5 pt-4 border-t border-stone-100 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
@@ -414,7 +405,7 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {variantsForSelectedSize.map((v) => {
+                  {variantsForSelectedSize.filter((v) => (v.stock || 0) > 0).map((v) => {
                     const isSelected = currentVariant?.id === v.id;
                     return (
                       <button
@@ -443,15 +434,7 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                             <span className="text-xs font-bold truncate">
                               {v.label ? `Variant ${v.label}` : `Size ${v.size}`}
                             </span>
-                            {v.stock <= 0 ? (
-                              <span
-                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                                  isSelected ? 'bg-stone-700 text-stone-200' : 'bg-stone-200 text-stone-500'
-                                }`}
-                              >
-                                Sold Out
-                              </span>
-                            ) : v.stock <= 3 ? (
+                            {v.stock <= 3 && (
                               <span
                                 className={`text-[9px] font-bold px-1 rounded shrink-0 ${
                                   isSelected
@@ -461,7 +444,7 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                               >
                                 {v.stock} left
                               </span>
-                            ) : null}
+                            )}
                           </div>
                           {v.itemCode && (
                             <div
@@ -684,49 +667,6 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
             </div>
           </div>
         </div>
-
-        {/* Customer Reviews Section */}
-        <section className="mt-14 pt-10 border-t border-stone-200">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-serif text-stone-900">
-                Customer Experiences
-              </h2>
-              <p className="text-xs sm:text-sm text-stone-500 mt-1">
-                Verified feedback from parents who trust ATG Kids / Al-Touheed Garments for their children’s wardrobe.
-              </p>
-            </div>
-            <div className="flex items-center gap-3 bg-white p-3 rounded-2xl border border-stone-200 self-start sm:self-auto">
-              <span className="text-2xl font-bold text-stone-900">{product.rating.toFixed(1)}</span>
-              <div>
-                <RatingStars rating={product.rating} />
-                <span className="text-[11px] text-stone-500 block">Based on {product.reviewCount} reviews</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {productReviews.map((rev) => (
-              <div
-                key={rev.id}
-                className="bg-white p-5 rounded-2xl border border-stone-200 space-y-3 shadow-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <RatingStars rating={rev.rating} size={13} />
-                  <span className="text-[10px] text-stone-400">{rev.date}</span>
-                </div>
-                <h4 className="text-xs font-bold text-stone-900 leading-snug">{rev.title}</h4>
-                <p className="text-xs text-stone-600 leading-relaxed">{rev.comment}</p>
-                <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-[11px] text-stone-500">
-                  <span className="font-semibold text-stone-800">{rev.author}</span>
-                  <span className="text-emerald-700 flex items-center gap-1 text-[10px]">
-                    <Check size={11} /> Verified Buyer
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
 
         {/* Complete the Look / Related Products Carousel */}
         {relatedProducts.length > 0 && (

@@ -5,7 +5,7 @@ import { ArrowRight, Sparkles, Shield, HeartHandshake, Leaf, Camera } from 'luci
 import { Button } from '@/components/ui/Button';
 import { ProductCarousel } from '@/components/product/ProductCarousel';
 import { ProductGrid } from '@/components/product/ProductGrid';
-import { CATEGORIES, AGE_GROUPS, MOCK_REVIEWS } from '@/lib/mock-data';
+import { CATEGORIES, AGE_GROUPS } from '@/lib/mock-data';
 import { getLiveProducts } from '@/lib/products';
 
 function InstagramIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
@@ -327,38 +327,6 @@ export default async function HomePage() {
               <p className="text-[11px] text-slate-500 mt-0.5">Need a different size? Exchange at your doorstep in 7 days.</p>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* 13. CUSTOMER REVIEWS */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="text-center max-w-md mx-auto mb-8">
-          <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase">
-            COMMUNITY LOVE
-          </span>
-          <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
-            What Parents Say
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {MOCK_REVIEWS.map((rev) => (
-            <div key={rev.id} className="p-5 rounded-2xl bg-white border border-[#EBE6DE] flex flex-col justify-between shadow-xs">
-              <div>
-                <div className="flex items-center gap-1 text-[#D9A036] mb-2">
-                  {[...Array(rev.rating)].map((_, i) => (
-                    <span key={i}>★</span>
-                  ))}
-                </div>
-                <h4 className="text-xs font-bold text-slate-900 mb-1.5">&ldquo;{rev.title}&rdquo;</h4>
-                <p className="text-xs text-slate-600 leading-relaxed">&ldquo;{rev.comment}&rdquo;</p>
-              </div>
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-900">{rev.author}, {rev.city}</span>
-                <span className="text-slate-400">{rev.date}</span>
-              </div>
-            </div>
-          ))}
         </div>
       </section>
 

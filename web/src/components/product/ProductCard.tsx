@@ -40,7 +40,7 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
       <div className="relative w-full aspect-[3/4] bg-[#F7F5F0] overflow-hidden block">
         <Link href={`/product/${product.slug}`} className="absolute inset-0 block p-2" aria-label={product.name}>
           <Image
-            src={product.images[0] || '/boy_kurta.jpg'}
+            src={product.images[0] || '/placeholder-clothing.svg'}
             alt={product.name}
             fill
             priority={priority}
@@ -174,9 +174,11 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
           </Link>
 
           {/* Rating */}
-          <div className="mt-1.5 flex items-center gap-1.5">
-            <RatingStars rating={product.rating} count={product.reviewCount} size={11} />
-          </div>
+          {product.reviewCount > 0 && (
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <RatingStars rating={product.rating} count={product.reviewCount} size={11} />
+            </div>
+          )}
         </div>
 
         {/* Price Row */}

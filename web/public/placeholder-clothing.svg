@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="100%" height="100%" fill="none">
+  <rect width="400" height="500" fill="#F7F5F0" />
+  <g transform="translate(140, 190)" stroke="#B36B4F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.6">
+    <!-- Garment silhouette hanger and dress -->
+    <path d="M60 20 C60 5, 45 5, 45 15 C45 25, 60 25, 60 35 L110 55 L95 105 L80 100 L80 140 L40 140 L40 100 L25 105 L10 55 Z" />
+    <path d="M45 40 Q60 55 75 40" />
+  </g>
+  <text x="200" y="360" text-anchor="middle" font-family="serif" font-size="14" font-weight="600" fill="#8C827A" letter-spacing="2">
+    AL-TOUHEED GARMENTS
+  </text>
+  <text x="200" y="380" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="500" fill="#A89F96" letter-spacing="1">
+    PREMIUM COLLECTION
+  </text>
+</svg>

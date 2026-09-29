@@ -9,6 +9,7 @@ import { FilterDrawer } from '@/components/shop/FilterDrawer';
 import { SortDrawer } from '@/components/shop/SortDrawer';
 import { formatPrice } from '@/lib/utils';
 import { matchesSmartSearch } from '@/lib/search';
+import { getSizeWeight } from '@/lib/products';
 
 function getPageNumbers(currentPage: number, totalPages: number): (number | '...')[] {
   if (totalPages <= 7) {
@@ -91,23 +92,18 @@ export function ShopCatalog({
     return Array.from(cats).sort();
   }, [productsList]);
 
-  // Dynamically extract actual sizes from variants and size ranges
+  // Dynamically extract actual in-stock sizes from variants and size ranges
   const availableSizes = useMemo(() => {
     const sizes = new Set<string>();
     productsList.forEach((p) => {
-      (p.sizes || []).forEach((s) => sizes.add(s));
       (p.variants || []).forEach((v) => {
-        if (v.size) sizes.add(v.size);
+        if (v.size && (v.stock || 0) > 0) sizes.add(v.size);
       });
+      if (sizes.size === 0) {
+        (p.sizes || []).forEach((s) => sizes.add(s));
+      }
     });
-    return Array.from(sizes).sort((a, b) => {
-      const numA = parseInt(a, 10);
-      const numB = parseInt(b, 10);
-      if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-      if (!isNaN(numA)) return -1;
-      if (!isNaN(numB)) return 1;
-      return a.localeCompare(b);
-    });
+    return Array.from(sizes).sort((a, b) => getSizeWeight(a) - getSizeWeight(b));
   }, [productsList]);
 
   const availableGenders = useMemo(

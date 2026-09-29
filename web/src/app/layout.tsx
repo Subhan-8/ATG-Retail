@@ -1,12 +1,14 @@
 import type { Metadata } from 'next';
 import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
+import { Suspense } from 'react';
 import { Header } from '@/components/common/Header';
 import { Footer } from '@/components/common/Footer';
 import { MobileBottomNav } from '@/components/common/MobileBottomNav';
 import { CartDrawer } from '@/components/common/CartDrawer';
 import { SearchModal } from '@/components/common/SearchModal';
 import { TouchFeedbackInit } from '@/components/common/TouchFeedbackInit';
+import { NavigationProgressBar } from '@/components/common/NavigationProgressBar';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -40,6 +42,9 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${plusJakarta.variable}`}>
       <body className="min-h-screen flex flex-col font-sans antialiased bg-[#FAF8F5] text-slate-900 selection:bg-[#B36B4F] selection:text-white">
+        <Suspense fallback={null}>
+          <NavigationProgressBar />
+        </Suspense>
         <Header />
         <TouchFeedbackInit />
         
