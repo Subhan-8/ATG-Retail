@@ -25,13 +25,14 @@ import { formatPrice } from '@/lib/utils';
 import { RatingStars } from '@/components/common/RatingStars';
 import { SizeGuideModal } from '@/components/product/SizeGuideModal';
 import { ProductCarousel } from '@/components/product/ProductCarousel';
-import { MOCK_PRODUCTS, MOCK_REVIEWS } from '@/lib/mock-data';
+import { MOCK_REVIEWS } from '@/lib/mock-data';
 
 interface ProductDetailClientProps {
   product: Product;
+  relatedProducts?: Product[];
 }
 
-export function ProductDetailClient({ product }: ProductDetailClientProps) {
+export function ProductDetailClient({ product, relatedProducts = [] }: ProductDetailClientProps) {
   const router = useRouter();
   const { addItem, openCart } = useCartStore();
   const { isInWishlist, toggleWishlist } = useWishlistStore();
@@ -133,11 +134,6 @@ export function ProductDetailClient({ product }: ProductDetailClientProps) {
     addItem(product, selectedSize, variantLabel, quantity, currentVariant);
     router.push('/checkout');
   };
-
-  // Filter related products
-  const relatedProducts = MOCK_PRODUCTS.filter(
-    (p) => p.id !== product.id && (p.category === product.category || p.gender === product.gender)
-  ).slice(0, 6);
 
   // Reviews for this product or general mock reviews
   const productReviews = MOCK_REVIEWS.slice(0, 3);
@@ -301,7 +297,7 @@ export function ProductDetailClient({ product }: ProductDetailClientProps) {
                 ) : (
                   <span className="text-emerald-700 font-medium flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full text-xs">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    {product.isLivePos ? 'In Store Inventory' : 'In Stock'}
+                    In Stock
                   </span>
                 )}
               </div>

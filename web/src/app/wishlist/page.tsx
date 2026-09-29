@@ -6,20 +6,15 @@ import Image from 'next/image';
 import { Heart, Trash2, ShoppingBag, ArrowRight } from 'lucide-react';
 import { useWishlistStore, useCartStore } from '@/store';
 import { formatPrice } from '@/lib/utils';
-import { MOCK_PRODUCTS } from '@/lib/mock-data';
+import { useRouter } from 'next/navigation';
 
 export default function WishlistPage() {
+  const router = useRouter();
   const { items, removeItem, clearWishlist } = useWishlistStore();
   const { addItem } = useCartStore();
 
-  const handleMoveToBag = (productId: string, name: string) => {
-    const fullProduct = MOCK_PRODUCTS.find((p) => p.id === productId);
-    if (fullProduct) {
-      const defaultSize = fullProduct.sizes[0] || 'Standard';
-      const defaultVariant = fullProduct.variants[0];
-      addItem(fullProduct, defaultSize, defaultVariant?.label || 'Standard', 1, defaultVariant);
-      removeItem(productId);
-    }
+  const handleMoveToBag = (slug: string) => {
+    router.push(`/product/${slug}`);
   };
 
   return (
@@ -128,11 +123,11 @@ export default function WishlistPage() {
                   </div>
 
                   <button
-                    onClick={() => handleMoveToBag(item.productId, item.name)}
+                    onClick={() => handleMoveToBag(item.slug)}
                     className="w-full py-2.5 px-3 rounded-xl bg-stone-900 text-white text-[11px] font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-stone-800 transition-colors cursor-pointer"
                   >
                     <ShoppingBag size={13} />
-                    <span>Move to Bag</span>
+                    <span>Choose Size & Add</span>
                   </button>
                 </div>
               </div>

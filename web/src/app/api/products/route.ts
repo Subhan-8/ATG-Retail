@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getLiveProducts } from '@/lib/products';
+import { matchesSmartSearch } from '@/lib/search';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -14,30 +15,28 @@ export async function GET(request: Request) {
       searchParams.get('q') ||
       searchParams.get('code') ||
       ''
-    ).trim().toLowerCase();
+    ).trim();
 
     let products = await getLiveProducts(limit);
 
     if (category && category !== 'all') {
+      const catLower = category.toLowerCase();
       products = products.filter(
-        (p) => p.category.toLowerCase() === category.toLowerCase()
+        (p) =>
+          p.category.toLowerCase() === catLower ||
+          (p.posCategory && p.posCategory.toLowerCase() === catLower)
       );
     }
 
     if (search) {
-      products = products.filter((p) => {
-        const itemNoMatch = p.itemNo?.toLowerCase().includes(search);
-        const skuMatch = p.sku?.toLowerCase().includes(search);
-        const variantMatch = p.variants?.some(
-          (v) =>
-            v.itemCode?.toLowerCase().includes(search) ||
-            v.sku?.toLowerCase().includes(search) ||
-            v.label?.toLowerCase() === search
-        );
-        const nameMatch = p.name.toLowerCase().includes(search);
-        const descMatch = p.description.toLowerCase().includes(search);
-        return Boolean(itemNoMatch || skuMatch || variantMatch || nameMatch || descMatch);
-      });
+      products = products
+        .map((p) => {
+          const res = matchesSmartSearch(p, search);
+          return { product: p, ...res };
+        })
+        .filter((item) => item.isMatch)
+        .sort((a, b) => b.score - a.score)
+        .map((item) => item.product);
     }
 
     return NextResponse.json({

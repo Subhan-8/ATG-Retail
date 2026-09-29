@@ -6,6 +6,7 @@ import { Footer } from '@/components/common/Footer';
 import { MobileBottomNav } from '@/components/common/MobileBottomNav';
 import { CartDrawer } from '@/components/common/CartDrawer';
 import { SearchModal } from '@/components/common/SearchModal';
+import { TouchFeedbackInit } from '@/components/common/TouchFeedbackInit';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -40,6 +41,7 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} ${plusJakarta.variable}`}>
       <body className="min-h-screen flex flex-col font-sans antialiased bg-[#FAF8F5] text-slate-900 selection:bg-[#B36B4F] selection:text-white">
         <Header />
+        <TouchFeedbackInit />
         
         {/* Main Content Area (padded bottom on mobile so bottom bar never obscures content) */}
         <main className="flex-1 pb-16 lg:pb-0">{children}</main>

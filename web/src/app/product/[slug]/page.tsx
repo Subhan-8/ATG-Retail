@@ -1,14 +1,14 @@
 import { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { MOCK_PRODUCTS } from '@/lib/mock-data';
-import { getLiveProductBySlug } from '@/lib/products';
+import { getLiveProductBySlug, getLiveProducts } from '@/lib/products';
 import { ProductDetailClient } from '@/components/product/ProductDetailClient';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export function generateStaticParams() {
-  return MOCK_PRODUCTS.map((product) => ({
+export async function generateStaticParams() {
+  const products = await getLiveProducts();
+  return products.map((product) => ({
     slug: product.slug,
   }));
 }
@@ -51,11 +51,22 @@ export default async function ProductDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const product = await getLiveProductBySlug(slug);
+  const [product, allProducts] = await Promise.all([
+    getLiveProductBySlug(slug),
+    getLiveProducts(100),
+  ]);
 
   if (!product) {
     notFound();
   }
+
+  const relatedProducts = allProducts
+    .filter(
+      (p) =>
+        p.id !== product.id &&
+        (p.category === product.category || p.gender === product.gender)
+    )
+    .slice(0, 4);
 
   // Structured Data (JSON-LD) for SEO Rich Results
   const jsonLd = {
@@ -90,7 +101,7 @@ export default async function ProductDetailPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <ProductDetailClient product={product} />
+      <ProductDetailClient product={product} relatedProducts={relatedProducts} />
     </>
   );
 }

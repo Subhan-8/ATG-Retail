@@ -13,6 +13,9 @@ interface FilterDrawerProps {
   onFilterChange: (filters: FilterState) => void;
   onReset: () => void;
   totalResults: number;
+  availableCategories?: string[];
+  availableSizes?: string[];
+  availableGenders?: { label: string; value: string }[];
 }
 
 export function FilterDrawer({
@@ -22,17 +25,15 @@ export function FilterDrawer({
   onFilterChange,
   onReset,
   totalResults,
-}: FilterDrawerProps) {
-  const categories = [
+  availableCategories = [],
+  availableSizes = [],
+  availableGenders = [
     { label: 'Boys', value: 'boys' },
     { label: 'Girls', value: 'girls' },
     { label: 'Baby & Newborn', value: 'baby' },
-    { label: 'Special Sale', value: 'sale' },
-  ];
-
-  const ageRanges = ['0-12M', '1-4Y', '2-5Y', '3-6Y', '4-10Y', '6-14Y'];
-  const sizes = ['Newborn', '0-3M', '3-6M', '6-12M', '12-18M', '18-24M', '2-3Y', '3-4Y', '4-5Y', '5-6Y', '6-7Y', '8-9Y', '10-11Y', '12-13Y', '14-15Y'];
-
+    { label: 'Unisex', value: 'unisex' },
+  ],
+}: FilterDrawerProps) {
   const toggleArrayFilter = (key: keyof FilterState, val: string) => {
     const current = (filters[key] as string[]) || [];
     const updated = current.includes(val)
@@ -45,124 +46,158 @@ export function FilterDrawer({
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
-      title="Filter Pieces"
-      subtitle={`${totalResults} matching designs`}
+      title="Filter Collection"
+      subtitle={`${totalResults} matching items`}
       position="bottom"
       className="max-w-md mx-auto"
     >
       <div className="p-5 space-y-6">
         {/* Availability Toggle */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div className="flex items-center justify-between pb-4 border-b border-stone-200">
           <div>
-            <h4 className="text-sm font-semibold text-slate-900">In Stock Only</h4>
-            <p className="text-xs text-slate-500">Exclude pieces currently awaiting restock</p>
+            <h4 className="text-sm font-semibold text-stone-900">In Stock Only</h4>
+            <p className="text-xs text-stone-500">Show only pieces ready for immediate delivery</p>
           </div>
           <input
             type="checkbox"
             checked={filters.inStockOnly}
             onChange={(e) => onFilterChange({ ...filters, inStockOnly: e.target.checked })}
-            className="w-5 h-5 rounded accent-slate-900 cursor-pointer"
+            className="w-5 h-5 rounded accent-[#B36B4F] cursor-pointer"
           />
         </div>
 
-        {/* Categories */}
+        {/* 1. GENDER FILTER (GENDER-WISE) */}
         <div className="space-y-2.5">
-          <h4 className="text-xs uppercase tracking-wider font-semibold text-slate-500">
-            Department
-          </h4>
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+              Gender
+            </h4>
+            {filters.gender.length > 0 && (
+              <button
+                onClick={() => onFilterChange({ ...filters, gender: [] })}
+                className="text-[11px] text-[#B36B4F] hover:underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
           <div className="flex flex-wrap gap-2">
-            {categories.map((c) => {
-              const active = filters.category.includes(c.value);
+            {availableGenders.map((g) => {
+              const active = filters.gender.includes(g.value);
               return (
                 <button
-                  key={c.value}
-                  onClick={() => toggleArrayFilter('category', c.value)}
-                  className={`text-xs px-3.5 py-1.5 rounded-full border transition-colors cursor-pointer ${
+                  key={g.value}
+                  onClick={() => toggleArrayFilter('gender', g.value)}
+                  className={`text-xs px-3.5 py-1.5 rounded-full border transition-all cursor-pointer ${
                     active
-                      ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                      ? 'bg-stone-900 text-white border-stone-900 font-semibold shadow-xs'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
                   }`}
                 >
-                  {c.label}
+                  {g.label}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Age Groups */}
-        <div className="space-y-2.5">
-          <h4 className="text-xs uppercase tracking-wider font-semibold text-slate-500">
-            Age Range
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {ageRanges.map((age) => {
-              const active = filters.ageRange.includes(age);
-              return (
+        {/* 2. CATEGORIES FILTER (CATEGORY-WISE, FETCHED FROM APP) */}
+        {availableCategories.length > 0 && (
+          <div className="space-y-2.5 pt-2 border-t border-stone-100">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+                Categories (App)
+              </h4>
+              {filters.category.length > 0 && (
                 <button
-                  key={age}
-                  onClick={() => toggleArrayFilter('ageRange', age)}
-                  className={`text-xs px-3.5 py-1.5 rounded-full border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
-                  }`}
+                  onClick={() => onFilterChange({ ...filters, category: [] })}
+                  className="text-[11px] text-[#B36B4F] hover:underline"
                 >
-                  {age}
+                  Clear
                 </button>
-              );
-            })}
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pr-1">
+              {availableCategories.map((cat) => {
+                const active = filters.category.includes(cat);
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => toggleArrayFilter('category', cat)}
+                    className={`text-xs px-3.5 py-1.5 rounded-full border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#B36B4F] text-white border-[#B36B4F] font-semibold shadow-xs'
+                        : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Sizes */}
-        <div className="space-y-2.5">
-          <h4 className="text-xs uppercase tracking-wider font-semibold text-slate-500">
-            Size Selection
-          </h4>
-          <div className="grid grid-cols-4 gap-1.5">
-            {sizes.map((s) => {
-              const active = filters.size.includes(s);
-              return (
+        {/* 3. SIZE FILTER (SIZE-WISE) */}
+        {availableSizes.length > 0 && (
+          <div className="space-y-2.5 pt-2 border-t border-stone-100">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+                Size
+              </h4>
+              {filters.size.length > 0 && (
                 <button
-                  key={s}
-                  onClick={() => toggleArrayFilter('size', s)}
-                  className={`py-2 px-1 text-center text-xs rounded-xl border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
-                  }`}
+                  onClick={() => onFilterChange({ ...filters, size: [] })}
+                  className="text-[11px] text-[#B36B4F] hover:underline"
                 >
-                  {s}
+                  Clear
                 </button>
-              );
-            })}
+              )}
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-40 overflow-y-auto pr-1">
+              {availableSizes.map((s) => {
+                const active = filters.size.includes(s);
+                return (
+                  <button
+                    key={s}
+                    onClick={() => toggleArrayFilter('size', s)}
+                    className={`py-2 px-1 text-center text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-stone-900 text-white border-stone-900 font-bold shadow-xs'
+                        : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                    }`}
+                  >
+                    {s}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Price Slider */}
-        <div className="space-y-2.5 pt-2 border-t border-slate-100">
+        {/* 4. Price Slider */}
+        <div className="space-y-2.5 pt-2 border-t border-stone-100">
           <div className="flex justify-between items-center text-xs">
-            <span className="font-semibold text-slate-500 uppercase tracking-wider">Maximum Price</span>
-            <span className="font-bold text-slate-900">{formatPrice(filters.maxPrice)}</span>
+            <span className="font-semibold text-stone-700 uppercase tracking-wider">Maximum Price</span>
+            <span className="font-bold text-stone-900">{formatPrice(filters.maxPrice)}</span>
           </div>
           <input
             type="range"
-            min="1500"
-            max="6000"
-            step="100"
+            min="1000"
+            max="15000"
+            step="200"
             value={filters.maxPrice}
             onChange={(e) => onFilterChange({ ...filters, maxPrice: Number(e.target.value) })}
-            className="w-full accent-slate-900 cursor-pointer"
+            className="w-full accent-[#B36B4F] cursor-pointer"
           />
-          <div className="flex justify-between text-[11px] text-slate-400">
-            <span>Rs. 1,500</span>
-            <span>Rs. 6,000+</span>
+          <div className="flex justify-between text-[11px] text-stone-400">
+            <span>Rs. 1,000</span>
+            <span>Rs. 15,000</span>
           </div>
         </div>
 
         {/* Action Buttons */}
-        <div className="pt-4 border-t border-slate-200 flex gap-3">
+        <div className="pt-4 border-t border-stone-200 flex gap-3">
           <Button variant="outline" size="md" onClick={onReset} className="flex-1">
             Reset Filters
           </Button>

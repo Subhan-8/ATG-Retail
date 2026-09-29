@@ -33,10 +33,9 @@ export const revalidate = 0;
 
 export default async function HomePage() {
   const allProducts = await getLiveProducts(40);
-  const realStorePieces = allProducts.filter((p) => p.isLivePos).slice(0, 8);
+  const featuredPieces = allProducts.slice(0, 8);
   const newArrivals = allProducts.slice(0, 8);
-  const bestSellers = allProducts.filter((p) => p.isBestSeller || p.isLivePos).slice(0, 4);
-  const featuredPieces = allProducts.filter((p) => p.isFeatured).slice(0, 4);
+  const bestSellers = allProducts.slice(0, 4);
 
   return (
     <div className="space-y-12 sm:space-y-20">
@@ -146,32 +145,32 @@ export default async function HomePage() {
         />
       </section>
 
-      {/* 7b. LIVE STORE POS INVENTORY */}
-      {realStorePieces.length > 0 && (
+      {/* 7b. FEATURED HANDCRAFTED COLLECTION */}
+      {featuredPieces.length > 0 && (
         <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
           <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-3xl p-5 sm:p-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 gap-2">
               <div>
                 <span className="inline-flex items-center gap-1.5 text-[10px] tracking-[0.25em] font-semibold text-[#B36B4F] uppercase">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  DIRECT FROM STORE POS
+                  <Sparkles size={11} className="text-[#B36B4F]" />
+                  CURATED SELECTION
                 </span>
                 <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-1">
-                  Live Store Inventory
+                  Featured Collection
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Real pieces synchronized directly from Al-Touheed Garments warehouse with live pricing and item codes.
+                  Handcrafted favorites tailored with skin-friendly fabrics for effortless everyday elegance.
                 </p>
               </div>
               <Link
                 href="/shop"
                 className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 self-start sm:self-auto"
               >
-                View All Live Pieces ({allProducts.filter((p) => p.isLivePos).length}) <ArrowRight size={13} />
+                Explore Full Collection ({allProducts.length}) <ArrowRight size={13} />
               </Link>
             </div>
 
-            <ProductGrid products={realStorePieces} />
+            <ProductGrid products={featuredPieces} />
           </div>
         </section>
       )}

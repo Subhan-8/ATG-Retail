@@ -4,11 +4,11 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { SlidersHorizontal, ArrowUpDown, X, Sparkles, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { Product, FilterState, SortOption } from '@/types';
-import { MOCK_PRODUCTS, CATEGORIES } from '@/lib/mock-data';
 import { ProductCard } from '@/components/product/ProductCard';
 import { FilterDrawer } from '@/components/shop/FilterDrawer';
 import { SortDrawer } from '@/components/shop/SortDrawer';
 import { formatPrice } from '@/lib/utils';
+import { matchesSmartSearch } from '@/lib/search';
 
 function getPageNumbers(currentPage: number, totalPages: number): (number | '...')[] {
   if (totalPages <= 7) {
@@ -38,7 +38,7 @@ const DEFAULT_FILTERS: FilterState = {
   size: [],
   color: [],
   minPrice: 0,
-  maxPrice: 6000,
+  maxPrice: 15000,
   inStockOnly: false,
   onSaleOnly: false,
 };
@@ -51,13 +51,12 @@ export function ShopCatalog({
   heroImage,
 }: ShopCatalogProps) {
   const [productsList, setProductsList] = useState<Product[]>(() => {
-    return initialProducts && initialProducts.length > 0 ? initialProducts : MOCK_PRODUCTS;
+    return initialProducts || [];
   });
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'pos' | 'lookbook'>('all');
   const [isLoading, setIsLoading] = useState(!initialProducts || initialProducts.length === 0);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Check URL query parameters (e.g. ?q=1000 or ?search=877F) on mount
+  // Check URL query parameters (e.g. ?q=summer+clothes or ?search=4470) on mount
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -82,6 +81,45 @@ export function ShopCatalog({
     }
   }, [initialProducts]);
 
+  // Dynamically extract categories fetched from the app
+  const availableCategories = useMemo(() => {
+    const cats = new Set<string>();
+    productsList.forEach((p) => {
+      if (p.posCategory) cats.add(p.posCategory);
+      else if (p.category) cats.add(p.category);
+    });
+    return Array.from(cats).sort();
+  }, [productsList]);
+
+  // Dynamically extract actual sizes from variants and size ranges
+  const availableSizes = useMemo(() => {
+    const sizes = new Set<string>();
+    productsList.forEach((p) => {
+      (p.sizes || []).forEach((s) => sizes.add(s));
+      (p.variants || []).forEach((v) => {
+        if (v.size) sizes.add(v.size);
+      });
+    });
+    return Array.from(sizes).sort((a, b) => {
+      const numA = parseInt(a, 10);
+      const numB = parseInt(b, 10);
+      if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+      if (!isNaN(numA)) return -1;
+      if (!isNaN(numB)) return 1;
+      return a.localeCompare(b);
+    });
+  }, [productsList]);
+
+  const availableGenders = useMemo(
+    () => [
+      { label: 'Boys', value: 'boys' },
+      { label: 'Girls', value: 'girls' },
+      { label: 'Baby & Newborn', value: 'baby' },
+      { label: 'Unisex', value: 'unisex' },
+    ],
+    []
+  );
+
   const [filters, setFilters] = useState<FilterState>(() => {
     if (initialCategory && initialCategory !== 'all') {
       if (initialCategory === 'sale') {
@@ -98,10 +136,10 @@ export function ShopCatalog({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(24);
 
-  // Reset to page 1 whenever filters, sorting, search, or source change
+  // Reset to page 1 whenever filters, sorting, or search change
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [filters, sortOption, sourceFilter, initialCategory, searchQuery]);
+  }, [filters, sortOption, initialCategory, searchQuery]);
 
   // Active filter count calculation
   const activeFilterCount = useMemo(() => {
@@ -112,105 +150,106 @@ export function ShopCatalog({
     if (filters.size.length > 0) count += filters.size.length;
     if (filters.inStockOnly) count += 1;
     if (filters.onSaleOnly && initialCategory !== 'sale') count += 1;
-    if (filters.maxPrice < 6000) count += 1;
-    if (sourceFilter !== 'all') count += 1;
+    if (filters.maxPrice < 15000) count += 1;
     if (searchQuery.trim()) count += 1;
     return count;
-  }, [filters, initialCategory, sourceFilter, searchQuery]);
+  }, [filters, initialCategory, searchQuery]);
 
   // Filter & sort logic
   const filteredProducts = useMemo(() => {
-    return productsList.filter((product) => {
-      // Inventory source filter
-      if (sourceFilter === 'pos' && !product.isLivePos) return false;
-      if (sourceFilter === 'lookbook' && product.isLivePos) return false;
+    return productsList
+      .map((product) => {
+        // Smart Search Query Filter (supports "summer clothes", "winter clothes", codes, etc.)
+        let searchScore = 0;
+        let isSearchMatch = true;
+        if (searchQuery.trim()) {
+          const res = matchesSmartSearch(product, searchQuery);
+          isSearchMatch = res.isMatch;
+          searchScore = res.score;
+        }
 
-      // Search query filter (matches item_no, variant item_code, sku, label, name, description, category)
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const itemNo = (product.itemNo || '').toLowerCase();
-        const sku = (product.sku || '').toLowerCase();
-        const itemNoMatch = itemNo.includes(q);
-        const skuMatch = sku.includes(q);
-        const variantMatch = product.variants?.some((v) => {
-          const vCode = (v.itemCode || v.sku || '').toLowerCase();
-          const vLabel = (v.label || '').toLowerCase();
-          return vCode.includes(q) || (q.length === 1 && vLabel === q);
-        });
-        const nameMatch = product.name.toLowerCase().includes(q);
-        const descMatch = product.description.toLowerCase().includes(q);
-        const catMatch = (product.posCategory || product.category || '').toLowerCase().includes(q);
+        return { product, isSearchMatch, searchScore };
+      })
+      .filter(({ product, isSearchMatch }) => {
+        if (!isSearchMatch) return false;
 
-        if (!itemNoMatch && !skuMatch && !variantMatch && !nameMatch && !descMatch && !catMatch) {
+        // Category filter (supports categories from the app like "Boy F/S", "Girl WTR")
+        if (initialCategory === 'sale' || filters.onSaleOnly) {
+          if (!product.compareAtPrice || product.compareAtPrice <= product.price) return false;
+        } else if (filters.category.length > 0) {
+          const catMatch = filters.category.some((c) => {
+            const cLower = c.toLowerCase();
+            return (
+              (product.posCategory && product.posCategory.toLowerCase() === cLower) ||
+              (product.category && product.category.toLowerCase() === cLower)
+            );
+          });
+          if (!catMatch) return false;
+        }
+
+        // Gender filter (gender-wise)
+        if (filters.gender.length > 0) {
+          const genderMatch = filters.gender.some((g) => {
+            const gLower = g.toLowerCase();
+            const gBase = gLower.replace(/s$/, '');
+            return (
+              product.gender.toLowerCase() === gLower ||
+              (product.posCategory && product.posCategory.toLowerCase().includes(gBase)) ||
+              (product.category && product.category.toLowerCase().includes(gBase))
+            );
+          });
+          if (!genderMatch) return false;
+        }
+
+        // Age range
+        if (filters.ageRange.length > 0 && !filters.ageRange.includes(product.ageRange)) {
           return false;
         }
-      }
 
-      // Category filter
-      if (initialCategory === 'sale' || filters.onSaleOnly) {
-        if (!product.compareAtPrice || product.compareAtPrice <= product.price) return false;
-      } else if (filters.category.length > 0) {
-        if (!filters.category.includes(product.category)) return false;
-      }
+        // Size filter (size-wise)
+        if (filters.size.length > 0) {
+          const hasSize =
+            product.sizes.some((s) => filters.size.includes(s)) ||
+            product.variants?.some((v) => filters.size.includes(v.size) || filters.size.includes(v.label));
+          if (!hasSize) return false;
+        }
 
-      // Gender
-      if (filters.gender.length > 0 && !filters.gender.includes(product.gender)) {
-        return false;
-      }
+        // In stock only
+        if (filters.inStockOnly && !product.inStock) {
+          return false;
+        }
 
-      // Age range
-      if (filters.ageRange.length > 0 && !filters.ageRange.includes(product.ageRange)) {
-        return false;
-      }
+        // Price range
+        if (filters.maxPrice > 0 && product.price > filters.maxPrice) {
+          return false;
+        }
 
-      // Sizes
-      if (filters.size.length > 0) {
-        const hasSize = product.sizes.some((s) => filters.size.includes(s));
-        if (!hasSize) return false;
-      }
+        return true;
+      })
+      .sort((a, b) => {
+        // Prioritize smart search score
+        if (searchQuery.trim() && b.searchScore !== a.searchScore) {
+          return b.searchScore - a.searchScore;
+        }
 
-      // In stock
-      if (filters.inStockOnly && !product.inStock) {
-        return false;
-      }
-
-      // Price range
-      if (product.price > filters.maxPrice) {
-        return false;
-      }
-
-      return true;
-    }).sort((a, b) => {
-      // Prioritize exact item code / variant code match at top
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const aExact =
-          (a.itemNo || '').toLowerCase() === q ||
-          a.variants?.some((v) => (v.itemCode || '').toLowerCase() === q);
-        const bExact =
-          (b.itemNo || '').toLowerCase() === q ||
-          b.variants?.some((v) => (v.itemCode || '').toLowerCase() === q);
-        if (aExact && !bExact) return -1;
-        if (!aExact && bExact) return 1;
-      }
-
-      switch (sortOption) {
-        case 'newest':
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        case 'price-asc':
-          return a.price - b.price;
-        case 'price-desc':
-          return b.price - a.price;
-        case 'rating':
-          return b.rating - a.rating;
-        case 'best-selling':
-          return (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0);
-        case 'featured':
-        default:
-          return (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
-      }
-    });
-  }, [filters, sortOption, initialCategory, sourceFilter, productsList, searchQuery]);
+        switch (sortOption) {
+          case 'newest':
+            return new Date(b.product.createdAt).getTime() - new Date(a.product.createdAt).getTime();
+          case 'price-asc':
+            return a.product.price - b.product.price;
+          case 'price-desc':
+            return b.product.price - a.product.price;
+          case 'rating':
+            return b.product.rating - a.product.rating;
+          case 'best-selling':
+            return (b.product.reviewCount || 0) - (a.product.reviewCount || 0);
+          case 'featured':
+          default:
+            return (b.product.inStock ? 1 : 0) - (a.product.inStock ? 1 : 0);
+        }
+      })
+      .map((item) => item.product);
+  }, [productsList, searchQuery, initialCategory, filters, sortOption]);
 
   // Pagination computations
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
@@ -353,45 +392,7 @@ export function ShopCatalog({
             ))}
           </div>
 
-          {/* Inventory Source Selector (Live Store POS vs Lookbook) */}
-          <div className="mt-3 pt-3 border-t border-stone-100 flex items-center gap-2 overflow-x-auto no-scrollbar">
-            <span className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider whitespace-nowrap">
-              Show:
-            </span>
-            <button
-              onClick={() => setSourceFilter('all')}
-              className={`text-xs px-3 py-1 rounded-full border transition-all whitespace-nowrap cursor-pointer ${
-                sourceFilter === 'all'
-                  ? 'bg-stone-900 text-white border-stone-900 font-semibold'
-                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
-              }`}
-            >
-              All Pieces ({productsList.length})
-            </button>
-            <button
-              onClick={() => setSourceFilter('pos')}
-              className={`text-xs px-3 py-1 rounded-full border transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                sourceFilter === 'pos'
-                  ? 'bg-amber-900 text-white border-amber-900 font-semibold shadow-xs'
-                  : 'bg-amber-50 text-amber-900 border-amber-200 hover:border-amber-400 font-medium'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Live Store Inventory ({productsList.filter((p) => p.isLivePos).length})
-            </button>
-            <button
-              onClick={() => setSourceFilter('lookbook')}
-              className={`text-xs px-3 py-1 rounded-full border transition-all whitespace-nowrap cursor-pointer ${
-                sourceFilter === 'lookbook'
-                  ? 'bg-stone-900 text-white border-stone-900 font-semibold'
-                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400'
-              }`}
-            >
-              Editorial Lookbook ({productsList.filter((p) => !p.isLivePos).length})
-            </button>
-          </div>
-
-          {/* Item Code & Piece Name Search Bar */}
+          {/* Item Code & Smart Clothing Search Bar */}
           <div className="mt-4 pt-3 border-t border-stone-100 flex items-center gap-2">
             <div className="relative flex-1 max-w-md">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
@@ -399,7 +400,7 @@ export function ShopCatalog({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search item code (e.g. 1000, 1000A, 877) or name..."
+                placeholder="Search summer clothes, winter clothes, item codes (e.g. 4470)..."
                 className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 bg-stone-50/70 text-xs sm:text-sm font-medium text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-800 focus:bg-white transition-all shadow-2xs"
               />
               {searchQuery && (
@@ -643,6 +644,9 @@ export function ShopCatalog({
         onFilterChange={setFilters}
         onReset={handleResetFilters}
         totalResults={filteredProducts.length}
+        availableCategories={availableCategories}
+        availableSizes={availableSizes}
+        availableGenders={availableGenders}
       />
 
       <SortDrawer

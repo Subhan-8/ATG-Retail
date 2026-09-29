@@ -56,11 +56,6 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
               #{product.itemNo}
             </span>
           )}
-          {product.isLivePos && (
-            <span className="text-[9px] bg-emerald-700/90 text-white font-medium px-1.5 py-0.5 rounded shadow-xs tracking-wide">
-              STORE POS
-            </span>
-          )}
           {product.discount && product.discount > 0 ? (
             <Badge variant="sale">-{product.discount}%</Badge>
           ) : product.isNew ? (

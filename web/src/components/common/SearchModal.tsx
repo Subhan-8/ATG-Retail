@@ -5,15 +5,14 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Search, X, TrendingUp, Clock, ArrowRight } from 'lucide-react';
 import { useSearchStore } from '@/store';
-import { MOCK_PRODUCTS } from '@/lib/mock-data';
 import { formatPrice } from '@/lib/utils';
-
+import { matchesSmartSearch } from '@/lib/search';
 import { Product } from '@/types';
 
 export function SearchModal() {
   const { isOpen, closeSearch, query, setQuery, recentSearches, addRecentSearch } = useSearchStore();
   const [debouncedQuery, setDebouncedQuery] = useState(query);
-  const [productsList, setProductsList] = useState<Product[]>(MOCK_PRODUCTS);
+  const [productsList, setProductsList] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -23,7 +22,7 @@ export function SearchModal() {
     return () => clearTimeout(handler);
   }, [query]);
 
-  // Fetch live store POS items when search modal opens
+  // Fetch live store items when search modal opens
   useEffect(() => {
     if (isOpen) {
       setIsLoading(true);
@@ -40,7 +39,7 @@ export function SearchModal() {
   }, [isOpen]);
 
   const searchResults = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim();
     if (!q) return [];
 
     interface SearchMatch {
@@ -52,51 +51,15 @@ export function SearchModal() {
     const matches: SearchMatch[] = [];
 
     for (const p of productsList) {
-      const itemNo = (p.itemNo || '').toLowerCase();
-      const sku = (p.sku || '').toLowerCase();
-      const exactItemNo = itemNo === q;
-      const startsWithItemNo = itemNo.startsWith(q);
-      const containsItemNo = itemNo.includes(q);
+      const { isMatch, score } = matchesSmartSearch(p, q);
+      if (!isMatch) continue;
 
-      // Check variant codes (e.g. 1000A, 1000B, 877F)
       const matchingVariant = p.variants?.find((v) => {
         const vCode = (v.itemCode || v.sku || '').toLowerCase();
         const vLabel = (v.label || '').toLowerCase();
-        return vCode === q || vCode.includes(q) || (q.length === 1 && vLabel === q);
+        const qLower = q.toLowerCase();
+        return vCode === qLower || vCode.includes(qLower) || (qLower.length === 1 && vLabel === qLower);
       });
-
-      const exactVariantCode = Boolean(
-        matchingVariant &&
-          (matchingVariant.itemCode || matchingVariant.sku || '').toLowerCase() === q
-      );
-
-      const nameMatch = p.name.toLowerCase().includes(q);
-      const descMatch = p.description.toLowerCase().includes(q);
-      const catMatch = (p.posCategory || p.category || '').toLowerCase().includes(q);
-      const genderMatch = p.gender.toLowerCase().includes(q);
-
-      const isMatch =
-        exactItemNo ||
-        startsWithItemNo ||
-        containsItemNo ||
-        exactVariantCode ||
-        Boolean(matchingVariant) ||
-        sku.includes(q) ||
-        nameMatch ||
-        descMatch ||
-        catMatch ||
-        genderMatch;
-
-      if (!isMatch) continue;
-
-      // Score for ranking: exact code match > prefix code match > name match
-      let score = 0;
-      if (exactVariantCode) score += 100;
-      if (exactItemNo) score += 90;
-      if (startsWithItemNo) score += 70;
-      if (matchingVariant) score += 50;
-      if (containsItemNo) score += 40;
-      if (nameMatch) score += 30;
 
       matches.push({ product: p, score, matchingVariant });
     }
@@ -105,12 +68,12 @@ export function SearchModal() {
     return matches.slice(0, 10);
   }, [debouncedQuery, productsList]);
 
-  const popularSearches = ['1000', 'Kurta', 'Frock', 'Suit', 'Linen'];
+  const popularSearches = ['Summer Clothes', 'Winter Clothes', 'Shorts', 'Kurta', 'Frock'];
   const suggestedCategories = [
-    { name: 'Boys Kurta & Sets', href: '/shop/boys' },
-    { name: 'Girls Frocks & Suits', href: '/shop/girls' },
-    { name: 'Baby Rompers & Gifts', href: '/shop/baby' },
-    { name: 'Special Sale Collection', href: '/shop/sale' },
+    { name: 'Boys Collection', href: '/shop/boys' },
+    { name: 'Girls Collection', href: '/shop/girls' },
+    { name: 'Baby & Newborn', href: '/shop/baby' },
+    { name: 'All Collection', href: '/shop/all' },
   ];
 
   if (!isOpen) return null;
@@ -130,7 +93,7 @@ export function SearchModal() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by Item Code (e.g. 1000, 1000A, 877), name, kurta, dress..."
+            placeholder="Search summer clothes, winter clothes, item codes (e.g. 4470)..."
             className="w-full text-base sm:text-lg bg-transparent text-slate-900 placeholder:text-slate-400 outline-none font-medium"
             autoFocus
           />

@@ -1,5 +1,4 @@
 import { Product, ProductVariant } from '@/types';
-import { MOCK_PRODUCTS } from '@/lib/mock-data';
 import { getSupabaseAdmin } from '@/lib/supabase';
 
 export interface SupabaseRawProduct {
@@ -154,7 +153,7 @@ export function mapSupabaseToProduct(
     id: `atg-sp-${raw.id}`,
     name: formattedName,
     slug,
-    description: `Original garment from Al-Touheed Garments store inventory. Category: ${raw.category || 'Kids Fashion'}, Item Code: ${raw.item_no}, SKU: ${raw.sku}. Tailored for everyday durability and skin-friendly comfort.`,
+    description: `Handcrafted premium children's clothing from Al-Touheed Garments. Category: ${raw.category || 'Kids Fashion'}, Item Code: #${raw.item_no}. Tailored for everyday durability, elegance, and skin-friendly comfort.`,
     category,
     gender,
     ageRange: raw.size_range || '2-8Y',
@@ -177,12 +176,13 @@ export function mapSupabaseToProduct(
       'Warm iron if needed',
     ],
     features: [
-      `Live POS Synchronized Item Code: #${raw.item_no}`,
+      `Item Code: #${raw.item_no}`,
       `Department: ${raw.category}`,
       'Child-safe tested fabrics',
+      'Comfort-fit tailored stitching',
     ],
     createdAt: raw.created_at || new Date().toISOString(),
-    isLivePos: true,
+    isLivePos: false, // Standard e-commerce product display
     isLive,
     itemNo: raw.item_no,
     sku: raw.sku,
@@ -191,7 +191,7 @@ export function mapSupabaseToProduct(
 }
 
 /**
- * Fetches products from Supabase with automatic fallback to curated mock data
+ * Fetches only synced products from Supabase (strictly no dummy items)
  */
 export async function getLiveProducts(limit = 1500): Promise<Product[]> {
   try {
@@ -200,7 +200,7 @@ export async function getLiveProducts(limit = 1500): Promise<Product[]> {
     let rawProducts: (SupabaseRawProduct & { product_variants?: SupabaseRawVariant[] })[] = [];
 
     if (limit > 1000) {
-      // Supabase PostgREST default max-rows is 1,000. Fetch batches in parallel to get all 1,363+ items.
+      // Supabase PostgREST default max-rows is 1,000. Fetch batches in parallel.
       const [batch1, batch2] = await Promise.all([
         supabase
           .from('products')
@@ -230,33 +230,26 @@ export async function getLiveProducts(limit = 1500): Promise<Product[]> {
     }
 
     if (!rawProducts || rawProducts.length === 0) {
-      console.warn('[SUPABASE] No products found or error, using curated catalog');
-      return MOCK_PRODUCTS;
+      console.warn('[SUPABASE] No products found in database');
+      return [];
     }
 
+    // Only return pieces that were published or uploaded with images from the app
     const liveProducts = rawProducts
       .map((p) => mapSupabaseToProduct(p, p.product_variants || []))
-      .filter((p) => p.isLive === true);
+      .filter((p) => p.isLive === true || Boolean(p.itemNo && (p.images.length > 0 && !p.images[0].includes('banner'))));
 
-    // Merge: Live store inventory + curated editorial designs
-    if (liveProducts.length > 0) {
-      return [...liveProducts, ...MOCK_PRODUCTS];
-    }
-    return MOCK_PRODUCTS;
+    return liveProducts;
   } catch (err) {
-    console.error('[SUPABASE] Failed to fetch live products, falling back to mock:', err);
-    return MOCK_PRODUCTS;
+    console.error('[SUPABASE] Failed to fetch live products:', err);
+    return [];
   }
 }
 
 /**
- * Fetches a single product by slug
+ * Fetches a single product by slug from Supabase
  */
 export async function getLiveProductBySlug(slug: string): Promise<Product | null> {
-  // Check curated catalog first
-  const mockFound = MOCK_PRODUCTS.find((p) => p.slug === slug);
-  if (mockFound) return mockFound;
-
   try {
     const idMatch = slug.match(/-(\d+)$/);
     if (!idMatch) return null;
@@ -278,7 +271,6 @@ export async function getLiveProductBySlug(slug: string): Promise<Product | null
       .eq('product_id', productId);
 
     const mapped = mapSupabaseToProduct(productRow, variants || []);
-    if (mapped.isLive !== true) return null;
     return mapped;
   } catch (err) {
     console.error('[SUPABASE] Error fetching product by slug:', err);
