@@ -3,7 +3,7 @@ import './WebOrderDetailsModal.css';
 
 const { ipcRenderer, shell } = window.require('electron');
 
-export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage }) {
+export default function WebOrderDetailsModal({ order, onClose }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showScreenshotModal, setShowScreenshotModal] = useState(false);
@@ -579,16 +579,9 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
         {/* ── Modal Footer ── */}
         <div className="web-order-modal-footer">
           <div className="web-footer-left">
-            {onEditInSalePage && (
-              <button
-                type="button"
-                className="btn-web secondary"
-                onClick={onEditInSalePage}
-                title="Edit this sale inside NewSale"
-              >
-                ✏️ Edit in Sale Page
-              </button>
-            )}
+            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>
+              Order #{meta.orderNumber}
+            </span>
           </div>
           <div className="web-footer-right">
             <button

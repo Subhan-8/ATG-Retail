@@ -1327,11 +1327,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             </span>
           )}
           {onNewSale && !saleToEdit && <button type="button" className="topbar-btn topbar-btn-primary" onClick={onNewSale} title="Open another Sale tab" style={{ marginLeft: '10px' }}>+ New Sale</button>}
+        </div>
+        <div className="topbar-center">
           <span className="topbar-title yellow">{saleToEdit ? 'Sale Invoice' : 'New Sale'}</span>
           {saleToEdit?.payment_method && (
             <span
               style={{
-                marginLeft: '12px',
+                marginLeft: '8px',
                 background: '#ecfdf5',
                 border: '1px solid #6ee7b7',
                 color: '#065f46',

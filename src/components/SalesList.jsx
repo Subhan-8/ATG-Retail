@@ -227,11 +227,6 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
         <WebOrderDetailsModal
           order={selectedWebOrder}
           onClose={() => setSelectedWebOrder(null)}
-          onEditInSalePage={() => {
-            const orderToEdit = selectedWebOrder;
-            setSelectedWebOrder(null);
-            if (onEditSale) onEditSale(orderToEdit);
-          }}
         />
       )}
     </div>
