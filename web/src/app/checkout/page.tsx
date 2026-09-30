@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -23,6 +23,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ShoppingBag,
+  Camera,
+  Upload,
+  X,
 } from 'lucide-react';
 import { useCartStore, FREE_SHIPPING_THRESHOLD } from '@/store';
 import { formatPrice } from '@/lib/utils';
@@ -53,6 +56,53 @@ export default function CheckoutPage() {
   const [orderConfirmedId, setOrderConfirmedId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  // Bank Transfer Payment Receipt States
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleReceiptFileChange = async (file: File) => {
+    if (!file) return;
+
+    if (file.size > 15 * 1024 * 1024) {
+      setReceiptError('Receipt file size exceeds 15MB limit.');
+      return;
+    }
+
+    setReceiptFile(file);
+    setReceiptError(null);
+
+    // Create local object URL for instant preview
+    const preview = URL.createObjectURL(file);
+    setReceiptPreview(preview);
+
+    // Upload directly to Supabase storage via /api/upload-receipt
+    setIsUploadingReceipt(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('orderRef', formValues.phone ? formValues.phone.slice(-4) : 'web');
+      const res = await fetch('/api/upload-receipt', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (data.success && data.url) {
+        setReceiptUrl(data.url);
+      } else {
+        setReceiptError(data.error || 'Failed to upload receipt screenshot. Please try again.');
+      }
+    } catch (err: any) {
+      console.error('Receipt upload error:', err);
+      setReceiptError('Network error uploading receipt. Please try again.');
+    } finally {
+      setIsUploadingReceipt(false);
+    }
+  };
 
   const copyToClipboard = (text: string, fieldName: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -118,13 +168,30 @@ export default function CheckoutPage() {
 
   const handleNextFromPayment = async () => {
     const isValid = await trigger(['paymentMethod']);
-    if (isValid) {
-      setCurrentStep('review');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!isValid) return;
+
+    if (formValues.paymentMethod === 'bank_transfer') {
+      if (!receiptUrl && !receiptFile) {
+        setReceiptError('Payment screenshot is required for Bank Transfer. Please attach your payment receipt to continue.');
+        return;
+      }
+      if (isUploadingReceipt) {
+        setReceiptError('Receipt is currently uploading. Please wait a moment...');
+        return;
+      }
     }
+
+    setCurrentStep('review');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const onFinalSubmit = async (data: CheckoutFormValues) => {
+    if (data.paymentMethod === 'bank_transfer' && !receiptUrl) {
+      setReceiptError('Payment screenshot is required to place and confirm your order.');
+      setCurrentStep('payment');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const orderId = `ATG-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -153,6 +220,7 @@ export default function CheckoutPage() {
           totalAmount: orderTotal,
           paymentMethod: data.paymentMethod,
           transactionRef: data.transactionRef,
+          receiptUrl: receiptUrl,
         }),
       });
 
@@ -261,18 +329,35 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* 24-Hour Screenshot & Order ID Policy Banner */}
-              <div className="mt-3.5 p-3.5 rounded-xl bg-amber-100/90 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5">
-                <AlertCircle size={16} className="text-amber-800 shrink-0 mt-0.5" />
-                <div className="text-[11px] leading-relaxed">
-                  <span className="font-bold text-amber-950 block mb-0.5">Confirmation Requirement:</span>
-                  Please transfer the amount and send your <strong>payment screenshot</strong> along with your Order ID (<span className="font-mono font-bold text-stone-900">#{orderConfirmedId}</span>) to our WhatsApp within <strong>24 hours</strong> to confirm your order.
-                  <div className="mt-1 font-semibold text-rose-700 flex items-center gap-1">
-                    <Clock size={12} className="shrink-0 text-rose-600" />
-                    <span>If screenshot is not received within 24 hours, your order will be rejected.</span>
+              {/* Uploaded Receipt Confirmation Banner */}
+              {receiptPreview || receiptUrl ? (
+                <div className="mt-3.5 p-3.5 rounded-xl bg-emerald-50/90 border border-emerald-300 text-emerald-950 text-xs flex items-center gap-3">
+                  <div className="w-14 h-16 rounded-lg overflow-hidden border border-emerald-300 bg-white shrink-0 shadow-2xs">
+                    <img
+                      src={receiptPreview || receiptUrl || ''}
+                      alt="Uploaded Payment Receipt"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 text-[11px] leading-relaxed">
+                    <span className="font-bold text-emerald-900 flex items-center gap-1">
+                      <CheckCircle2 size={13} className="text-emerald-700" />
+                      <span>Payment Receipt Uploaded & Attached</span>
+                    </span>
+                    <p className="text-emerald-800 text-[10.5px] mt-0.5">
+                      Your receipt screenshot has been successfully linked to Order #{orderConfirmedId} and sent directly to our store for instant processing.
+                    </p>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="mt-3.5 p-3.5 rounded-xl bg-amber-100/90 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5">
+                  <AlertCircle size={16} className="text-amber-800 shrink-0 mt-0.5" />
+                  <div className="text-[11px] leading-relaxed">
+                    <span className="font-bold text-amber-950 block mb-0.5">Payment Verification:</span>
+                    Please ensure your payment screenshot is shared with your Order ID (<span className="font-mono font-bold text-stone-900">#{orderConfirmedId}</span>) to confirm your order.
+                  </div>
+                </div>
+              )}
 
               <a
                 href={whatsappUrl}
@@ -281,7 +366,7 @@ export default function CheckoutPage() {
                 className="mt-3.5 w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-xs"
               >
                 <MessageCircle size={15} />
-                <span>Send Transfer Screenshot & Order ID via WhatsApp</span>
+                <span>Chat or Confirm via WhatsApp</span>
               </a>
             </div>
           )}
@@ -879,16 +964,131 @@ export default function CheckoutPage() {
                               className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
                             />
                             <p className="text-[10px] text-stone-500 mt-1">
-                              If you transferred already, enter the reference number or sender name for fast processing.
+                              Enter the bank transfer UTR / reference number or sender account title.
                             </p>
                           </div>
 
-                          {/* 24-Hour Policy Notice */}
-                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/90 text-amber-950 text-[11px] leading-relaxed flex items-start gap-2.5">
-                            <Clock size={15} className="text-amber-800 shrink-0 mt-0.5" />
-                            <div>
-                              <strong className="text-amber-950 font-semibold">Confirmation Policy:</strong> Please transfer the amount and send your <strong>payment screenshot along with your Order ID</strong> via WhatsApp within <strong>24 hours</strong> to confirm your order. If screenshot is not received within 24 hours, your order will be rejected.
+                          {/* Payment Screenshot Upload Section (MANDATORY FOR BANK TRANSFER) */}
+                          <div className="pt-2">
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="block text-xs font-bold text-stone-900 flex items-center gap-1.5">
+                                <Camera size={14} className="text-stone-700" />
+                                <span>Attach Payment Receipt / Screenshot *</span>
+                              </label>
+                              <span className="text-[10px] uppercase font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200/60">
+                                Required
+                              </span>
                             </div>
+
+                            <p className="text-[11px] text-stone-500 mb-2.5">
+                              Please transfer <strong className="text-stone-900 font-semibold">{formatPrice(orderTotal)}</strong> to the account above and attach your payment screenshot. Without this screenshot, your order cannot be placed or confirmed.
+                            </p>
+
+                            <input
+                              ref={fileInputRef}
+                              type="file"
+                              accept="image/*,application/pdf"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleReceiptFileChange(f);
+                              }}
+                              className="hidden"
+                            />
+
+                            {/* Dropzone / Upload state */}
+                            {!receiptPreview ? (
+                              <div
+                                onClick={() => fileInputRef.current?.click()}
+                                className={`group p-5 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center bg-stone-50/50 hover:bg-white flex flex-col items-center justify-center gap-2 ${
+                                  receiptError
+                                    ? 'border-rose-300 bg-rose-50/30'
+                                    : 'border-stone-300 hover:border-stone-900'
+                                }`}
+                              >
+                                <div className="w-12 h-12 rounded-2xl bg-white shadow-xs border border-stone-200 flex items-center justify-center text-stone-700 group-hover:scale-105 group-hover:bg-stone-900 group-hover:text-white transition-all">
+                                  <Upload size={20} />
+                                </div>
+                                <div>
+                                  <p className="text-xs font-semibold text-stone-900">
+                                    Click or tap to upload payment screenshot
+                                  </p>
+                                  <p className="text-[10.5px] text-stone-500 mt-0.5">
+                                    Supports JPG, PNG, WebP or PDF (Take screenshot from your banking app)
+                                  </p>
+                                </div>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-600 bg-white px-2.5 py-1 rounded-full border border-stone-200 mt-1 shadow-2xs">
+                                  <Camera size={11} /> Select from Gallery or Camera
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="p-3.5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-3">
+                                <div className="flex items-center justify-between">
+                                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
+                                    <CheckCircle2 size={16} className="text-emerald-600" />
+                                    <span>{isUploadingReceipt ? 'Uploading receipt...' : 'Receipt Screenshot Ready'}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReceiptFile(null);
+                                      setReceiptPreview(null);
+                                      setReceiptUrl(null);
+                                      if (fileInputRef.current) fileInputRef.current.value = '';
+                                    }}
+                                    className="p-1.5 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-700 transition-colors"
+                                    title="Remove Screenshot"
+                                  >
+                                    <X size={15} />
+                                  </button>
+                                </div>
+
+                                <div className="flex gap-3 items-center">
+                                  {/* Thumbnail Preview */}
+                                  <div className="relative w-20 h-24 rounded-xl overflow-hidden border border-stone-200 bg-stone-100 shrink-0 shadow-2xs">
+                                    <img
+                                      src={receiptPreview}
+                                      alt="Payment Screenshot Preview"
+                                      className="w-full h-full object-cover"
+                                    />
+                                    {isUploadingReceipt && (
+                                      <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-white text-[10px] font-semibold">
+                                        Uploading...
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-xs font-semibold text-stone-900 truncate">
+                                      {receiptFile?.name || 'Payment Receipt'}
+                                    </p>
+                                    <p className="text-[11px] text-stone-500">
+                                      {receiptFile?.size ? `${(receiptFile.size / 1024).toFixed(1)} KB` : 'Verified attachment'}
+                                    </p>
+                                    {receiptUrl && (
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md mt-1 border border-emerald-200/50">
+                                        ✓ Uploaded & verified
+                                      </span>
+                                    )}
+                                    <div className="mt-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="text-[11px] text-stone-600 hover:text-stone-900 underline font-medium"
+                                      >
+                                        Change image
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {receiptError && (
+                              <div className="mt-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                                <AlertCircle size={14} className="shrink-0 text-rose-600" />
+                                <span>{receiptError}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
@@ -966,11 +1166,52 @@ export default function CheckoutPage() {
                           </p>
                         )}
                         {formValues.paymentMethod === 'bank_transfer' && (
-                          <div className="mt-2 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[10.5px] text-amber-950 flex items-start gap-1.5">
-                            <Clock size={13} className="text-amber-800 shrink-0 mt-0.5" />
-                            <span>
-                              <strong>Reminder:</strong> Please send your payment screenshot with your Order ID on WhatsApp within <strong>24 hours</strong> to confirm your order, otherwise it will be rejected.
-                            </span>
+                          <div className="mt-2.5 space-y-2">
+                            {receiptPreview || receiptUrl ? (
+                              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs">
+                                <div className="flex items-center justify-between mb-2">
+                                  <span className="font-semibold text-emerald-900 flex items-center gap-1.5 text-[11px]">
+                                    <CheckCircle2 size={13} className="text-emerald-600" />
+                                    <span>Payment Screenshot Attached</span>
+                                  </span>
+                                  <span className="text-[10px] text-emerald-800 bg-white px-2 py-0.5 rounded-full border border-emerald-200 font-medium">
+                                    Verified
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  <div className="w-12 h-14 rounded-lg overflow-hidden border border-emerald-300/80 bg-white shrink-0 shadow-2xs">
+                                    <img
+                                      src={receiptPreview || receiptUrl || ''}
+                                      alt="Payment Screenshot"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 flex-1 text-[11px] text-stone-600">
+                                    <p className="font-medium text-stone-900 truncate">
+                                      {receiptFile?.name || 'Bank Transfer Receipt'}
+                                    </p>
+                                    <p className="text-[10px] text-stone-500">
+                                      {receiptFile?.size ? `${(receiptFile.size / 1024).toFixed(1)} KB • ` : ''}
+                                      Attached for order verification
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] flex items-center justify-between">
+                                <span className="flex items-center gap-1.5">
+                                  <AlertCircle size={13} className="text-rose-600" />
+                                  <span>Missing payment screenshot.</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setCurrentStep('payment')}
+                                  className="font-bold underline text-rose-800 text-[10px]"
+                                >
+                                  Attach Now
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

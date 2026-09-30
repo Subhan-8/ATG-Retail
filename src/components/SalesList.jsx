@@ -155,6 +155,9 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
                         s.created_by.includes('Online') ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 'bold', color: '#0369a1' }}>
                             <span style={{ fontSize: '11px' }}>🌐</span> {s.created_by}
+                            {(s.receipt_url || (s.notes && s.notes.includes('Receipt:')) || (s.payment_method && s.payment_method.includes('Receipt:'))) && (
+                              <span title="Payment Screenshot Attached" style={{ fontSize: '12px', marginLeft: '3px', cursor: 'pointer' }}>📸</span>
+                            )}
                           </span>
                         ) : (
                           s.created_by

@@ -15,6 +15,7 @@ export async function POST(request: Request) {
       totalAmount,
       paymentMethod,
       transactionRef,
+      receiptUrl,
     } = body;
 
     if (!customerName || !customerPhone || !shippingAddress || !totalAmount) {
@@ -24,9 +25,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const formattedPaymentMethod = transactionRef
-      ? `${paymentMethod || 'bank_transfer'} (Ref: ${transactionRef})`
-      : paymentMethod || 'card';
+    // Require payment screenshot for bank transfer orders
+    if (paymentMethod === 'bank_transfer' && !receiptUrl) {
+      return NextResponse.json(
+        { error: 'Payment screenshot/receipt is strictly required to confirm Bank Transfer orders.' },
+        { status: 400 }
+      );
+    }
+
+    const receiptSuffix = receiptUrl ? ` | Receipt: ${receiptUrl}` : '';
+    const refSuffix = transactionRef ? ` (Ref: ${transactionRef})` : '';
+    const formattedPaymentMethod = paymentMethod === 'bank_transfer'
+      ? `Bank Transfer${refSuffix}${receiptSuffix}`
+      : (paymentMethod || 'card');
 
     const supabase = getSupabaseAdmin();
     const orderData = {
@@ -40,6 +51,7 @@ export async function POST(request: Request) {
       total_amount: totalAmount,
       payment_method: formattedPaymentMethod,
       payment_status: paymentMethod === 'bank_transfer' ? 'pending_verification' : 'paid',
+      stripe_payment_id: receiptUrl || null,
       order_status: 'pending',
       created_at: new Date().toISOString(),
     };
@@ -55,11 +67,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // Immediately deduct stock for ordered items in Supabase so subsequent visitors see updated stock
+    // Immediately and automatically deduct stock for ordered items in Supabase
     if (Array.isArray(items) && items.length > 0) {
       for (const item of items) {
-        const itemCode = (item.item_code || item.itemCode || '').trim();
+        const itemCode = (
+          item.item_code ||
+          item.itemCode ||
+          item.sku ||
+          item.variant?.itemCode ||
+          item.variant?.sku ||
+          ''
+        ).trim();
         const qty = parseInt(item.quantity, 10) || 1;
+
         if (itemCode) {
           try {
             const { data: v } = await supabase
@@ -80,6 +100,35 @@ export async function POST(request: Request) {
             }
           } catch (syncErr) {
             console.warn('[API/ORDERS] Failed instant stock deduction for', itemCode, syncErr);
+          }
+        } else if (item.productId || item.id) {
+          // Fallback by numeric product ID + size
+          try {
+            const rawId = String(item.productId || item.id).replace(/\D/g, '');
+            const numId = parseInt(rawId, 10);
+            const sizeStr = (item.size || '').trim();
+            if (numId && sizeStr) {
+              const { data: vList } = await supabase
+                .from('product_variants')
+                .select('id, stock_quantity')
+                .eq('product_id', numId)
+                .ilike('size', sizeStr)
+                .limit(1);
+
+              if (vList && vList[0]) {
+                const targetV = vList[0];
+                const updatedStock = Math.max(0, (targetV.stock_quantity || 0) - qty);
+                await supabase
+                  .from('product_variants')
+                  .update({
+                    stock_quantity: updatedStock,
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', targetV.id);
+              }
+            }
+          } catch (fallbackErr) {
+            console.warn('[API/ORDERS] Fallback stock deduction error:', fallbackErr);
           }
         }
       }

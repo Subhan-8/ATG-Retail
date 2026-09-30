@@ -491,6 +491,9 @@ function ensureSalesColumns(db) {
       if (!colNames.includes('web_order_number')) {
         db.run('ALTER TABLE sales ADD COLUMN web_order_number TEXT;');
       }
+      if (!colNames.includes('receipt_url')) {
+        db.run('ALTER TABLE sales ADD COLUMN receipt_url TEXT;');
+      }
     }
   } catch (err) {
     console.warn('[CLOUD-SYNC] ensureSalesColumns warning:', err.message);
@@ -574,20 +577,28 @@ function processWebOrderToSale(db, order) {
   }
   const formattedPaymentMethod = `${pmLabel}: ${totalAmount}`;
 
+  // Extract receipt URL if uploaded during checkout or sent via WhatsApp
+  let receiptUrl = (order.receipt_url || order.stripe_payment_id || '').trim();
+  if (!receiptUrl && order.payment_method) {
+    const rMatch = order.payment_method.match(/Receipt:\s*([^\s|]+)/i);
+    if (rMatch) receiptUrl = rMatch[1].trim();
+  }
+
   const todayDate = new Date();
   const offset = todayDate.getTimezoneOffset();
   const localDate = new Date(todayDate.getTime() - (offset * 60 * 1000));
   const saleDate = localDate.toISOString().slice(0, 10);
-  const notes = `Online Web Order #${order.order_number} | Delivery: ${order.shipping_address || ''}, ${order.city || 'Pakistan'}${order.customer_email ? ` | Email: ${order.customer_email}` : ''}${order.payment_status ? ` | Payment Status: ${order.payment_status}` : ''}`;
+  const receiptSuffix = receiptUrl ? ` | Receipt: ${receiptUrl}` : '';
+  const notes = `Online Web Order #${order.order_number} | Delivery: ${order.shipping_address || ''}, ${order.city || 'Pakistan'}${order.customer_email ? ` | Email: ${order.customer_email}` : ''}${order.payment_status ? ` | Payment Status: ${order.payment_status}` : ''}${receiptSuffix}`;
 
   // 6. Insert Sale into SQLite
   db.run(`
     INSERT INTO sales (
       sale_date, invoice_no, customer_name, customer_phone, total_amount, 
       total_quantity, payment_method, notes, discount, misc_charges, 
-      user_id, created_by_name, web_order_number, created_at
+      user_id, created_by_name, web_order_number, receipt_url, created_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, datetime('now', 'localtime'))
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, datetime('now', 'localtime'))
   `, [
     saleDate,
     invoiceNo,
@@ -600,7 +611,8 @@ function processWebOrderToSale(db, order) {
     discountAmount,
     miscCharges,
     createdByName,
-    order.order_number
+    order.order_number,
+    receiptUrl || null
   ]);
 
   const idRes = db.exec('SELECT last_insert_rowid() as id');
