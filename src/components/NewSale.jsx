@@ -18,6 +18,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [saleNotes, setSaleNotes] = useState('');
+  const [customerDetailsOpen, setCustomerDetailsOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [receivedPayments, setReceivedPayments] = useState(null); // { Cash: 0, JazzCash: 0... }
   const [selectedIndex, setSelectedIndex] = useState(null);
@@ -85,7 +86,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [showSuggestions, setShowSuggestions] = useState(false); // Show/hide autocomplete dropdown
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(0); // Currently selected suggestion
   const [suggestionAnchor, setSuggestionAnchor] = useState(null); // Which field is showing suggestions
-  const [previewReceiptModalUrl, setPreviewReceiptModalUrl] = useState(null); // Payment screenshot zoom modal
 
   const [editHasChanges, setEditHasChanges] = useState(false);
 
@@ -113,6 +113,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       setCustomerName(saleToEdit.customer_name || '');
       setCustomerPhone(saleToEdit.customer_phone || '');
       setSaleNotes(saleToEdit.notes || '');
+      if (saleToEdit.customer_name || saleToEdit.customer_phone || saleToEdit.notes) {
+        setCustomerDetailsOpen(true);
+      }
 
       // Load items and enrich with current product details (Size, Stock, etc.)
       ipcRenderer.invoke('get-sale-items', saleToEdit.id).then((loadedItems) => {
@@ -205,40 +208,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       return () => clearInterval(t);
     }
   }, [saleToEdit]);
-
-  const isWebOrder = Boolean(
-    saleToEdit?.web_order_number ||
-    (saleToEdit?.notes && (saleToEdit.notes.includes('Online Web Order') || saleToEdit.notes.includes('Delivery:')))
-  );
-
-  const webOrderInfo = useMemo(() => {
-    if (!isWebOrder || !saleToEdit) return null;
-    const notesStr = saleNotes || saleToEdit.notes || '';
-    const deliveryMatch = notesStr.match(/Delivery:\s*([^|]+)/i);
-    const emailMatch = notesStr.match(/Email:\s*([^|]+)/i);
-    const paymentStatusMatch = notesStr.match(/Payment Status:\s*([^|]+)/i);
-    const orderMatch = notesStr.match(/#(ATG-[0-9A-Z]+)/i) || notesStr.match(/#([A-Za-z0-9\-_]+)/i);
-
-    let pmDisplay = saleToEdit.payment_method || '';
-    if (pmDisplay.includes(':')) {
-      const parts = pmDisplay.split(':');
-      if (parts.length > 1 && !isNaN(parts[parts.length - 1].trim())) {
-        pmDisplay = parts.slice(0, -1).join(':').trim();
-      }
-    }
-
-    const receiptMatch = notesStr.match(/Receipt:\s*([^\s|]+)/i) || (saleToEdit.payment_method || '').match(/Receipt:\s*([^\s|]+)/i);
-    const receiptUrl = saleToEdit.receipt_url || (receiptMatch ? receiptMatch[1].trim() : '') || (saleToEdit.stripe_payment_id?.startsWith('http') ? saleToEdit.stripe_payment_id : '');
-
-    return {
-      orderNumber: saleToEdit.web_order_number || orderMatch?.[1] || '',
-      deliveryAddress: deliveryMatch ? deliveryMatch[1].trim() : '',
-      email: emailMatch ? emailMatch[1].trim() : '',
-      paymentStatus: paymentStatusMatch ? paymentStatusMatch[1].trim() : (saleToEdit.payment_method ? 'Paid' : 'Pending'),
-      paymentMethod: pmDisplay,
-      receiptUrl: receiptUrl
-    };
-  }, [isWebOrder, saleToEdit, saleNotes]);
 
   useEffect(() => {
     setTimeout(() => {
@@ -1380,26 +1349,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               <strong>{saleToEdit.payment_method.split(':')[0]}</strong>
             </span>
           )}
-          {saleToEdit?.web_order_number && (
-            <span
-              style={{
-                marginLeft: '8px',
-                background: '#eff6ff',
-                border: '1px solid #93c5fd',
-                color: '#1d4ed8',
-                fontWeight: '700',
-                fontSize: '12px',
-                padding: '3px 10px',
-                borderRadius: '6px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-            >
-              <span>🌐 Web Order:</span>
-              <strong>#{saleToEdit.web_order_number}</strong>
-            </span>
-          )}
         </div>
         <div className="topbar-right">
           <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewSalesList}>View Sales List</button>
@@ -1424,6 +1373,52 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           {canPreview && <button type="button" className="topbar-btn topbar-btn-secondary" onClick={showPreview}>📄 Preview</button>}
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>Save Sale</button>
           <button type="button" className="topbar-btn topbar-btn-primary" onClick={onPrint}>🖨️ Print</button>
+        </div>
+      </div>
+
+      {/* Collapsible Customer Details at Top */}
+      <div className="customer-section">
+        <button
+          type="button"
+          className="customer-toggle"
+          onClick={() => setCustomerDetailsOpen(!customerDetailsOpen)}
+          aria-expanded={customerDetailsOpen}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 12px',
+            background: customerDetailsOpen ? '#eff6ff' : '#fafbff',
+            borderBottom: '1px solid #dbeafe',
+            cursor: 'pointer'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: '700', color: '#1e40af', fontSize: '13px' }}>
+              Customer Details {customerDetailsOpen ? '▼' : '▶'}
+            </span>
+            {customerName && (
+              <span style={{ color: '#0f172a', fontWeight: '700', fontSize: '13px' }}>
+                👤 {customerName} {customerPhone ? `(${customerPhone})` : ''}
+              </span>
+            )}
+          </div>
+        </button>
+        <div className={`customer-details ${customerDetailsOpen ? 'open' : ''}`}>
+          <div className="customer-fields">
+            <div className="field">
+              <label>Customer Name</label>
+              <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in Customer" />
+            </div>
+            <div className="field">
+              <label>Customer Phone</label>
+              <input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="03XX-XXXXXXX" />
+            </div>
+            <div className="field">
+              <label>Notes / Remarks</label>
+              <input value={saleNotes} onChange={e => setSaleNotes(e.target.value)} placeholder="Sale notes / remarks..." />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1602,226 +1597,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               {/*<button className="btn add" onClick={addFromDraft} onMouseDown={(e) => e.preventDefault()}>Add</button>*/}
             </div>
             {/*<span className="scan-hint">New rows keep adding below</span>*/}
-          </div>
-
-          {/* Customer Details Below Items (Always Visible, Clean Card) */}
-          <div className="customer-details-below-items">
-            {isWebOrder && webOrderInfo ? (
-              <div className="web-order-card">
-                <div className="web-order-card-header">
-                  <div className="web-order-title-group">
-                    <span className="web-order-icon">🌐</span>
-                    <span className="web-order-badge-title">Web Order</span>
-                    {webOrderInfo.orderNumber && (
-                      <span className="web-order-ref">#{webOrderInfo.orderNumber}</span>
-                    )}
-                  </div>
-                  <div className="web-order-badges">
-                    {webOrderInfo.paymentStatus && (
-                      <span className={`web-badge ${webOrderInfo.paymentStatus.toLowerCase().includes('paid') ? 'badge-paid' : 'badge-pending'}`}>
-                        {webOrderInfo.paymentStatus.toLowerCase().includes('paid') ? '✓ Paid' : `⏳ ${webOrderInfo.paymentStatus}`}
-                      </span>
-                    )}
-                    {webOrderInfo.paymentMethod && (
-                      <span className="web-badge badge-payment">
-                        💳 {webOrderInfo.paymentMethod}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="web-order-card-body">
-                  {/* Column 1: Customer Contact Info */}
-                  <div className="web-order-col">
-                    <span className="web-order-section-title">👤 Customer Contact</span>
-                    <div className="web-order-fields">
-                      <div className="web-order-field">
-                        <label>Customer Name</label>
-                        <input
-                          type="text"
-                          className="web-order-input"
-                          value={customerName}
-                          onChange={(e) => setCustomerName(e.target.value)}
-                          placeholder="Customer Name"
-                        />
-                      </div>
-                      <div className="web-order-field">
-                        <label>Phone Number</label>
-                        <input
-                          type="text"
-                          className="web-order-input"
-                          value={customerPhone}
-                          onChange={(e) => setCustomerPhone(e.target.value)}
-                          placeholder="03XX-XXXXXXX"
-                        />
-                      </div>
-                      {webOrderInfo.email && (
-                        <div className="web-order-meta-item" title="Customer Email">
-                          <span>✉️</span>
-                          <span style={{ wordBreak: 'break-all' }}>{webOrderInfo.email}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Column 2: Delivery Address */}
-                  <div className="web-order-col">
-                    <span className="web-order-section-title">🚚 Delivery Address</span>
-                    <div className="delivery-address-card">
-                      {webOrderInfo.deliveryAddress ? (
-                        <p className="delivery-address-text">{webOrderInfo.deliveryAddress}</p>
-                      ) : (
-                        <span className="delivery-address-empty">No delivery address provided.</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Column 3: Order Notes */}
-                  <div className="web-order-col">
-                    <span className="web-order-section-title">📝 Order Notes</span>
-                    <textarea
-                      className="web-order-textarea"
-                      rows={3}
-                      value={saleNotes}
-                      onChange={(e) => setSaleNotes(e.target.value)}
-                      placeholder="Notes or instructions..."
-                    />
-                  </div>
-
-                  {/* Column 4: Payment Receipt / Proof */}
-                  <div className="web-order-col receipt-col">
-                    <span className="web-order-section-title">📸 Payment Receipt / Proof</span>
-                    {webOrderInfo.receiptUrl ? (
-                      <div className="receipt-preview-card">
-                        <div 
-                          className="receipt-thumb-wrapper" 
-                          onClick={() => setPreviewReceiptModalUrl(webOrderInfo.receiptUrl)}
-                          title="Click to view full screenshot"
-                        >
-                          <img 
-                            src={webOrderInfo.receiptUrl} 
-                            alt="Payment Receipt" 
-                            className="receipt-thumb-img" 
-                          />
-                          <div className="receipt-thumb-overlay">
-                            <span>🔍 Zoom</span>
-                          </div>
-                        </div>
-                        <div className="receipt-info-meta">
-                          <span className="receipt-badge-verified">✓ Screenshot Attached</span>
-                          <div className="receipt-actions">
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-xs"
-                              onClick={() => setPreviewReceiptModalUrl(webOrderInfo.receiptUrl)}
-                            >
-                              🔍 View Full
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-xs"
-                              onClick={() => {
-                                try {
-                                  const { shell } = window.require('electron');
-                                  shell.openExternal(webOrderInfo.receiptUrl);
-                                } catch (_) {
-                                  window.open(webOrderInfo.receiptUrl, '_blank');
-                                }
-                              }}
-                            >
-                              🌐 Browser
-                            </button>
-                          </div>
-                          {customerPhone && (
-                            <button
-                              type="button"
-                              className="btn btn-whatsapp-confirm btn-xs"
-                              onClick={() => {
-                                const cleanPhone = (customerPhone || '').replace(/\D/g, '');
-                                const formattedPhone = cleanPhone.startsWith('92') ? cleanPhone : cleanPhone.startsWith('0') ? '92' + cleanPhone.slice(1) : cleanPhone;
-                                const msg = encodeURIComponent(`Assalam-o-Alaikum ${customerName}! Your payment of Rs. ${Math.round(grandTotal).toLocaleString()} for Order #${webOrderInfo.orderNumber} at Al-Touheed Garments has been received and verified. Your order is confirmed and will be dispatched shortly!`);
-                                const waUrl = `https://wa.me/${formattedPhone}?text=${msg}`;
-                                try {
-                                  const { shell } = window.require('electron');
-                                  shell.openExternal(waUrl);
-                                } catch (_) {
-                                  window.open(waUrl, '_blank');
-                                }
-                              }}
-                            >
-                              💬 WhatsApp Confirm
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="receipt-empty-card">
-                        <span className="receipt-empty-icon">⚠️</span>
-                        <p className="receipt-empty-text">No screenshot uploaded yet.</p>
-                        <p className="receipt-empty-sub">Customer may have sent via WhatsApp.</p>
-                        {customerPhone && (
-                          <button
-                            type="button"
-                            className="btn btn-whatsapp-confirm btn-xs"
-                            style={{ marginTop: '4px' }}
-                            onClick={() => {
-                              const cleanPhone = (customerPhone || '').replace(/\D/g, '');
-                              const formattedPhone = cleanPhone.startsWith('92') ? cleanPhone : cleanPhone.startsWith('0') ? '92' + cleanPhone.slice(1) : cleanPhone;
-                              const msg = encodeURIComponent(`Assalam-o-Alaikum ${customerName}! Please share your bank transfer payment screenshot for Order #${webOrderInfo.orderNumber} (Rs. ${Math.round(grandTotal).toLocaleString()}) so we can confirm and dispatch your parcel.`);
-                              const waUrl = `https://wa.me/${formattedPhone}?text=${msg}`;
-                              try {
-                                const { shell } = window.require('electron');
-                                shell.openExternal(waUrl);
-                              } catch (_) {
-                                window.open(waUrl, '_blank');
-                              }
-                            }}
-                          >
-                            💬 Ask on WhatsApp
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="standard-customer-card">
-                <div className="standard-customer-header">👤 Customer Details</div>
-                <div className="standard-customer-grid">
-                  <div className="standard-field">
-                    <label>Customer Name</label>
-                    <input
-                      type="text"
-                      className="standard-input"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Walk-in Customer"
-                    />
-                  </div>
-                  <div className="standard-field">
-                    <label>Phone Number</label>
-                    <input
-                      type="text"
-                      className="standard-input"
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="03XX-XXXXXXX"
-                    />
-                  </div>
-                  <div className="standard-field">
-                    <label>Notes / Remarks</label>
-                    <input
-                      type="text"
-                      className="standard-input"
-                      value={saleNotes}
-                      onChange={(e) => setSaleNotes(e.target.value)}
-                      placeholder="Sale notes / remarks..."
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
@@ -2064,52 +1839,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           </div>
         </div>
       )}
-      {/* Full Resolution Payment Receipt Screenshot Modal */}
-      {previewReceiptModalUrl && (
-        <div className="receipt-modal-backdrop" onClick={() => setPreviewReceiptModalUrl(null)}>
-          <div className="receipt-modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="receipt-modal-header">
-              <div className="receipt-modal-title">
-                <span style={{ fontSize: '1.2rem' }}>📸</span>
-                <strong>Payment Receipt / Screenshot</strong>
-                {webOrderInfo?.orderNumber && <span className="receipt-order-tag">#{webOrderInfo.orderNumber}</span>}
-              </div>
-              <div className="receipt-modal-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary sm"
-                  onClick={() => {
-                    try {
-                      const { shell } = window.require('electron');
-                      shell.openExternal(previewReceiptModalUrl);
-                    } catch (_) {
-                      window.open(previewReceiptModalUrl, '_blank');
-                    }
-                  }}
-                >
-                  🌐 Open in Browser
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-tertiary sm"
-                  onClick={() => setPreviewReceiptModalUrl(null)}
-                >
-                  ✕ Close
-                </button>
-              </div>
-            </div>
-            <div className="receipt-modal-body">
-              <img
-                src={previewReceiptModalUrl}
-                alt="Payment Receipt Screenshot"
-                className="receipt-modal-img"
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-    </div >
+    </div>
   );
 }
 

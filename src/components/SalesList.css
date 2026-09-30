@@ -203,3 +203,15 @@
   min-width: 130px;
   text-align: right;
 }
+
+.web-order-row {
+  background-color: #f8fbff;
+}
+
+.web-order-row:hover td {
+  background-color: #e0f2fe !important;
+}
+
+.web-order-row.selected-row td {
+  background-color: #bfdbfe !important;
+}

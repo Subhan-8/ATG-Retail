@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './SalesList.css';
+import WebOrderDetailsModal from './WebOrderDetailsModal';
 import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
@@ -10,6 +11,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedWebOrder, setSelectedWebOrder] = useState(null);
   const selectedRowRef = useRef(null);
 
   const [filterDate, setFilterDate] = useState(() => {
@@ -31,6 +33,23 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
     const data = await ipcRenderer.invoke('get-all-sales');
     setRows(data || []);
     setLoading(false);
+  };
+
+  const isWebOrder = (s) => {
+    if (!s) return false;
+    return Boolean(
+      s.web_order_number ||
+      (s.created_by && s.created_by.includes('Online')) ||
+      (s.notes && (s.notes.includes('Online Web Order') || s.notes.includes('Delivery:')))
+    );
+  };
+
+  const handleRowClick = (s) => {
+    if (isWebOrder(s)) {
+      setSelectedWebOrder(s);
+    } else if (onEditSale) {
+      onEditSale(s);
+    }
   };
 
   const filtered = useMemo(() => {
@@ -59,6 +78,7 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (!isActive) return;
+      if (selectedWebOrder) return; // Do not navigate rows when web order modal is open
       if (filtered.length === 0) return;
 
       if (e.key === 'ArrowDown') {
@@ -69,15 +89,15 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
         setSelectedIndex(prev => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (onEditSale && filtered[selectedIndex]) {
-          onEditSale(filtered[selectedIndex]);
+        if (filtered[selectedIndex]) {
+          handleRowClick(filtered[selectedIndex]);
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [filtered, selectedIndex, onEditSale, isActive]);
+  }, [filtered, selectedIndex, onEditSale, isActive, selectedWebOrder]);
 
   // Reset selected index when filtered data changes
   useEffect(() => {
@@ -139,30 +159,54 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
                 // Show created_at (original) to correctly sort and display invoices based on when they were actually created
                 const displayDateTime = s.created_at || s.sale_date;
                 const saleDateTime = new Date(displayDateTime);
+                const isWeb = isWebOrder(s);
                 return (
                   <tr
                     key={s.id}
                     ref={idx === selectedIndex ? selectedRowRef : null}
-                    onClick={() => onEditSale && onEditSale(s)}
-                    className={`sales-row ${onEditSale ? 'clickable-row' : ''} ${idx === selectedIndex ? 'selected-row' : ''}`}
+                    onClick={() => handleRowClick(s)}
+                    className={`sales-row clickable-row ${idx === selectedIndex ? 'selected-row' : ''} ${isWeb ? 'web-order-row' : ''}`}
                   >
-                    <td className="font-bold">{s.invoice_no || `INV-${s.id}`}</td>
+                    <td className="font-bold">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>{s.invoice_no || `INV-${s.id}`}</span>
+                        {isWeb && (
+                          <span style={{
+                            background: '#dbeafe',
+                            color: '#1d4ed8',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            letterSpacing: '0.02em',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '3px'
+                          }}>
+                            🌐 Web
+                          </span>
+                        )}
+                      </div>
+                      {s.web_order_number && (
+                        <div style={{ fontSize: '0.74rem', color: '#4338ca', fontWeight: 700, fontFamily: 'monospace', marginTop: '2px' }}>
+                          #{s.web_order_number}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {`${String(saleDateTime.getDate()).padStart(2, '0')}-${String(saleDateTime.getMonth() + 1).padStart(2, '0')}-${saleDateTime.getFullYear()}, ${saleDateTime.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }).toUpperCase()}`}
                     </td>
                     <td>
-                      {s.created_by ? (
-                        s.created_by.includes('Online') ? (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 'bold', color: '#0369a1' }}>
-                            <span style={{ fontSize: '11px' }}>🌐</span> {s.created_by}
-                            {(s.receipt_url || (s.notes && s.notes.includes('Receipt:')) || (s.payment_method && s.payment_method.includes('Receipt:'))) && (
-                              <span title="Payment Screenshot Attached" style={{ fontSize: '12px', marginLeft: '3px', cursor: 'pointer' }}>📸</span>
-                            )}
-                          </span>
-                        ) : (
-                          s.created_by
-                        )
-                      ) : '—'}
+                      {isWeb ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 'bold', color: '#0369a1' }}>
+                          <span style={{ fontSize: '11px' }}>🌐</span> {s.created_by || 'Online Store'}
+                          {(s.receipt_url || (s.notes && s.notes.includes('Receipt:')) || (s.payment_method && s.payment_method.includes('Receipt:'))) && (
+                            <span title="Payment Screenshot Attached" style={{ fontSize: '12px', marginLeft: '3px', cursor: 'pointer' }}>📸</span>
+                          )}
+                        </span>
+                      ) : (
+                        s.created_by || '—'
+                      )}
                     </td>
                     <td className="center-text">{totalQty}</td>
                     <td className="right-text">PKR {Math.round(netAmount(s)).toLocaleString()}</td>
@@ -178,6 +222,18 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
           </table>
         )}
       </div>
+
+      {selectedWebOrder && (
+        <WebOrderDetailsModal
+          order={selectedWebOrder}
+          onClose={() => setSelectedWebOrder(null)}
+          onEditInSalePage={() => {
+            const orderToEdit = selectedWebOrder;
+            setSelectedWebOrder(null);
+            if (onEditSale) onEditSale(orderToEdit);
+          }}
+        />
+      )}
     </div>
   );
 }
