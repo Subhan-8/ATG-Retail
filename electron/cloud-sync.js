@@ -976,6 +976,73 @@ function reloadCloudSettings(db, onNewOrderReceived) {
   }
 }
 
+/**
+ * Fetches receipt screenshot URL for a web order from SQLite or Supabase
+ */
+async function fetchWebOrderReceipt(db, webOrderNumber, saleId) {
+  try {
+    // 1. Check local SQLite first
+    if (saleId && db) {
+      try {
+        const res = db.exec(`SELECT receipt_url, notes, payment_method FROM sales WHERE id = ${parseInt(saleId, 10)}`);
+        if (res.length && res[0].values.length) {
+          const [rUrl, notes, pm] = res[0].values[0];
+          if (rUrl && rUrl.trim()) return { success: true, receiptUrl: rUrl.trim() };
+          if (notes) {
+            const m = notes.match(/Receipt:\s*([^\s|]+)/i);
+            if (m) return { success: true, receiptUrl: m[1].trim() };
+          }
+          if (pm) {
+            const m = pm.match(/Receipt:\s*([^\s|]+)/i);
+            if (m) return { success: true, receiptUrl: m[1].trim() };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Fetch from Supabase
+    const client = getSupabaseClient();
+    if (!client) {
+      return { success: false, error: 'Supabase client not configured' };
+    }
+
+    let query = client.from('web_orders').select('*');
+    if (webOrderNumber) {
+      query = query.eq('order_number', webOrderNumber);
+    }
+    const { data, error } = await query.limit(1);
+
+    if (error || !data || data.length === 0) {
+      return { success: false, error: error ? error.message : 'Order not found in cloud' };
+    }
+
+    const cloudOrder = data[0];
+    let cloudReceiptUrl = (cloudOrder.receipt_url || cloudOrder.stripe_payment_id || '').trim();
+    if (!cloudReceiptUrl && cloudOrder.payment_method) {
+      const m = cloudOrder.payment_method.match(/Receipt:\s*([^\s|]+)/i);
+      if (m) cloudReceiptUrl = m[1].trim();
+    }
+
+    if (cloudReceiptUrl) {
+      if (db) {
+        try {
+          if (saleId) {
+            db.run(`UPDATE sales SET receipt_url = ? WHERE id = ?`, [cloudReceiptUrl, parseInt(saleId, 10)]);
+          } else if (webOrderNumber) {
+            db.run(`UPDATE sales SET receipt_url = ? WHERE web_order_number = ?`, [cloudReceiptUrl, webOrderNumber]);
+          }
+        } catch (_) {}
+      }
+      return { success: true, receiptUrl: cloudReceiptUrl };
+    }
+
+    return { success: false, error: 'No receipt screenshot found for this order.' };
+  } catch (err) {
+    console.error('[CLOUD-SYNC] fetchWebOrderReceipt error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
 module.exports = {
   supabase,
   getCloudConfig,
@@ -988,6 +1055,7 @@ module.exports = {
   syncAllProductsToCloud,
   startRealtimeOrderListener,
   processWebOrderToSale,
-  syncPendingWebOrders
+  syncPendingWebOrders,
+  fetchWebOrderReceipt
 };
 

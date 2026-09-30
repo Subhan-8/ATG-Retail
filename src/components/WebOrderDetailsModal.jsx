@@ -7,8 +7,16 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showScreenshotModal, setShowScreenshotModal] = useState(false);
+  const [previewProductImage, setPreviewProductImage] = useState(null);
   const [printing, setPrinting] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState('');
+  const [liveReceiptUrl, setLiveReceiptUrl] = useState(
+    order?.receipt_url ||
+    (order?.notes && order.notes.match(/Receipt:\s*([^\s|]+)/i)?.[1]?.trim()) ||
+    (order?.payment_method && order.payment_method.match(/Receipt:\s*([^\s|]+)/i)?.[1]?.trim()) ||
+    (order?.stripe_payment_id?.startsWith('http') ? order.stripe_payment_id : null)
+  );
+  const [loadingReceipt, setLoadingReceipt] = useState(false);
 
   useEffect(() => {
     if (!order) return;
@@ -22,12 +30,41 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
     });
   }, [order?.id]);
 
+  // Fetch live receipt screenshot from Supabase if not cached in order
+  useEffect(() => {
+    if (!order) return;
+    const existing = order.receipt_url ||
+      (order.notes && order.notes.match(/Receipt:\s*([^\s|]+)/i)?.[1]?.trim()) ||
+      (order.payment_method && order.payment_method.match(/Receipt:\s*([^\s|]+)/i)?.[1]?.trim()) ||
+      (order.stripe_payment_id?.startsWith('http') ? order.stripe_payment_id : null);
+
+    if (existing) {
+      setLiveReceiptUrl(existing);
+      return;
+    }
+
+    const orderNum = order.web_order_number || (order.notes && (order.notes.match(/#(ATG-[0-9A-Z]+)/i) || order.notes.match(/#([A-Za-z0-9\-_]+)/i))?.[1]);
+    if (orderNum || order.id) {
+      setLoadingReceipt(true);
+      ipcRenderer.invoke('get-web-order-receipt', { webOrderNumber: orderNum, saleId: order.id })
+        .then((res) => {
+          if (res && res.success && res.receiptUrl) {
+            setLiveReceiptUrl(res.receiptUrl);
+          }
+        })
+        .catch((err) => console.error('Error fetching live receipt:', err))
+        .finally(() => setLoadingReceipt(false));
+    }
+  }, [order?.id, order?.web_order_number]);
+
   // Handle escape key to close
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (showScreenshotModal) {
           setShowScreenshotModal(false);
+        } else if (previewProductImage) {
+          setPreviewProductImage(null);
         } else {
           onClose();
         }
@@ -35,7 +72,7 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showScreenshotModal, onClose]);
+  }, [showScreenshotModal, previewProductImage, onClose]);
 
   const meta = useMemo(() => {
     if (!order) return {};
@@ -54,7 +91,7 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
     }
 
     const receiptMatch = notesStr.match(/Receipt:\s*([^\s|]+)/i) || (order.payment_method || '').match(/Receipt:\s*([^\s|]+)/i);
-    const receiptUrl = order.receipt_url || (receiptMatch ? receiptMatch[1].trim() : '') || (order.stripe_payment_id?.startsWith('http') ? order.stripe_payment_id : '');
+    const receiptUrl = liveReceiptUrl || order.receipt_url || (receiptMatch ? receiptMatch[1].trim() : '') || (order.stripe_payment_id?.startsWith('http') ? order.stripe_payment_id : '');
 
     const orderNumber = order.web_order_number || (orderMatch ? orderMatch[1] : (order.invoice_no || `INV-${order.id}`));
     const isPaid = (paymentStatusMatch && paymentStatusMatch[1].trim().toLowerCase().includes('paid')) ||
@@ -69,7 +106,7 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
       paymentMethod: pmDisplay,
       receiptUrl: receiptUrl
     };
-  }, [order]);
+  }, [order, liveReceiptUrl]);
 
   const displayDate = useMemo(() => {
     if (!order) return '';
@@ -341,27 +378,34 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
               {/* Payment Proof / Receipt Screenshot */}
               {meta.receiptUrl ? (
                 <div className="receipt-proof-preview">
-                  <img
-                    src={meta.receiptUrl}
-                    alt="Payment Proof"
-                    className="receipt-proof-thumb"
+                  <div
+                    className="receipt-proof-thumb-box"
                     onClick={() => setShowScreenshotModal(true)}
-                    title="Click to view full screenshot"
-                  />
+                    title="Click to view full payment screenshot"
+                  >
+                    <img
+                      src={meta.receiptUrl}
+                      alt="Payment Proof"
+                      className="receipt-proof-thumb"
+                    />
+                    <div className="receipt-proof-zoom-overlay">
+                      <span>🔍 Zoom</span>
+                    </div>
+                  </div>
                   <div className="receipt-proof-info">
                     <span className="receipt-proof-title">
                       <span>✓</span> Screenshot Attached
                     </span>
-                    <div style={{ fontSize: '0.75rem', color: '#475569' }}>
+                    <div style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 600 }}>
                       Customer uploaded payment transfer proof
                     </div>
                     <div className="receipt-proof-actions">
                       <button
                         type="button"
-                        className="btn-web secondary xs"
+                        className="btn-web primary xs"
                         onClick={() => setShowScreenshotModal(true)}
                       >
-                        🔍 Full View
+                        🔍 View Fullscreen
                       </button>
                       <button
                         type="button"
@@ -390,6 +434,11 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
                       )}
                     </div>
                   </div>
+                </div>
+              ) : loadingReceipt ? (
+                <div style={{ marginTop: '12px', padding: '12px', background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ fontSize: '1.2rem' }}>⏳</span>
+                  <span style={{ fontSize: '0.82rem', color: '#1e40af', fontWeight: 600 }}>Loading payment screenshot from cloud...</span>
                 </div>
               ) : (
                 <div style={{ marginTop: '12px', padding: '12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px' }}>
@@ -435,7 +484,7 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
               <table className="web-order-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '45px' }}></th>
+                    <th style={{ width: '56px' }}>Photo</th>
                     <th>Item Code</th>
                     <th>Description</th>
                     <th className="center">Size</th>
@@ -447,17 +496,31 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
                 <tbody>
                   {items.map((item, idx) => {
                     const lineTotal = (parseFloat(item.sale_rate) || 0) * (parseInt(item.quantity) || 0);
+                    const imgSrc = item.image || (item.photo_path && item.photo_path.startsWith('http') ? item.photo_path : null) || item.photo_path;
+                    const itemTitle = item.item_description || item.current_description || item.item_code;
                     return (
                       <tr key={item.id || idx}>
                         <td>
-                          {item.image || (item.photo_path && item.photo_path.startsWith('http') ? item.photo_path : null) ? (
-                            <img
-                              src={item.image || item.photo_path}
-                              alt={item.item_code}
-                              className="web-item-thumb"
-                            />
+                          {imgSrc ? (
+                            <div
+                              className="web-item-thumb-container"
+                              onClick={() => setPreviewProductImage({
+                                url: imgSrc,
+                                title: itemTitle,
+                                code: item.item_code,
+                                size: item.size
+                              })}
+                              title="Click to view bigger image"
+                            >
+                              <img
+                                src={imgSrc}
+                                alt={item.item_code}
+                                className="web-item-thumb"
+                              />
+                              <span className="web-item-thumb-zoom-badge">🔍</span>
+                            </div>
                           ) : (
-                            <div className="web-item-thumb" style={{ background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px' }}>
+                            <div className="web-item-thumb-placeholder">
                               👕
                             </div>
                           )}
@@ -551,21 +614,71 @@ export default function WebOrderDetailsModal({ order, onClose, onEditInSalePage 
       {showScreenshotModal && meta.receiptUrl && (
         <div className="web-lightbox-overlay" onClick={() => setShowScreenshotModal(false)}>
           <div className="web-lightbox-content" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <strong>Payment Screenshot (#{meta.orderNumber})</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '1.25rem' }}>📸</span>
+                <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>Payment Screenshot (#{meta.orderNumber})</strong>
+                <span className="web-order-status-pill paid" style={{ fontSize: '0.72rem' }}>Verified Attachment</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="btn-web secondary xs"
+                  onClick={() => {
+                    try {
+                      shell.openExternal(meta.receiptUrl);
+                    } catch (_) {
+                      window.open(meta.receiptUrl, '_blank');
+                    }
+                  }}
+                >
+                  🌐 Open in Browser
+                </button>
+                <button
+                  type="button"
+                  className="btn-web close xs"
+                  onClick={() => setShowScreenshotModal(false)}
+                >
+                  ✕ Close
+                </button>
+              </div>
+            </div>
+            <div className="web-lightbox-img-wrapper">
+              <img
+                src={meta.receiptUrl}
+                alt="Payment Screenshot"
+                className="web-lightbox-img"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Modal for Clicked Product Item Photo */}
+      {previewProductImage && (
+        <div className="web-lightbox-overlay" onClick={() => setPreviewProductImage(null)}>
+          <div className="web-lightbox-content" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span className="web-item-code-badge" style={{ fontSize: '0.85rem' }}>{previewProductImage.code}</span>
+                <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>{previewProductImage.title}</strong>
+                {previewProductImage.size && <span className="web-size-badge">{previewProductImage.size}</span>}
+              </div>
               <button
                 type="button"
                 className="btn-web close xs"
-                onClick={() => setShowScreenshotModal(false)}
+                onClick={() => setPreviewProductImage(null)}
               >
                 ✕ Close
               </button>
             </div>
-            <img
-              src={meta.receiptUrl}
-              alt="Payment Screenshot"
-              className="web-lightbox-img"
-            />
+            <div className="web-lightbox-img-wrapper">
+              <img
+                src={previewProductImage.url}
+                alt={previewProductImage.title}
+                className="web-lightbox-img"
+              />
+            </div>
           </div>
         </div>
       )}

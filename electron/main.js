@@ -28,7 +28,8 @@ const {
   getCloudConfig,
   DEFAULT_CLOUD_SETTINGS,
   testCloudConnection,
-  reloadCloudSettings
+  reloadCloudSettings,
+  fetchWebOrderReceipt
 } = require('./cloud-sync');
 
 // ── Session-aware UserData & Single Instance Lock ────────────────────────────
@@ -735,6 +736,22 @@ async function initDatabase() {
   const salesHasUserId = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'user_id');
   if (!salesHasUserId) {
     db.run('ALTER TABLE sales ADD COLUMN user_id INTEGER;');
+  }
+
+  // Add web order columns to sales if missing
+  const salesHasCreatedByName = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'created_by_name');
+  if (!salesHasCreatedByName) {
+    try { db.run('ALTER TABLE sales ADD COLUMN created_by_name TEXT;'); } catch (_) {}
+  }
+
+  const salesHasWebOrder = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'web_order_number');
+  if (!salesHasWebOrder) {
+    try { db.run('ALTER TABLE sales ADD COLUMN web_order_number TEXT;'); } catch (_) {}
+  }
+
+  const salesHasReceiptUrl = Array.isArray(salesColumns) && salesColumns.length > 0 && salesColumns[0].values.some((row) => row[1] === 'receipt_url');
+  if (!salesHasReceiptUrl) {
+    try { db.run('ALTER TABLE sales ADD COLUMN receipt_url TEXT;'); } catch (_) {}
   }
 
   // Add user_id column to sales_returns if missing
@@ -4532,6 +4549,18 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         width: options.width || 160
       });
       return { success: true, dataUrl };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('get-web-order-receipt', async (event, payload = {}) => {
+    try {
+      const res = await fetchWebOrderReceipt(db, payload.webOrderNumber, payload.saleId);
+      if (res && res.success) {
+        saveDatabase();
+      }
+      return res;
     } catch (err) {
       return { success: false, error: err.message };
     }

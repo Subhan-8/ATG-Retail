@@ -208,29 +208,59 @@
 /* Payment Proof Section */
 .receipt-proof-preview {
   margin-top: 12px;
-  border: 1.5px solid #bbf7d0;
-  border-radius: 10px;
-  background: #f0fdf4;
+  border: 1.5px solid #86efac;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
   padding: 12px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.12);
+}
+
+.receipt-proof-thumb-box {
+  position: relative;
+  width: 90px;
+  height: 90px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid #22c55e;
+  cursor: pointer;
+  background: #ffffff;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.receipt-proof-thumb-box:hover {
+  transform: scale(1.06);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
 }
 
 .receipt-proof-thumb {
-  width: 72px;
-  height: 72px;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-radius: 8px;
-  border: 1.5px solid #86efac;
-  cursor: pointer;
-  transition: transform 0.15s ease;
-  background: #fff;
-  flex-shrink: 0;
+  display: block;
 }
 
-.receipt-proof-thumb:hover {
-  transform: scale(1.05);
+.receipt-proof-zoom-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  backdrop-filter: blur(1px);
+}
+
+.receipt-proof-thumb-box:hover .receipt-proof-zoom-overlay {
+  opacity: 1;
 }
 
 .receipt-proof-info {
@@ -304,12 +334,62 @@
   border-bottom: none;
 }
 
+.web-item-thumb-container {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid #cbd5e1;
+  cursor: pointer;
+  background: #ffffff;
+  display: inline-block;
+  vertical-align: middle;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.web-item-thumb-container:hover {
+  transform: scale(1.18);
+  border-color: #2563eb;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  z-index: 10;
+}
+
 .web-item-thumb {
-  width: 36px;
-  height: 36px;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
+  display: block;
+}
+
+.web-item-thumb-zoom-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  background: rgba(0, 0, 0, 0.65);
+  color: white;
+  border-radius: 3px;
+  font-size: 9px;
+  line-height: 1;
+  padding: 1px 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.web-item-thumb-container:hover .web-item-thumb-zoom-badge {
+  opacity: 1;
+}
+
+.web-item-thumb-placeholder {
+  width: 44px;
+  height: 44px;
+  background: #f1f5f9;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
 }
 
 .web-item-code-badge {
@@ -463,31 +543,49 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(6px);
   display: flex;
   justify-content: center;
   align-items: center;
   z-index: 100000;
   padding: 24px;
   box-sizing: border-box;
+  animation: modalFadeIn 0.15s ease-out;
 }
 
 .web-lightbox-content {
   position: relative;
-  background: white;
-  border-radius: 12px;
-  padding: 16px;
-  max-width: 90vw;
-  max-height: 90vh;
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 16px 20px;
+  max-width: 92vw;
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.web-lightbox-img-wrapper {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0f172a;
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 250px;
+  max-height: 76vh;
 }
 
 .web-lightbox-img {
   max-width: 100%;
-  max-height: 80vh;
+  max-height: 74vh;
   object-fit: contain;
   border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 
 @keyframes modalFadeIn {
