@@ -569,7 +569,7 @@ async function syncAllProductsToCloud(db, onProgress = null) {
     await batchUpsert('product_variants', cloudVariants, onProgress);
 
     console.log(`[CLOUD-SYNC] Bulk sync complete! Total products: ${products.length}, variants: ${variants.length}`);
-    return { success: true, count: products.length };
+    return { success: true, count: products.length, productsCount: products.length, variantsCount: variants.length };
   } catch (err) {
     console.error('[CLOUD-SYNC] Bulk sync failed:', err);
     return { success: false, error: err.message };

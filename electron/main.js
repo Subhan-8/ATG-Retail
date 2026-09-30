@@ -1668,7 +1668,12 @@ app.whenReady().then(async () => {
 
   // IPC handler to manually trigger cloud sync from UI
   ipcMain.handle('sync-all-to-cloud', async () => {
-    return await syncAllProductsToCloud(db);
+    try {
+      const result = await syncAllProductsToCloud(db);
+      return { success: true, ...result };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
   });
 
   // IPC handler to instantly sync specific items or products to cloud
@@ -4515,15 +4520,6 @@ ipcMain.handle('print-receipt', async (event, payload) => {
   ipcMain.handle('test-cloud-settings', async (event, settings) => {
     try {
       return await testCloudConnection(settings);
-    } catch (error) {
-      return { success: false, error: error.message };
-    }
-  });
-
-  ipcMain.handle('sync-all-to-cloud', async () => {
-    try {
-      const result = await syncAllProductsToCloud(db);
-      return { success: true, ...result };
     } catch (error) {
       return { success: false, error: error.message };
     }
