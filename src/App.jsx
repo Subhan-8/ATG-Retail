@@ -20,6 +20,7 @@ import UserManagement from './components/UserManagement';
 import Reports from './components/Reports';
 import BackupSettings from './components/BackupSettings';
 import NetworkSettings from './components/NetworkSettings';
+import CloudSettings from './components/CloudSettings';
 import './App.css';
 
 // Memoized window content to prevent unnecessary re-renders of background tabs
@@ -166,6 +167,7 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
   }
   if (tabKey === 'email-settings') return <EmailSettings onBack={closeTopWindow} />;
   if (tabKey === 'whatsapp-settings') return <WhatsappSettings onBack={closeTopWindow} />;
+  if (tabKey === 'cloud-settings') return <CloudSettings onBack={closeTopWindow} />;
   if (tabKey === 'users') return <UserManagement currentUser={currentUser} />;
   if (tabKey === 'reports') return <Reports currentUser={currentUser} isActive={isActive} />;
   if (tabKey === 'backup') return <BackupSettings />;
@@ -647,6 +649,15 @@ function App() {
               onClick={() => openWindow('whatsapp-settings')}
             >
               <span className="icon">💬</span> WhatsApp Settings
+            </button>
+          )}
+
+          {currentUser?.role === 'admin' && (
+            <button
+              className={`nav-item ${activeTab === 'cloud-settings' ? 'active' : ''}`}
+              onClick={() => openWindow('cloud-settings')}
+            >
+              <span className="icon">☁️</span> Cloud & Supabase
             </button>
           )}
 

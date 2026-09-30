@@ -17,7 +17,19 @@ if (typeof global.Response === 'undefined') global.Response = fetch.Response;
 if (typeof global.WebSocket === 'undefined') global.WebSocket = WebSocket;
 const { initWhatsApp, sendMessageDirect, sendPDFDirect } = require('./whatsapp-bridge');
 const { exec } = require('child_process');
-const { syncSingleProduct, syncStockInstant, syncAllProductsToCloud, startRealtimeOrderListener, processWebOrderToSale, syncPendingWebOrders } = require('./cloud-sync');
+const QRCode = require('qrcode');
+const { 
+  syncSingleProduct, 
+  syncStockInstant, 
+  syncAllProductsToCloud, 
+  startRealtimeOrderListener, 
+  processWebOrderToSale, 
+  syncPendingWebOrders,
+  getCloudConfig,
+  DEFAULT_CLOUD_SETTINGS,
+  testCloudConnection,
+  reloadCloudSettings
+} = require('./cloud-sync');
 
 // ── Session-aware UserData & Single Instance Lock ────────────────────────────
 // In Remote Desktop environments, allow the SAME Windows user to run the app
@@ -195,6 +207,7 @@ const LOCAL_CHANNELS = new Set([
   'set-backup-path',          // local electron-store
   'test-backup',              // local USB operation
   'restore-from-backup',      // local file restoration
+  'generate-qr-code',         // local QR code generation
   // NOTE: email and whatsapp settings are intentionally NOT local — they live on the
   // server's electron-store so both PCs see the same SMTP/WhatsApp config and the
   // server is what actually sends mail / runs the WhatsApp engine.
@@ -1593,42 +1606,44 @@ app.whenReady().then(async () => {
     }).catch(e => console.warn('[MAIN] Error in syncPendingWebOrders:', e.message));
 
     // 2. Realtime listener: process incoming web orders instantaneously as they are placed
-    try {
-      startRealtimeOrderListener(db, (newOrder) => {
-        console.log('[MAIN] 🔔 Incoming web order:', newOrder.order_number);
-        const result = processWebOrderToSale(db, newOrder);
-        if (result) {
-          saveDatabase();
-          broadcastChange('sales');
-          broadcastChange('stock');
-          broadcastChange('products');
+    function handleIncomingWebOrder(newOrder) {
+      console.log('[MAIN] 🔔 Incoming web order:', newOrder.order_number);
+      const result = processWebOrderToSale(db, newOrder);
+      if (result) {
+        saveDatabase();
+        broadcastChange('sales');
+        broadcastChange('stock');
+        broadcastChange('products');
 
-          // Sync reduced stock count back to Supabase cloud instantly
-          if (result.affectedProductIds && result.affectedProductIds.length) {
-            syncStockInstant(db, { productIds: result.affectedProductIds }).catch(() => { });
-          }
-
-          // Notify frontend renderer
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('new-web-order', {
-              ...newOrder,
-              invoiceNo: result.invoiceNo,
-              createdByName: result.createdByName
-            });
-          }
-
-          // Show OS desktop notification
-          try {
-            const { Notification } = require('electron');
-            if (Notification.isSupported()) {
-              new Notification({
-                title: `Online Order #${newOrder.order_number}`,
-                body: `${result.customerName} - PKR ${result.totalAmount.toLocaleString()} (${newOrder.payment_method || 'Online'})`
-              }).show();
-            }
-          } catch { }
+        // Sync reduced stock count back to Supabase cloud instantly
+        if (result.affectedProductIds && result.affectedProductIds.length) {
+          syncStockInstant(db, { productIds: result.affectedProductIds }).catch(() => { });
         }
-      });
+
+        // Notify frontend renderer
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('new-web-order', {
+            ...newOrder,
+            invoiceNo: result.invoiceNo,
+            createdByName: result.createdByName
+          });
+        }
+
+        // Show OS desktop notification
+        try {
+          const { Notification } = require('electron');
+          if (Notification.isSupported()) {
+            new Notification({
+              title: `Online Order #${newOrder.order_number}`,
+              body: `${result.customerName} - PKR ${result.totalAmount.toLocaleString()} (${newOrder.payment_method || 'Online'})`
+            }).show();
+          }
+        } catch { }
+      }
+    }
+
+    try {
+      startRealtimeOrderListener(db, handleIncomingWebOrder);
     } catch (err) {
       console.warn('[MAIN] Could not initialize cloud realtime order listener:', err.message);
     }
@@ -4403,16 +4418,28 @@ ipcMain.handle('print-receipt', async (event, payload) => {
 
   // ==================== RECEIPT SETTINGS HANDLERS ====================
   // Stored in the server's electron-store so both PCs print receipts with
-  // the same business name / address / phone / footer.
+  // the same business name / address / phone / footer and QR code.
 
   ipcMain.handle('get-receipt-settings', async () => {
     try {
-      const settings = store.get('receiptSettings');
-      return settings || {
-        businessName: 'AL-TOUHEED GARMENTS',
-        address: 'Your Address Here',
-        phone: 'Contact: 03XX-XXXXXXX',
-        footerText: 'Visit Again!'
+      const settings = store.get('receiptSettings') || {};
+      const cloud = getCloudConfig();
+      const websiteUrl = settings.websiteUrl || cloud.websiteUrl || 'https://atg-brown.vercel.app/';
+      const showWebsiteQr = settings.showWebsiteQr !== undefined ? settings.showWebsiteQr : true;
+      let websiteQrCode = '';
+      try {
+        websiteQrCode = await QRCode.toDataURL(websiteUrl, { margin: 1, width: 140 });
+      } catch (_) {}
+
+      return {
+        businessName: settings.businessName || 'AL-TOUHEED GARMENTS',
+        address: settings.address || 'Your Address Here',
+        phone: settings.phone || 'Contact: 03XX-XXXXXXX',
+        footerText: settings.footerText || 'Visit Again!',
+        printer: settings.printer || '',
+        websiteUrl,
+        showWebsiteQr,
+        websiteQrCode
       };
     } catch (error) {
       console.error('Error getting receipt settings:', error);
@@ -4423,10 +4450,94 @@ ipcMain.handle('print-receipt', async (event, payload) => {
   ipcMain.handle('save-receipt-settings', async (event, settings) => {
     try {
       store.set('receiptSettings', settings);
-      return { success: true };
+      let websiteQrCode = '';
+      if (settings.websiteUrl) {
+        try {
+          websiteQrCode = await QRCode.toDataURL(settings.websiteUrl, { margin: 1, width: 140 });
+        } catch (_) {}
+      }
+      return { success: true, websiteQrCode };
     } catch (error) {
       console.error('Error saving receipt settings:', error);
       return { success: false, error: error.message };
+    }
+  });
+
+  // ==================== CLOUD / SUPABASE SETTINGS HANDLERS ====================
+
+  ipcMain.handle('get-cloud-settings', async () => {
+    try {
+      const config = getCloudConfig();
+      let websiteQrCode = '';
+      try {
+        websiteQrCode = await QRCode.toDataURL(config.websiteUrl || 'https://atg-brown.vercel.app/', { margin: 1, width: 160 });
+      } catch (_) {}
+      return { ...config, websiteQrCode };
+    } catch (error) {
+      console.error('Error getting cloud settings:', error);
+      return DEFAULT_CLOUD_SETTINGS;
+    }
+  });
+
+  ipcMain.handle('save-cloud-settings', async (event, settings) => {
+    try {
+      store.set('cloudSettings', {
+        supabaseUrl: (settings.supabaseUrl || '').trim(),
+        supabaseAnonKey: (settings.supabaseAnonKey || '').trim(),
+        supabaseServiceKey: (settings.supabaseServiceKey || '').trim(),
+        websiteUrl: (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/'
+      });
+
+      // Also sync websiteUrl to receiptSettings so thermal invoices get the updated URL
+      const rSettings = store.get('receiptSettings') || {};
+      rSettings.websiteUrl = (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/';
+      store.set('receiptSettings', rSettings);
+
+      // Re-initialize cloud sync with new credentials & restart order listener
+      if (typeof handleIncomingWebOrder === 'function') {
+        reloadCloudSettings(db, handleIncomingWebOrder);
+      } else {
+        reloadCloudSettings(db);
+      }
+
+      let websiteQrCode = '';
+      try {
+        websiteQrCode = await QRCode.toDataURL(rSettings.websiteUrl, { margin: 1, width: 160 });
+      } catch (_) {}
+
+      return { success: true, websiteQrCode };
+    } catch (error) {
+      console.error('Error saving cloud settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-cloud-settings', async (event, settings) => {
+    try {
+      return await testCloudConnection(settings);
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('sync-all-to-cloud', async () => {
+    try {
+      const result = await syncAllProductsToCloud(db);
+      return { success: true, ...result };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('generate-qr-code', async (event, text, options = {}) => {
+    try {
+      const dataUrl = await QRCode.toDataURL(text || 'https://atg-brown.vercel.app/', {
+        margin: options.margin !== undefined ? options.margin : 1,
+        width: options.width || 160
+      });
+      return { success: true, dataUrl };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   });
 

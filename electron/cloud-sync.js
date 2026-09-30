@@ -21,24 +21,123 @@ if (typeof global.WebSocket === 'undefined') {
 const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const path = require('path');
+const Store = require('electron-store');
 
-// ── Configuration ────────────────────────────────────────────────────────────
-const SUPABASE_URL = 'https://fmhopmvmicietfjkxguu.supabase.co';
-const SUPABASE_SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDA4NzYzNSwiZXhwIjoyMTA1NjYzNjM1fQ.xasoxM9sDWHLxKgqq552y_Uuak_zCgLmsevQja540Ic';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwODc2MzUsImV4cCI6MjEwNTY2MzYzNX0.S5JQwjMRWBzYLocTx56DHG5OsiSrwiM2MFUkvo4QFPc';
+// ── Shared Storage for Configuration ─────────────────────────────────────────
+const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
+const store = new Store({ cwd: sharedDataDir });
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-  },
-  global: {
-    fetch: nodeFetch,
-  },
-  realtime: {
-    transport: WebSocket,
+// ── Default Fallback Configuration ──────────────────────────────────────────
+const DEFAULT_CLOUD_SETTINGS = {
+  supabaseUrl: 'https://fmhopmvmicietfjkxguu.supabase.co',
+  supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwODc2MzUsImV4cCI6MjEwNTY2MzYzNX0.S5JQwjMRWBzYLocTx56DHG5OsiSrwiM2MFUkvo4QFPc',
+  supabaseServiceKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDA4NzYzNSwiZXhwIjoyMTA1NjYzNjM1fQ.xasoxM9sDWHLxKgqq552y_Uuak_zCgLmsevQja540Ic',
+  websiteUrl: 'https://atg-brown.vercel.app/'
+};
+
+/**
+ * Returns current cloud settings from store or defaults
+ */
+function getCloudConfig() {
+  const saved = store.get('cloudSettings');
+  return {
+    supabaseUrl: (saved && typeof saved.supabaseUrl === 'string' && saved.supabaseUrl.trim()) 
+      ? saved.supabaseUrl.trim() 
+      : DEFAULT_CLOUD_SETTINGS.supabaseUrl,
+    supabaseAnonKey: (saved && typeof saved.supabaseAnonKey === 'string' && saved.supabaseAnonKey.trim()) 
+      ? saved.supabaseAnonKey.trim() 
+      : DEFAULT_CLOUD_SETTINGS.supabaseAnonKey,
+    supabaseServiceKey: (saved && typeof saved.supabaseServiceKey === 'string' && saved.supabaseServiceKey.trim()) 
+      ? saved.supabaseServiceKey.trim() 
+      : DEFAULT_CLOUD_SETTINGS.supabaseServiceKey,
+    websiteUrl: (saved && typeof saved.websiteUrl === 'string' && saved.websiteUrl.trim()) 
+      ? saved.websiteUrl.trim() 
+      : DEFAULT_CLOUD_SETTINGS.websiteUrl,
+  };
+}
+
+let currentClient = null;
+let currentClientUrl = null;
+let currentClientKey = null;
+
+/**
+ * Gets or instantiates the Supabase client based on active store configuration
+ */
+function getSupabaseClient() {
+  const config = getCloudConfig();
+  if (!config.supabaseUrl || !config.supabaseServiceKey) {
+    return null;
+  }
+  if (!currentClient || currentClientUrl !== config.supabaseUrl || currentClientKey !== config.supabaseServiceKey) {
+    try {
+      currentClient = createClient(config.supabaseUrl, config.supabaseServiceKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+        global: {
+          fetch: nodeFetch,
+        },
+        realtime: {
+          transport: WebSocket,
+        }
+      });
+      currentClientUrl = config.supabaseUrl;
+      currentClientKey = config.supabaseServiceKey;
+    } catch (err) {
+      console.warn('[CLOUD-SYNC] Failed to initialize Supabase client:', err.message);
+      return null;
+    }
+  }
+  return currentClient;
+}
+
+/**
+ * Transparent proxy for Supabase client:
+ * Delegates dynamically to the currently configured Supabase client instance,
+ * returning graceful error stubs if unconfigured so callers never crash.
+ */
+const supabase = new Proxy({}, {
+  get(target, prop) {
+    const client = getSupabaseClient();
+    if (!client) {
+      if (prop === 'from') {
+        return () => ({
+          select: () => Promise.resolve({ data: [], error: new Error('Supabase not configured or keys missing') }),
+          upsert: () => Promise.resolve({ data: null, error: new Error('Supabase not configured or keys missing') }),
+          update: () => ({
+            eq: () => Promise.resolve({ data: null, error: new Error('Supabase not configured or keys missing') }),
+            ilike: () => Promise.resolve({ data: null, error: new Error('Supabase not configured or keys missing') }),
+          }),
+          delete: () => ({
+            eq: () => Promise.resolve({ data: null, error: new Error('Supabase not configured or keys missing') })
+          })
+        });
+      }
+      if (prop === 'storage') {
+        return {
+          from: () => ({
+            upload: () => Promise.resolve({ data: null, error: new Error('Supabase not configured or keys missing') }),
+            getPublicUrl: () => ({ data: { publicUrl: '' } })
+          })
+        };
+      }
+      if (prop === 'channel') {
+        return () => ({
+          on: function() { return this; },
+          subscribe: () => ({})
+        });
+      }
+      if (prop === 'removeChannel') {
+        return () => {};
+      }
+      return undefined;
+    }
+    const val = client[prop];
+    return typeof val === 'function' ? val.bind(client) : val;
   }
 });
+
 const BUCKET_NAME = 'product-images';
 const CHUNK_SIZE = 100;
 
@@ -774,11 +873,19 @@ async function syncPendingWebOrders(db) {
  */
 let realtimeChannel = null;
 function startRealtimeOrderListener(db, onNewOrderReceived) {
-  if (realtimeChannel) {
-    supabase.removeChannel(realtimeChannel);
+  const client = getSupabaseClient();
+  if (!client) {
+    console.warn('[CLOUD-SYNC] Cannot start realtime listener: Supabase client not configured');
+    return null;
   }
 
-  realtimeChannel = supabase
+  if (realtimeChannel) {
+    try {
+      client.removeChannel(realtimeChannel);
+    } catch (_) {}
+  }
+
+  realtimeChannel = client
     .channel('web_orders_live')
     .on(
       'postgres_changes',
@@ -797,8 +904,84 @@ function startRealtimeOrderListener(db, onNewOrderReceived) {
   return realtimeChannel;
 }
 
+/**
+ * Tests live connection to Supabase using provided or stored credentials
+ */
+async function testCloudConnection(customConfig) {
+  const config = customConfig || getCloudConfig();
+  if (!config.supabaseUrl || !config.supabaseServiceKey) {
+    return { success: false, error: 'Supabase URL and Service Role Key are required.' };
+  }
+
+  const startTime = Date.now();
+  try {
+    const testClient = createClient(config.supabaseUrl, config.supabaseServiceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: nodeFetch },
+      realtime: { transport: WebSocket }
+    });
+
+    // 1. Test database query on products table
+    const { data, error } = await testClient.from('products').select('id').limit(1);
+    if (error) {
+      return { success: false, error: `Database error: ${error.message}` };
+    }
+
+    // 2. Test web_orders table
+    let webOrdersOk = false;
+    try {
+      const { error: oErr } = await testClient.from('web_orders').select('id').limit(1);
+      webOrdersOk = !oErr;
+    } catch (_) {}
+
+    // 3. Test storage bucket
+    let bucketFound = false;
+    try {
+      const { data: buckets } = await testClient.storage.listBuckets();
+      bucketFound = Array.isArray(buckets) && buckets.some(b => b.name === BUCKET_NAME);
+    } catch (_) {}
+
+    const latency = Date.now() - startTime;
+    return {
+      success: true,
+      latency,
+      message: `Connection verified in ${latency}ms!`,
+      details: {
+        productsTable: true,
+        webOrdersTable: webOrdersOk,
+        storageBucket: bucketFound ? 'Found' : 'Missing or restricted'
+      }
+    };
+  } catch (err) {
+    return { success: false, error: `Connection failed: ${err.message}` };
+  }
+}
+
+/**
+ * Re-applies active credentials and restarts the realtime listener
+ */
+function reloadCloudSettings(db, onNewOrderReceived) {
+  if (realtimeChannel && currentClient) {
+    try {
+      currentClient.removeChannel(realtimeChannel);
+    } catch (_) {}
+    realtimeChannel = null;
+  }
+  currentClient = null;
+  currentClientUrl = null;
+  currentClientKey = null;
+
+  if (db && onNewOrderReceived) {
+    startRealtimeOrderListener(db, onNewOrderReceived);
+  }
+}
+
 module.exports = {
   supabase,
+  getCloudConfig,
+  DEFAULT_CLOUD_SETTINGS,
+  testCloudConnection,
+  reloadCloudSettings,
   uploadProductPhoto,
   syncSingleProduct,
   syncStockInstant,

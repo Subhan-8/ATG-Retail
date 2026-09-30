@@ -33,21 +33,41 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [previewPaymentData, setPreviewPaymentData] = useState(null);
 
+  const DEFAULT_WEBSITE_QR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJQAAACUCAYAAAB1PADUAAAAAklEQVR4AewaftIAAATXSURBVO3BQY4bSRAEwfAC//9lXx3zVECjk7PSIMzwj1QtOaladFK16KRq0UnVopOqRSdVi06qFp1ULTqpWnRSteikatFJ1aKTqkUnVYtOqhZ98hKQn6TmCSBPqLkBcqNmAvKEmgnIT1LzxknVopOqRSdViz5ZpmYTkE1q3lDzhJobIE+o2QRk00nVopOqRSdViz75MiBPqHkCyBNAbtRMQCY1E5BJzQ2QSc0bQJ5Q800nVYtOqhadVC365JdRcwNkUnOj5gkgk5pJzW92UrXopGrRSdWiT34ZIDdqJiBvqJmATECeUPMvO6ladFK16KRq0SdfpuY3AzKp+Ulq/iYnVYtOqhadVC36ZBmQ/5OaCcgTaiYgk5oJyA2QSc0EZFJzA+RvdlK16KRq0UnVIvwj/zAgN2omIE+omYBMam6A3Kj5TU6qFp1ULTqpWvTJS0AmNROQTWomNROQGzVPAHkCyI2aCcikZgKySc03nVQtOqladFK16JMfpmYCcqPmBsikZgIyqXlCzQRkAvIEkBsgb6h5Asik5o2TqkUnVYtOqhZ98pKaTWomIJOaJ9RsUnMDZFJzA+RGzQRkk5pNJ1WLTqoWnVQt+uQlIDdqngAyqXkDyBNqJiCTmgnIpGYCMql5AsiNmgnIpGYCMqnZdFK16KRq0UnVok9eUjMBeUPNBGSTmifUPAFkUnOj5puATGq+6aRq0UnVopOqRZ98GZBJzRNqNgHZpOYGyBNqJiCTmgnIpOYJIJOaN06qFp1ULTqpWvTJl6mZgDwB5EbNjZoJyKRmAvIEkEnNjZobIJOaCcikZgJyo2ZSs+mkatFJ1aKTqkX4RxYBuVHzBpAn1ExAnlAzAZnUPAHkm9TcAJnUbDqpWnRSteikahH+kReAvKFmAnKjZgLyhJoJyKRmAnKjZgIyqbkBMql5A8iNmm86qVp0UrXopGrRJz9MzQRkUnMD5EbNDZAn1ExAJiCTmhsgN0DeUDMBuQEyqXnjpGrRSdWik6pFnyxTswnIjZon1ExAnlDzBJBJzRNAJjUTkDfUbDqpWnRSteikatEnfxkgk5oJyARkUjMBmdRMam6ATGomIJOaGyA3am6APKFmAjKp2XRSteikatFJ1aJPvgzIjZobIJOaN4BMam7UPAFkUjMBuQGyCcgNkEnNGydVi06qFp1ULcI/8g8D8oSaCcgbat4AMql5AsgmNW+cVC06qVp0UrXok5eA/CQ1k5obIN8EZFIzAXkDyKTmDTXfdFK16KRq0UnVok+WqdkE5AbIjZobNROQSc0EZFLzhJoJyI2aJ9T8n06qFp1ULTqpWvTJlwF5Qs0baiYgN2omNROQJ4C8AWQTkEnNBGRS88ZJ1aKTqkUnVYs++WWA3KiZgExqJjUTkAnIJjU3QCY1E5An1Gw6qVp0UrXopGrRJ7+MmhsgN0AmNZOaGyCTmgnIE0BugDwBZFKz6aRq0UnVopOqRZ98mZpvUvOEmgnIpGYCMqmZgExqbtRMQG7UTECeUDMB+aaTqkUnVYtOqhZ9sgzITwIyqZmAPAHkCTU3QG7U3ACZ1ExAJjUTkEnNN51ULTqpWnRStQj/SNWSk6pFJ1WLTqoWnVQtOqladFK16KRq0UnVopOqRSdVi06qFp1ULTqpWnRSteikatF/2uI+OvrS++wAAAAASUVORK5CYII=';
+
   // Receipt settings - editable business info (synced via server, shared across PCs)
   const [receiptSettings, setReceiptSettings] = useState({
     businessName: 'AL-TOUHEED GARMENTS',
     address: 'Your Address Here',
     phone: 'Contact: 03XX-XXXXXXX',
-    footerText: 'Visit Again!'
+    footerText: 'Visit Again!',
+    websiteUrl: 'https://atg-brown.vercel.app/',
+    showWebsiteQr: true,
+    websiteQrCode: DEFAULT_WEBSITE_QR
   });
 
   useEffect(() => {
-    ipcRenderer.invoke('get-receipt-settings').then(s => { if (s) setReceiptSettings(s); });
+    ipcRenderer.invoke('get-receipt-settings').then(s => {
+      if (s) {
+        setReceiptSettings(prev => ({
+          ...prev,
+          ...s,
+          websiteQrCode: s.websiteQrCode || prev.websiteQrCode || DEFAULT_WEBSITE_QR
+        }));
+      }
+    });
   }, []);
 
-  const persistReceiptSettings = (updated) => {
+  const persistReceiptSettings = async (updated) => {
     setReceiptSettings(updated);
-    ipcRenderer.invoke('save-receipt-settings', updated);
+    try {
+      const res = await ipcRenderer.invoke('save-receipt-settings', updated);
+      if (res && res.websiteQrCode) {
+        setReceiptSettings(prev => ({ ...prev, websiteQrCode: res.websiteQrCode }));
+      }
+    } catch (e) {
+      console.error('Error saving receipt settings:', e);
+    }
   };
   const [editingReceipt, setEditingReceipt] = useState(false);
 
@@ -1159,6 +1179,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         </div>
         <div class="line"></div>
         <div style="font-size:20px;" class="center footer">${receiptSettings.footerText}</div>
+        ${receiptSettings.showWebsiteQr !== false && (receiptSettings.websiteQrCode || DEFAULT_WEBSITE_QR) ? `
+        <div class="line"></div>
+        <div class="center" style="margin-top: 6px; padding-bottom: 2px;">
+          <div style="font-size: 13px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 3px;">ORDER ONLINE</div>
+          <img src="${receiptSettings.websiteQrCode || DEFAULT_WEBSITE_QR}" style="width: 100px; height: 100px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="ATG Website QR" />
+          <div style="font-size: 10.5px; font-weight: bold; margin-top: 4px; word-break: break-all;">${receiptSettings.websiteUrl || 'https://atg-brown.vercel.app/'}</div>
+        </div>
+        ` : ''}
       </body>
       </html>
     `;
@@ -1984,6 +2012,34 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                       onChange={e => persistReceiptSettings({ ...receiptSettings, footerText: e.target.value })}
                     />
                   </div>
+                  <div className="receipt-field">
+                    <label>Website URL (for QR Code)</label>
+                    <input
+                      type="text"
+                      value={receiptSettings.websiteUrl || ''}
+                      placeholder="https://atg-brown.vercel.app/"
+                      onChange={async e => {
+                        const newUrl = e.target.value;
+                        let newQr = receiptSettings.websiteQrCode;
+                        try {
+                          const qrRes = await ipcRenderer.invoke('generate-qr-code', newUrl);
+                          if (qrRes && qrRes.dataUrl) newQr = qrRes.dataUrl;
+                        } catch (_) {}
+                        persistReceiptSettings({ ...receiptSettings, websiteUrl: newUrl, websiteQrCode: newQr });
+                      }}
+                    />
+                  </div>
+                  <div className="receipt-field-checkbox" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
+                    <input
+                      type="checkbox"
+                      id="showWebsiteQr"
+                      checked={receiptSettings.showWebsiteQr !== false}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, showWebsiteQr: e.target.checked })}
+                    />
+                    <label htmlFor="showWebsiteQr" style={{ margin: 0, cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem' }}>
+                      Print Website QR Code at bottom of thermal receipt
+                    </label>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -2007,6 +2063,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             </div>
           </div>
         </div>
+      )}
       {/* Full Resolution Payment Receipt Screenshot Modal */}
       {previewReceiptModalUrl && (
         <div className="receipt-modal-backdrop" onClick={() => setPreviewReceiptModalUrl(null)}>
