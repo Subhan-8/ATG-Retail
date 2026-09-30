@@ -39,9 +39,20 @@ export async function POST(request: Request) {
       ? `Bank Transfer${refSuffix}${receiptSuffix}`
       : (paymentMethod || 'card');
 
+    const targetOrderNumber = orderNumber || `ATG-${Date.now().toString().slice(-6)}`;
     const supabase = getSupabaseAdmin();
+
+    // Check if order was already held via 20-min temporary reservation
+    const { data: existingReserved } = await supabase
+      .from('web_orders')
+      .select('id, order_status')
+      .eq('order_number', targetOrderNumber)
+      .maybeSingle();
+
+    const isExistingReservation = existingReserved && existingReserved.order_status === 'reserved';
+
     const orderData = {
-      order_number: orderNumber || `ATG-${Date.now().toString().slice(-6)}`,
+      order_number: targetOrderNumber,
       customer_name: customerName,
       customer_phone: customerPhone,
       customer_email: customerEmail || null,
@@ -56,19 +67,36 @@ export async function POST(request: Request) {
       created_at: new Date().toISOString(),
     };
 
-    const { data, error } = await supabase
-      .from('web_orders')
-      .insert(orderData)
-      .select()
-      .single();
+    let data;
+    if (isExistingReservation) {
+      const { data: updated, error } = await supabase
+        .from('web_orders')
+        .update(orderData)
+        .eq('id', existingReserved.id)
+        .select()
+        .single();
 
-    if (error) {
-      console.error('[SUPABASE] Error inserting web_order:', error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      if (error) {
+        console.error('[SUPABASE] Error updating reserved web_order:', error);
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      data = updated;
+    } else {
+      const { data: inserted, error } = await supabase
+        .from('web_orders')
+        .insert(orderData)
+        .select()
+        .single();
+
+      if (error) {
+        console.error('[SUPABASE] Error inserting web_order:', error);
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      data = inserted;
     }
 
-    // Immediately and automatically deduct stock for ordered items in Supabase
-    if (Array.isArray(items) && items.length > 0) {
+    // Immediately and automatically deduct stock for ordered items in Supabase (only if not already held in reservation)
+    if (!isExistingReservation && Array.isArray(items) && items.length > 0) {
       for (const item of items) {
         const itemCode = (
           item.item_code ||

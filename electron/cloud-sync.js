@@ -22,6 +22,7 @@ const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const path = require('path');
 const Store = require('electron-store');
+const nodemailer = require('nodemailer');
 
 // ── Shared Storage for Configuration ─────────────────────────────────────────
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -600,6 +601,332 @@ function ensureSalesColumns(db) {
 }
 
 /**
+ * Sends automated notification email when customer initiates bank transfer checkout (20-min hold)
+ */
+async function sendCheckoutReservationEmail(order, expiresAt) {
+  try {
+    const emailSettings = store.get('emailSettings');
+    if (!emailSettings || !emailSettings.smtpUser || !emailSettings.smtpPass) {
+      console.warn('[CLOUD-SYNC] Email not sent: emailSettings not configured in store');
+      return false;
+    }
+
+    const transporter = nodemailer.createTransport({
+      host: emailSettings.smtpHost,
+      port: parseInt(emailSettings.smtpPort || '587', 10),
+      secure: Boolean(emailSettings.smtpSecure),
+      auth: {
+        user: emailSettings.smtpUser,
+        pass: emailSettings.smtpPass
+      }
+    });
+
+    const items = Array.isArray(order.items)
+      ? order.items
+      : (typeof order.items === 'string' ? JSON.parse(order.items || '[]') : []);
+
+    const expiryTimeStr = new Date(expiresAt).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    const itemsRowsHtml = items.map((it) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 10px 8px; font-size: 13px; font-weight: bold; color: #0284c7;">${it.item_code || it.itemCode || '—'}</td>
+        <td style="padding: 10px 8px; font-size: 13px; color: #1e293b;">${it.name || it.item_description || 'Product'}</td>
+        <td style="padding: 10px 8px; font-size: 13px; text-align: center; color: #475569;">${it.size || '—'}</td>
+        <td style="padding: 10px 8px; font-size: 13px; text-align: center; font-weight: bold;">${it.quantity || 1}</td>
+        <td style="padding: 10px 8px; font-size: 13px; text-align: right; color: #0f172a;">PKR ${Math.round(parseFloat(it.price || it.sale_rate || 0)).toLocaleString()}</td>
+        <td style="padding: 10px 8px; font-size: 13px; text-align: right; font-weight: bold; color: #0f172a;">PKR ${Math.round((parseFloat(it.price || it.sale_rate || 0)) * (parseInt(it.quantity) || 1)).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const recipient = emailSettings.recipientEmail || emailSettings.smtpUser;
+
+    await transporter.sendMail({
+      from: `"${emailSettings.senderName || 'Al-Touheed Garments'}" <${emailSettings.smtpUser}>`,
+      to: recipient,
+      subject: `⏳ Online Checkout Started: Stock Reserved for 20 Mins (${order.order_number})`,
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #f1f5f9; padding-bottom: 16px; margin-bottom: 20px;">
+            <div>
+              <h2 style="margin: 0; color: #0f172a; font-size: 20px;">Al-Touheed Garments</h2>
+              <span style="font-size: 12px; color: #64748b;">Online Store Order Management</span>
+            </div>
+            <span style="background: #fef3c7; color: #92400e; font-weight: bold; font-size: 12px; padding: 4px 10px; border-radius: 99px; border: 1px solid #fde68a;">
+              ⏳ 20-Min Stock Hold
+            </span>
+          </div>
+
+          <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 10px; padding: 14px; margin-bottom: 20px;">
+            <p style="margin: 0 0 6px 0; color: #92400e; font-weight: bold; font-size: 14px;">
+              ⚠️ Customer has proceeded to Bank Transfer Payment!
+            </p>
+            <p style="margin: 0; font-size: 13px; color: #78350f; line-height: 1.5;">
+              Customer <strong>${order.customer_name}</strong> is currently on the website checkout page.
+              The item(s) below have been <strong>temporarily removed from available stock in the POS</strong> for 20 minutes so they cannot be sold in-store while payment is underway.
+            </p>
+            <div style="margin-top: 10px; font-size: 13px; font-weight: bold; color: #b45309;">
+              ⏰ Reservation Expires At: ${expiryTimeStr} (PKT)
+            </div>
+          </div>
+
+          <div style="margin-bottom: 20px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px;">
+            <div style="font-size: 12px; font-weight: bold; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Customer Information</div>
+            <div style="font-size: 13px; color: #1e293b; line-height: 1.6;">
+              <div><strong>Name:</strong> ${order.customer_name}</div>
+              <div><strong>Phone:</strong> <a href="tel:${order.customer_phone}" style="color: #0284c7; text-decoration: none;">${order.customer_phone}</a></div>
+              ${order.customer_email ? `<div><strong>Email:</strong> ${order.customer_email}</div>` : ''}
+              <div><strong>Delivery Address:</strong> ${order.shipping_address || '—'}, ${order.city || 'Pakistan'}</div>
+              <div><strong>Order Number:</strong> <span style="font-family: monospace; font-weight: bold;">${order.order_number}</span></div>
+            </div>
+          </div>
+
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+            <thead>
+              <tr style="background: #f1f5f9; text-align: left;">
+                <th style="padding: 8px; font-size: 12px; color: #475569;">Code</th>
+                <th style="padding: 8px; font-size: 12px; color: #475569;">Item</th>
+                <th style="padding: 8px; font-size: 12px; text-align: center; color: #475569;">Size</th>
+                <th style="padding: 8px; font-size: 12px; text-align: center; color: #475569;">Qty</th>
+                <th style="padding: 8px; font-size: 12px; text-align: right; color: #475569;">Price</th>
+                <th style="padding: 8px; font-size: 12px; text-align: right; color: #475569;">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${itemsRowsHtml}
+            </tbody>
+          </table>
+
+          <div style="text-align: right; margin-bottom: 24px; padding-top: 10px; border-top: 2px solid #e2e8f0;">
+            <span style="font-size: 15px; color: #64748b; font-weight: 600;">Total Amount: </span>
+            <span style="font-size: 20px; color: #0f172a; font-weight: 800;">PKR ${Math.round(parseFloat(order.total_amount || 0)).toLocaleString()}</span>
+          </div>
+
+          <div style="border-top: 1px solid #e2e8f0; padding-top: 14px; font-size: 12px; color: #94a3b8; text-align: center;">
+            Al-Touheed Garments Automated Cloud Inventory Guard &bull; POS &amp; Web Sync
+          </div>
+        </div>
+      `
+    });
+
+    console.log(`[CLOUD-SYNC] 📧 Reservation alert email sent successfully to ${recipient} for Order ${order.order_number}`);
+    return true;
+  } catch (err) {
+    console.error('[CLOUD-SYNC] Failed to send reservation email:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Sends notification email when a 20-minute reservation expires and stock is returned
+ */
+async function sendCheckoutExpiredEmail(order) {
+  try {
+    const emailSettings = store.get('emailSettings');
+    if (!emailSettings || !emailSettings.smtpUser || !emailSettings.smtpPass) return false;
+
+    const transporter = nodemailer.createTransport({
+      host: emailSettings.smtpHost,
+      port: parseInt(emailSettings.smtpPort || '587', 10),
+      secure: Boolean(emailSettings.smtpSecure),
+      auth: { user: emailSettings.smtpUser, pass: emailSettings.smtpPass }
+    });
+
+    const recipient = emailSettings.recipientEmail || emailSettings.smtpUser;
+    await transporter.sendMail({
+      from: `"${emailSettings.senderName || 'Al-Touheed Garments'}" <${emailSettings.smtpUser}>`,
+      to: recipient,
+      subject: `⏰ 20-Min Reservation Expired: Stock Restored (${order.order_number})`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 580px; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+          <h3 style="color: #b91c1c; margin-top: 0;">⏰ Online Checkout Reservation Expired</h3>
+          <p style="font-size: 13px; color: #334155;">
+            Customer <strong>${order.customer_name || 'Customer'}</strong> did not complete payment or upload a screenshot within the 20-minute reservation window for Order <strong>#${order.order_number}</strong>.
+          </p>
+          <div style="background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; padding: 12px; border-radius: 8px; font-size: 13px; font-weight: bold;">
+            ✅ The reserved item(s) have been automatically released and returned to store inventory.
+          </div>
+          <p style="font-size: 12px; color: #64748b; margin-top: 15px;">
+            The items can now be sold again in both the physical store POS and online store.
+          </p>
+        </div>
+      `
+    });
+    console.log(`[CLOUD-SYNC] 📧 Expiry notification email sent for Order ${order.order_number}`);
+    return true;
+  } catch (err) {
+    console.warn('[CLOUD-SYNC] Failed to send expiry notification email:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Handles incoming temporary stock reservations (20-minute hold)
+ */
+function handleStockReservation(db, order) {
+  try {
+    if (!order || !order.order_number) return null;
+
+    // Check if already active in SQLite
+    const checkStmt = db.prepare("SELECT id FROM stock_reservations WHERE web_order_number = ? AND status = 'active' LIMIT 1");
+    checkStmt.bind([order.order_number]);
+    const alreadyActive = checkStmt.step();
+    checkStmt.free();
+
+    if (alreadyActive) {
+      return { alreadyActive: true, orderNumber: order.order_number };
+    }
+
+    const items = Array.isArray(order.items)
+      ? order.items
+      : (typeof order.items === 'string' ? JSON.parse(order.items || '[]') : []);
+
+    const expiresAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+
+    const insertStmt = db.prepare(`
+      INSERT INTO stock_reservations (
+        web_order_number, customer_name, customer_phone, customer_email,
+        item_code, quantity, size, expires_at, status, created_at
+      )
+      VALUES ($order_no, $name, $phone, $email, $code, $qty, $size, $expires, 'active', datetime('now', 'localtime'))
+    `);
+
+    for (const it of items) {
+      const code = (it.item_code || it.itemCode || it.sku || '').trim().toUpperCase();
+      if (code) {
+        insertStmt.bind({
+          $order_no: order.order_number,
+          $name: order.customer_name || 'Customer',
+          $phone: order.customer_phone || '',
+          $email: order.customer_email || null,
+          $code: code,
+          $qty: parseInt(it.quantity, 10) || 1,
+          $size: it.size || '',
+          $expires: expiresAt
+        });
+        insertStmt.step();
+        insertStmt.reset();
+      }
+    }
+    insertStmt.free();
+
+    console.log(`[CLOUD-SYNC] ⏳ Recorded 20-min stock reservation in POS for Order #${order.order_number}`);
+
+    // Send email alert to desktop store email
+    sendCheckoutReservationEmail(order, expiresAt).catch(e => {
+      console.warn('[CLOUD-SYNC] Error sending reservation email:', e.message);
+    });
+
+    return { reserved: true, orderNumber: order.order_number, expiresAt };
+  } catch (err) {
+    console.error('[CLOUD-SYNC] handleStockReservation error:', err);
+    return null;
+  }
+}
+
+/**
+ * Marks a stock reservation expired in SQLite
+ */
+function handleStockReservationExpiry(db, order) {
+  try {
+    if (!order || !order.order_number) return null;
+    db.run("UPDATE stock_reservations SET status = 'expired' WHERE web_order_number = ? AND status = 'active'", [order.order_number]);
+    console.log(`[CLOUD-SYNC] ⏰ Marked stock reservation expired for Order #${order.order_number}`);
+    return { expired: true, orderNumber: order.order_number };
+  } catch (err) {
+    console.error('[CLOUD-SYNC] handleStockReservationExpiry error:', err);
+    return null;
+  }
+}
+
+/**
+ * Periodically checks for expired stock reservations in SQLite and syncs with Supabase
+ */
+async function checkExpiredReservations(db) {
+  try {
+    const expiredRes = db.exec(`
+      SELECT DISTINCT web_order_number, customer_name, customer_email, expires_at
+      FROM stock_reservations
+      WHERE status = 'active' AND datetime(expires_at) <= datetime('now', 'localtime')
+    `);
+
+    if (!expiredRes || expiredRes.length === 0 || expiredRes[0].values.length === 0) {
+      return [];
+    }
+
+    const client = getSupabaseClient();
+    const expiredOrders = [];
+
+    for (const row of expiredRes[0].values) {
+      const orderNumber = row[0];
+      const customerName = row[1];
+      const customerEmail = row[2];
+
+      // Mark expired in SQLite
+      db.run("UPDATE stock_reservations SET status = 'expired' WHERE web_order_number = ? AND status = 'active'", [orderNumber]);
+      expiredOrders.push(orderNumber);
+
+      // Verify and restore in Supabase if still reserved
+      if (client) {
+        try {
+          const { data: sOrder } = await client
+            .from('web_orders')
+            .select('*')
+            .eq('order_number', orderNumber)
+            .maybeSingle();
+
+          if (sOrder && sOrder.order_status === 'reserved') {
+            await client
+              .from('web_orders')
+              .update({ order_status: 'expired', payment_status: 'expired' })
+              .eq('id', sOrder.id);
+
+            // Restore product_variants stock
+            const items = Array.isArray(sOrder.items)
+              ? sOrder.items
+              : (typeof sOrder.items === 'string' ? JSON.parse(sOrder.items || '[]') : []);
+
+            for (const item of items) {
+              const itemCode = (item.item_code || item.itemCode || item.sku || '').trim();
+              const qty = parseInt(item.quantity, 10) || 1;
+              if (itemCode) {
+                const { data: v } = await client
+                  .from('product_variants')
+                  .select('id, stock_quantity')
+                  .ilike('item_code', itemCode)
+                  .maybeSingle();
+
+                if (v && v.stock_quantity !== undefined) {
+                  await client
+                    .from('product_variants')
+                    .update({
+                      stock_quantity: (v.stock_quantity || 0) + qty,
+                      updated_at: new Date().toISOString()
+                    })
+                    .eq('id', v.id);
+                }
+              }
+            }
+
+            sendCheckoutExpiredEmail({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail }).catch(() => {});
+          }
+        } catch (sErr) {
+          console.warn('[CLOUD-SYNC] Error checking Supabase for expired order:', orderNumber, sErr.message);
+        }
+      }
+    }
+
+    return expiredOrders;
+  } catch (err) {
+    console.warn('[CLOUD-SYNC] checkExpiredReservations failed:', err.message);
+    return [];
+  }
+}
+
+/**
  * Converts an incoming web order into a completed Sales record and deducts stock in SQLite:
  * - Creates invoice with user = `${customer_name} Online`
  * - Sets payment method in format readable by NewSale page
@@ -609,6 +936,21 @@ function processWebOrderToSale(db, order) {
   if (!order || !order.order_number) return null;
 
   ensureSalesColumns(db);
+
+  // If order is currently in a 20-min temporary reservation hold, route to reservation handler
+  if (order.order_status === 'reserved' || order.payment_status === 'checkout_initiated') {
+    return handleStockReservation(db, order);
+  }
+
+  // If order reservation expired or was cancelled, mark expired
+  if (order.order_status === 'expired' || order.order_status === 'cancelled') {
+    return handleStockReservationExpiry(db, order);
+  }
+
+  // If order was previously in temporary reservation, mark it confirmed
+  try {
+    db.run("UPDATE stock_reservations SET status = 'confirmed' WHERE web_order_number = ?", [order.order_number]);
+  } catch (_) {}
 
   // 1. Prevent duplicate invoices
   try {
@@ -889,10 +1231,11 @@ function startRealtimeOrderListener(db, onNewOrderReceived) {
     .channel('web_orders_live')
     .on(
       'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'web_orders' },
+      { event: '*', schema: 'public', table: 'web_orders' },
       (payload) => {
-        console.log('[CLOUD-SYNC] 🔔 New web order received!', payload.new);
-        if (onNewOrderReceived) {
+        const orderData = payload.new || payload.old;
+        console.log('[CLOUD-SYNC] 🔔 Web orders realtime event:', payload.eventType, orderData?.order_number, orderData?.order_status);
+        if (onNewOrderReceived && payload.new) {
           onNewOrderReceived(payload.new);
         }
       }
@@ -1056,6 +1399,10 @@ module.exports = {
   startRealtimeOrderListener,
   processWebOrderToSale,
   syncPendingWebOrders,
-  fetchWebOrderReceipt
+  fetchWebOrderReceipt,
+  handleStockReservation,
+  handleStockReservationExpiry,
+  checkExpiredReservations,
+  sendCheckoutReservationEmail
 };
 

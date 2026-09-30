@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -64,6 +64,14 @@ export default function CheckoutPage() {
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // 20-Minute Temporary Stock Hold States
+  const [orderRefId] = useState<string>(() => `ATG-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [reservationExpiresAt, setReservationExpiresAt] = useState<number | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(20 * 60);
+  const [isReservationExpired, setIsReservationExpired] = useState<boolean>(false);
+  const [isReservingStock, setIsReservingStock] = useState<boolean>(false);
+  const [reservationError, setReservationError] = useState<string | null>(null);
 
   const handleReceiptFileChange = async (file: File) => {
     if (!file) return;
@@ -149,6 +157,87 @@ export default function CheckoutPage() {
         : 250;
   const orderTotal = subtotal + shippingFee;
 
+  // Function to temporarily reserve items for 20 minutes in cloud and POS
+  const triggerReservation = useCallback(async () => {
+    if (reservationExpiresAt && !isReservationExpired) return;
+    if (!items || items.length === 0) return;
+
+    setIsReservingStock(true);
+    setReservationError(null);
+    try {
+      const expiresAtIso = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+      const res = await fetch('/api/orders/reserve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderNumber: orderRefId,
+          customerName: `${formValues.firstName || ''} ${formValues.lastName || ''}`.trim() || 'Online Customer',
+          customerPhone: formValues.phone || '',
+          customerEmail: formValues.email || null,
+          shippingAddress: formValues.apartment ? `${formValues.address}, ${formValues.apartment}` : (formValues.address || ''),
+          city: formValues.city || 'Lahore',
+          items: items.map(item => ({
+            id: item.productId,
+            name: item.name,
+            size: item.size,
+            variant: item.variantLabel || item.color || 'Standard',
+            item_code: item.itemCode || '',
+            price: item.price,
+            quantity: item.quantity,
+            image: item.image,
+          })),
+          totalAmount: orderTotal,
+          expiresAt: expiresAtIso,
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const expTime = new Date(data.expiresAt).getTime();
+        setReservationExpiresAt(expTime);
+        setSecondsLeft(Math.max(0, Math.floor((expTime - Date.now()) / 1000)));
+        setIsReservationExpired(false);
+      } else {
+        setReservationError(data.error || 'Could not reserve stock. Some items may be sold out.');
+      }
+    } catch (err: any) {
+      console.error('Reservation error:', err);
+      // Fallback local timer
+      setReservationExpiresAt(Date.now() + 20 * 60 * 1000);
+      setSecondsLeft(20 * 60);
+    } finally {
+      setIsReservingStock(false);
+    }
+  }, [items, orderRefId, formValues, orderTotal, reservationExpiresAt, isReservationExpired]);
+
+  // Live 20-minute countdown timer effect
+  useEffect(() => {
+    if (!reservationExpiresAt || isReservationExpired || orderConfirmedId) return;
+
+    const interval = setInterval(() => {
+      const remaining = Math.max(0, Math.floor((reservationExpiresAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+
+      if (remaining <= 0) {
+        setIsReservationExpired(true);
+        clearInterval(interval);
+        fetch('/api/orders/expire', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderNumber: orderRefId })
+        }).catch(() => {});
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [reservationExpiresAt, isReservationExpired, orderConfirmedId, orderRefId]);
+
+  // Automatically trigger stock hold when user navigates to Payment step with Bank Transfer selected
+  useEffect(() => {
+    if ((currentStep === 'payment' || currentStep === 'review') && formValues.paymentMethod === 'bank_transfer') {
+      triggerReservation();
+    }
+  }, [currentStep, formValues.paymentMethod, triggerReservation]);
+
   // Step navigation validations
   const handleNextFromInformation = async () => {
     const isValid = await trigger(['email', 'phone', 'firstName', 'lastName']);
@@ -192,9 +281,15 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (isReservationExpired) {
+      setReceiptError('Your 20-minute stock reservation has expired. Please refresh the page to check current stock availability.');
+      setCurrentStep('payment');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const orderId = `ATG-${Math.floor(100000 + Math.random() * 900000)}`;
+      const orderId = orderRefId;
 
       // Post order directly to live Supabase database
       const response = await fetch('/api/orders', {
@@ -951,6 +1046,58 @@ export default function CheckoutPage() {
                               </div>
                             </div>
                           </div>
+
+                          {/* 20-Minute Temporary Stock Hold Banner */}
+                          {isReservationExpired ? (
+                            <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-left">
+                              <div className="flex items-center gap-2 text-rose-800 font-bold text-xs">
+                                <AlertCircle size={16} className="text-rose-600" />
+                                <span>20-Minute Stock Reservation Expired</span>
+                              </div>
+                              <p className="text-[11px] text-rose-700 mt-1 leading-relaxed">
+                                Your 20-minute reservation window has ended and items were restored to store inventory. Please refresh the page to check current stock availability.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => window.location.reload()}
+                                className="mt-3 px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-xl hover:bg-rose-700 transition-colors cursor-pointer"
+                              >
+                                🔄 Refresh Page & Check Stock
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/90 border-2 border-amber-300/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex items-start gap-3">
+                                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                                  <Clock size={18} className="animate-pulse" />
+                                </div>
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
+                                      Stock Temporarily Reserved
+                                    </span>
+                                    <span className="text-[10px] bg-amber-200/90 text-amber-900 font-bold px-2 py-0.5 rounded-full">
+                                      20 Min Hold
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-amber-900/85 mt-0.5 leading-relaxed">
+                                    Your selected items are on hold for 20 minutes and moved out of store stock so no one else can purchase them. Please upload your transfer screenshot before time expires.
+                                  </p>
+                                  {reservationError && (
+                                    <p className="text-[11px] text-rose-600 font-medium mt-1">
+                                      ⚠️ {reservationError}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0 bg-white px-3.5 py-2 rounded-xl border border-amber-200 shadow-xs self-start sm:self-center">
+                                <div className="text-[10px] uppercase font-bold text-amber-800 tracking-wider">Time Left</div>
+                                <div className="font-mono text-xl font-black text-amber-900 tracking-wider">
+                                  {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:{String(secondsLeft % 60).padStart(2, '0')}
+                                </div>
+                              </div>
+                            </div>
+                          )}
 
                           {/* Transaction Reference Input */}
                           <div>

@@ -362,14 +362,24 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
 
       // If the item is LIVE on the website, it MUST NOT be added when stock is 0
       if (isLiveOnWeb && effectiveRemaining !== null && effectiveRemaining <= 0) {
-        setMessage(`❌ Cannot add ${cleaned}: Item is LIVE on website with 0 stock!`);
-        setTimeout(() => setMessage(''), 4000);
+        const isReserved = found.reserved_stock > 0;
+        setMessage(
+          isReserved
+            ? `❌ Cannot add ${cleaned}: Temporarily held in online bank transfer checkout (${found.reserved_stock} reserved)!`
+            : `❌ Cannot add ${cleaned}: Item is LIVE on website with 0 stock!`
+        );
+        setTimeout(() => setMessage(''), 4500);
         setDraftCode('');
         return;
       }
 
-      // Regular in-store items can be scanned and added at 0 stock without any alert
-      setMessage('');
+      // If item has active online reservations, inform the cashier
+      if (found.reserved_stock > 0) {
+        setMessage(`ℹ️ ${cleaned} added. (${found.reserved_stock} piece(s) also on 20-min hold in online checkout)`);
+        setTimeout(() => setMessage(''), 3500);
+      } else {
+        setMessage('');
+      }
     } else {
       setMessage('');
     }

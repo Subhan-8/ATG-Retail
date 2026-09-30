@@ -29,7 +29,10 @@ const {
   DEFAULT_CLOUD_SETTINGS,
   testCloudConnection,
   reloadCloudSettings,
-  fetchWebOrderReceipt
+  fetchWebOrderReceipt,
+  handleStockReservation,
+  handleStockReservationExpiry,
+  checkExpiredReservations
 } = require('./cloud-sync');
 
 // ── Session-aware UserData & Single Instance Lock ────────────────────────────
@@ -820,6 +823,23 @@ async function initDatabase() {
     );
   `);
 
+  // Create stock_reservations table for temporary holds (20 mins during online bank transfer checkout)
+  db.run(`
+    CREATE TABLE IF NOT EXISTS stock_reservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      web_order_number TEXT NOT NULL,
+      customer_name TEXT,
+      customer_phone TEXT,
+      customer_email TEXT,
+      item_code TEXT NOT NULL,
+      quantity INTEGER DEFAULT 1,
+      size TEXT,
+      expires_at TEXT NOT NULL,
+      status TEXT DEFAULT 'active',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   // Create indexes for performance (crucial for quick stock calculation)
   db.run('CREATE INDEX IF NOT EXISTS idx_variant_item_code ON product_variants(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_item_code ON sale_items(item_code);');
@@ -827,6 +847,8 @@ async function initDatabase() {
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_returns_item_code ON purchase_return_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_item_code ON sales_return_items(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_stock_adjustments_item_code ON stock_adjustments(item_code);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_res_code ON stock_reservations(item_code, status);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_stock_res_order ON stock_reservations(web_order_number);');
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase_id ON purchase_items(purchase_id);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_return_id ON sales_return_items(return_id);');
@@ -1624,7 +1646,39 @@ app.whenReady().then(async () => {
 
     // 2. Realtime listener: process incoming web orders instantaneously as they are placed
     function handleIncomingWebOrder(newOrder) {
-      console.log('[MAIN] 🔔 Incoming web order:', newOrder.order_number);
+      console.log('[MAIN] 🔔 Incoming web order:', newOrder.order_number, newOrder.order_status);
+
+      // Handle 20-min temporary stock reservation
+      if (newOrder.order_status === 'reserved' || newOrder.payment_status === 'checkout_initiated') {
+        const res = handleStockReservation(db, newOrder);
+        if (res) {
+          saveDatabase();
+          broadcastChange('stock');
+          broadcastChange('products');
+
+          // Show OS desktop notification
+          try {
+            const { Notification } = require('electron');
+            if (Notification.isSupported()) {
+              new Notification({
+                title: `⏳ Stock Reserved: #${newOrder.order_number}`,
+                body: `${newOrder.customer_name || 'Customer'} has entered 20-min checkout (PKR ${Math.round(newOrder.total_amount || 0).toLocaleString()})`
+              }).show();
+            }
+          } catch { }
+        }
+        return;
+      }
+
+      // Handle reservation expiration
+      if (newOrder.order_status === 'expired' || newOrder.order_status === 'cancelled') {
+        handleStockReservationExpiry(db, newOrder);
+        saveDatabase();
+        broadcastChange('stock');
+        broadcastChange('products');
+        return;
+      }
+
       const result = processWebOrderToSale(db, newOrder);
       if (result) {
         saveDatabase();
@@ -1665,8 +1719,17 @@ app.whenReady().then(async () => {
       console.warn('[MAIN] Could not initialize cloud realtime order listener:', err.message);
     }
 
-    // 3. Periodic safety check every 45s in case of connection drop
+    // 3. Periodic safety check: auto-expire reservations older than 20m & sync pending web orders
     setInterval(() => {
+      checkExpiredReservations(db).then((expired) => {
+        if (expired && expired.length > 0) {
+          saveDatabase();
+          broadcastChange('stock');
+          broadcastChange('products');
+          console.log(`[MAIN] ⏰ Released ${expired.length} expired reservations back to inventory.`);
+        }
+      }).catch(() => {});
+
       syncPendingWebOrders(db).then((imported) => {
         if (imported && imported.length > 0) {
           saveDatabase();
@@ -1680,7 +1743,7 @@ app.whenReady().then(async () => {
           });
         }
       }).catch(() => { });
-    }, 45000);
+    }, 30000);
   }
 
   // IPC handler to manually trigger cloud sync from UI
@@ -3888,7 +3951,8 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         pv.label,
         pv.value as variant_name,
         COALESCE(pv.sale_rate, p.sale_rate) as sale_rate,
-        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) + COALESCE(adj.total_adjustment, 0) AS available_stock
+        COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) + COALESCE(adj.total_adjustment, 0) - COALESCE(res.total_reserved, 0) AS available_stock,
+        COALESCE(res.total_reserved, 0) as reserved_stock
       FROM product_variants pv
       INNER JOIN products p ON pv.product_id = p.id
       LEFT JOIN (
@@ -3918,6 +3982,12 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         FROM stock_adjustments
         GROUP BY item_code
       ) adj ON adj.item_code = pv.item_code
+      LEFT JOIN (
+        SELECT item_code, SUM(quantity) as total_reserved
+        FROM stock_reservations
+        WHERE status = 'active' AND datetime(expires_at) > datetime('now', 'localtime')
+        GROUP BY item_code
+      ) res ON res.item_code = pv.item_code
       WHERE pv.item_code = $code
       LIMIT 1
     `);
