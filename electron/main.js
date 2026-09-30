@@ -3845,6 +3845,7 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         p.item_no,
         p.description,
         p.purchase_rate,
+        COALESCE(p.is_live, 0) as is_live,
         COALESCE(pv.photo_path, p.photo_path) as photo_path,
         pv.size,
         pv.label,
@@ -4212,6 +4213,7 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         p.sizing as current_size,
         p.description as current_description,
         p.purchase_rate as current_purchase_rate,
+        COALESCE(p.is_live, 0) as is_live,
         p.sale_rate as current_sale_rate,
         pv.value as current_variant_name,
         (

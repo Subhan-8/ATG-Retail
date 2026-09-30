@@ -117,6 +117,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             product_id: item.product_id || item.current_product_id,
             size: item.current_size || item.size,
             available_stock: item.current_stock !== undefined ? item.current_stock : item.available_stock,
+            is_live: Boolean(item.is_live),
             item_description: item.current_variant_name || item.current_description || item.item_description,
             quantity: item.quantity,
             sale_rate: item.sale_rate,
@@ -319,6 +320,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         product_purchase_rate: Math.round(found.purchase_rate || 0),
         quantity: 1,
         available_stock: found.available_stock,
+        is_live: Boolean(found.is_live),
         isPlaceholderN: isPlaceholderN,  // Mark if this is a placeholder item
         isLocked: true // Lock item code after adding
       }
@@ -367,15 +369,20 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         ? availableStock - inSessionQty
         : null;
 
-      // If no stock remaining (considering items already added in this sale)
-      if (effectiveRemaining !== null && effectiveRemaining <= 0) {
-        setMessage(`⚠️ ${cleaned}: 0 stock item added`);
-        setTimeout(() => setMessage(''), 3000); // Clear message after 3 seconds
-      } else {
-        setMessage(''); // Clear previous messages if stock is okay
+      const isLiveOnWeb = Boolean(found.is_live);
+
+      // If the item is LIVE on the website, it MUST NOT be added when stock is 0
+      if (isLiveOnWeb && effectiveRemaining !== null && effectiveRemaining <= 0) {
+        setMessage(`❌ Cannot add ${cleaned}: Item is LIVE on website with 0 stock!`);
+        setTimeout(() => setMessage(''), 4000);
+        setDraftCode('');
+        return;
       }
+
+      // Regular in-store items can be scanned and added at 0 stock without any alert
+      setMessage('');
     } else {
-      setMessage(''); // Clear previous messages for placeholder items
+      setMessage('');
     }
 
     addItemToList(found, cleaned);
@@ -715,8 +722,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           ? availableStock - inSessionQty
           : null;
 
-        // If no stock remaining (considering items already added in this sale), prevent the change
-        if (effectiveRemaining !== null && effectiveRemaining <= 0) {
+        const isLiveOnWeb = Boolean(found.is_live);
+
+        // If the item is LIVE on the website, prevent changing to it when no stock remaining
+        if (isLiveOnWeb && effectiveRemaining !== null && effectiveRemaining <= 0) {
           // Revert to original item code
           if (originalItem) {
             setItems(prev => {
@@ -726,8 +735,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             });
           }
 
-          setStockWarningItem({ found, cleaned: currentCode, availableStock, inSessionQty, itemIndex: index });
-          setMessage(`⚠️ ${currentCode}: Only ${availableStock} in stock, ${inSessionQty} already in this sale. No stock remaining!`);
+          setMessage(`❌ Cannot change to ${currentCode}: Item is LIVE on website with 0 stock!`);
+          setTimeout(() => setMessage(''), 4000);
           return;
         }
 
@@ -747,6 +756,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             sale_rate: Math.round(found.sale_rate || 0),
             product_purchase_rate: Math.round(found.purchase_rate || 0),
             available_stock: found.available_stock,
+            is_live: Boolean(found.is_live),
             isPlaceholderN: false  // No longer a placeholder
           };
           return copy;
@@ -844,6 +854,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const handleQtyFieldBlur = (index) => {
     const currentQty = items[index]?.quantity;
     const availableStock = items[index]?.available_stock;
+    const isLiveOnWeb = Boolean(items[index]?.is_live);
     const parsedQty = parseInt(currentQty);
 
     // Validate and correct the quantity
@@ -853,12 +864,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       // Invalid input (0, negative, empty, or non-number) - revert to 1
       correctedQty = 1;
       setMessage('Quantity must be at least 1');
-    } else if (availableStock !== null && availableStock !== undefined && parsedQty > availableStock) {
-      // Over stock - revert to 1
-      correctedQty = 1;
-      setMessage(`Cannot exceed stock: ${availableStock} available. Reverted to 1.`);
+    } else if (isLiveOnWeb && availableStock !== null && availableStock !== undefined && parsedQty > availableStock) {
+      // Over stock only restricted for items that are LIVE on website
+      correctedQty = Math.max(1, availableStock);
+      setMessage(`Cannot exceed website stock: ${availableStock} available.`);
+      setTimeout(() => setMessage(''), 4000);
     } else {
-      // Valid quantity
+      // Valid quantity (regular in-store items can sell without stock restriction)
       correctedQty = parsedQty;
       setMessage('');
     }
@@ -1387,7 +1399,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         </div>
       </div>
 
-      {message && <div className="message">{message}</div>}
+      {message && <div className={`message ${message.includes('❌') ? 'message-error' : ''}`}>{message}</div>}
 
       {/* Stock Warning Confirmation */}
       {stockWarningItem && (
