@@ -79,6 +79,12 @@ function ProductDetails({ product, onBack }) {
               <label>Sale Rate (Avg)</label>
               <div className="value font-bold green">PKR {Math.round(product.sale_rate)}</div>
             </div>
+            {Boolean(product.web_price && product.web_price !== product.sale_rate) && (
+              <div className="info-row">
+                <label>Web Price (Avg)</label>
+                <div className="value font-bold" style={{ color: '#0284c7' }}>PKR {Math.round(product.web_price)}</div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -95,7 +101,8 @@ function ProductDetails({ product, onBack }) {
                     <th style={{width: '60px'}}>Size</th>
                     <th style={{width: '60px'}}>Label</th>
                     <th>Generated Variant SKU / Code</th>
-                    <th className="right-text">Sale Rate</th>
+                    <th className="right-text">Desktop Rate</th>
+                    <th className="right-text">Web Price</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -105,6 +112,7 @@ function ProductDetails({ product, onBack }) {
                       <td className="text-center">{variant.letter}</td>
                       <td className="code-font">{variant.value}</td>
                       <td className="right-text font-bold">PKR {Math.round(variant.sale_rate || product.sale_rate)}</td>
+                      <td className="right-text font-bold" style={{ color: '#0284c7' }}>PKR {Math.round(variant.web_price || variant.sale_rate || product.web_price || product.sale_rate)}</td>
                     </tr>
                   ))}
                 </tbody>

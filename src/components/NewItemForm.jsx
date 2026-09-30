@@ -62,6 +62,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const [description, setDescription] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
   const [saleRates, setSaleRates] = useState({});
+  const [webRates, setWebRates] = useState({});
+  const [webDiscountPercent, setWebDiscountPercent] = useState('');
   const [variantOverrideRates, setVariantOverrideRates] = useState({});
   const [marginPercentages, setMarginPercentages] = useState({});
   const [showMarginPanel, setShowMarginPanel] = useState(false);
@@ -130,6 +132,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       // Reset rate fields when sizes change, unless we are editing an item
       if (!isEditing) {
         setSaleRates({});
+        setWebRates({});
       }
 
       // Set margin percentages from profit sheet (or fallback to default)
@@ -303,10 +306,16 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         if (details.variants && details.variants.length > 0) {
           // Populate Sale Rates map and Variant Photos
           const map = {};
+          const webMap = {};
           const overrides = {};
           const loadedVariantPhotos = {};
           details.variants.forEach(v => {
             map[v.size] = String(v.sale_rate || '');
+            if (v.web_price !== null && v.web_price !== undefined) {
+              webMap[v.size] = String(v.web_price);
+            } else if (v.sale_rate) {
+              webMap[v.size] = String(v.sale_rate);
+            }
             const vKey = v.item_no_suffix || v.label || '';
             if (vKey) {
               overrides[vKey] = String(v.sale_rate || '');
@@ -320,6 +329,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
             }
           });
           setSaleRates(map);
+          setWebRates(webMap);
           setVariantOverrideRates(overrides);
           setVariantPhotos(loadedVariantPhotos);
 
@@ -602,12 +612,21 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     return variants;
   };
 
-  // Handle sale rate changes for each size
+  // Handle sale rate changes for each size (by default, web rate syncs unless overridden)
   const handleSaleRateChange = (size, value) => {
-    setSaleRates(prev => ({
-      ...prev,
-      [size]: value
-    }));
+    setSaleRates(prev => {
+      const prevVal = prev[size] || '';
+      const next = { ...prev, [size]: value };
+      // By default web rate is same as desktop rate if unchanged
+      setWebRates(prevWeb => {
+        const currentWeb = prevWeb[size];
+        if (currentWeb === undefined || currentWeb === '' || currentWeb === prevVal) {
+          return { ...prevWeb, [size]: value };
+        }
+        return prevWeb;
+      });
+      return next;
+    });
 
     // Clear overrides for any variant belonging to this size so they sync up
     const variantsInSize = getGeneratedVariants().filter(v => v.size === size);
@@ -618,6 +637,34 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       });
       return copy;
     });
+  };
+
+  // Handle explicit web price change for a size
+  const handleWebRateChange = (size, value) => {
+    setWebRates(prev => ({
+      ...prev,
+      [size]: value
+    }));
+  };
+
+  // Apply quick discount percentage to web prices
+  const handleApplyWebDiscount = (percentVal) => {
+    const p = parseFloat(percentVal);
+    if (isNaN(p) || p < 0 || p > 100) return;
+    const newWeb = {};
+    sizes.forEach(size => {
+      const base = parseFloat(saleRates[size]) || 0;
+      if (base > 0) {
+        newWeb[size] = String(Math.round(base * (1 - p / 100)));
+      }
+    });
+    if (isLegacyMode && saleRates[legacySize]) {
+      const base = parseFloat(saleRates[legacySize]) || 0;
+      if (base > 0) {
+        newWeb[legacySize] = String(Math.round(base * (1 - p / 100)));
+      }
+    }
+    setWebRates(newWeb);
   };
 
   // Handle margin percentage change
@@ -819,11 +866,14 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     const generated = getGeneratedVariants();
     const variants = generated.map(g => {
       const vLetter = g.letter || (isLegacyMode ? 'Legacy' : 'A');
+      const sizeDesktopRate = variantOverrideRates[g.letter] !== undefined ? variantOverrideRates[g.letter] : saleRates[g.size];
+      const sizeWebRate = (webRates[g.size] !== undefined && webRates[g.size] !== '') ? webRates[g.size] : sizeDesktopRate;
       return {
         size: g.size,
         label: g.letter,
         value: g.value,
-        saleRate: variantOverrideRates[g.letter] !== undefined ? variantOverrideRates[g.letter] : saleRates[g.size],
+        saleRate: sizeDesktopRate,
+        webPrice: sizeWebRate,
         itemCode: g.itemCode, // Passed for Legacy Mode
         photoPreview: variantPhotos[vLetter]?.preview || null
       };
@@ -853,6 +903,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       purchaseRate: Math.round(parseFloat(purchaseRate)),
       saleRates: Object.fromEntries(
         Object.entries(saleRates).map(([size, rate]) => [size, Math.round(parseFloat(rate) || 0)])
+      ),
+      webRates: Object.fromEntries(
+        (isLegacyMode ? [legacySize] : sizes).map(size => [size, Math.round(parseFloat(webRates[size]) || parseFloat(saleRates[size]) || 0)])
       ),
       sizing: isLegacyMode ? legacySize : sizes.join(','),
       packingQuantity: isLegacyMode ? 1 : packingQuantity,
@@ -937,6 +990,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     // Keep selectedCompany as is - don't reset it
     setPurchaseRate('');
     setSaleRates({});
+    setWebRates({});
+    setWebDiscountPercent('');
     setVariantOverrideRates({});
     setPhotoFile(null);
     setPhotoPreview(null);
@@ -1392,6 +1447,64 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 </div>
               </div>
 
+              <div className="form-group span-full" style={{ marginTop: '2px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <label style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>🌐 Web Price / Sale Rate (PKR)</span>
+                    <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 'normal' }}>
+                      (Defaults to desktop rate)
+                    </span>
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '0.72rem', color: '#475569' }}>Quick Discount:</span>
+                    <input
+                      type="number"
+                      placeholder="%"
+                      value={webDiscountPercent}
+                      onChange={(e) => setWebDiscountPercent(e.target.value)}
+                      style={{ width: '45px', padding: '2px 4px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid #cbd5e1', textAlign: 'center' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleApplyWebDiscount(webDiscountPercent)}
+                      style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '4px', background: '#0284c7', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+                      title="Apply percentage discount to all desktop rates for web"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+                <div className="sale-rates-compact" style={{ display: 'flex', gap: '6px' }}>
+                  {isLegacyMode ? (
+                    <div style={{ flex: 1 }}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={webRates[legacySize] !== undefined ? webRates[legacySize] : (saleRates[legacySize] || '')}
+                        onChange={(e) => handleWebRateChange(legacySize, e.target.value.replace(/\D/g, ''))}
+                        placeholder={saleRates[legacySize] || `Web Price for ${legacySize}`}
+                        className="form-input center-text"
+                        title="Web Price for Legacy Item"
+                      />
+                    </div>
+                  ) : (
+                    sizes.map((size) => (
+                      <div key={`web-${size}`} style={{ flex: 1 }}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={webRates[size] !== undefined ? webRates[size] : (saleRates[size] || '')}
+                          onChange={(e) => handleWebRateChange(size, e.target.value.replace(/\D/g, ''))}
+                          placeholder={saleRates[size] || size}
+                          className="form-input center-text"
+                          title={`Web Price for ${size} (defaults to ${saleRates[size] || 'desktop rate'})`}
+                        />
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
               {/*<div className="form-group span-full">
                 <label>SKU Preview</label>
                 <div className="read-only-field">
@@ -1500,6 +1613,11 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                           {variantOverrideRates[variant.letter] !== undefined 
                             ? `${variantOverrideRates[variant.letter]}` 
                             : (saleRates[variant.size] ? `${saleRates[variant.size]}` : '-')}
+                          {webRates[variant.size] && webRates[variant.size] !== saleRates[variant.size] && (
+                            <div style={{ fontSize: '0.7rem', color: '#0369a1', fontWeight: 700 }} title="Web sale price">
+                              🌐 {webRates[variant.size]}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );

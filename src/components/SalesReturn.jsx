@@ -13,6 +13,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
     const [items, setItems] = useState([]);
     const [customerDetailsOpen, setCustomerDetailsOpen] = useState(true);
     const [message, setMessage] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
+    const savingRef = useRef(false);
 
     // Image Modal State
     const [showImageModal, setShowImageModal] = useState(false);
@@ -44,14 +46,18 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                         const enriched = await Promise.all(data.items.map(async (item) => {
                             // Fetch current details for image/stock validation
                             const found = await ipcRenderer.invoke('find-item-by-code', item.item_code);
+                            const desktopRate = found ? found.sale_rate : item.price;
+                            const webPrice = found ? found.web_price : item.price;
                             return {
                                 ...item,
-                                // If found, enrich
                                 product_id: found ? found.product_id : item.product_id,
                                 item_description: item.item_description,
                                 size: found ? found.size : '',
                                 image: found ? found.image : null,
                                 stock: found ? found.available_stock : 0,
+                                desktopRate: desktopRate,
+                                webPrice: webPrice,
+                                discount: item.discount !== undefined ? item.discount : Math.max(0, desktopRate - item.price),
                                 price: item.price,
                                 quantity: item.quantity
                             };
@@ -90,10 +96,9 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         onExit(); 
     };
 
-
     const totals = useMemo(() => {
-        const sub = items.reduce((s, it) => s + (it.quantity * it.price), 0);
-        const totalQty = items.reduce((s, it) => s + Number(it.quantity), 0);
+        const sub = items.reduce((s, it) => s + (Number(it.quantity || 0) * Number(it.price || 0)), 0);
+        const totalQty = items.reduce((s, it) => s + Number(it.quantity || 0), 0);
         return { subTotal: sub, grandTotal: sub, totalQty };
     }, [items]);
 
@@ -104,6 +109,17 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         if (!found) {
             setMessage(`Item ${cleaned} not found`);
             return;
+        }
+
+        // Query actual sold rate & web order info for this item
+        let soldInfo = null;
+        try {
+            soldInfo = await ipcRenderer.invoke('get-item-sold-info', {
+                itemCode: cleaned,
+                invoiceNo: originalInvoiceNo
+            });
+        } catch (e) {
+            console.warn('Could not query item sold info:', e);
         }
 
         // Check returnable quantity (sold - already returned)
@@ -128,8 +144,33 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
             }
         }
 
-        // Add item (Sales Return increases stock, so we don't strict check stock limit here, we just accept return)
-        // Default price for return = Sale Rate
+        const desktopRate = found.sale_rate || 0;
+        const webPrice = found.web_price || found.sale_rate || 0;
+
+        // Pricing priority:
+        // 1. If found in sale history (especially if sold on web), use that exact sold price!
+        // 2. If original invoice indicates web or item has web_price and is sold on web, use web_price.
+        // 3. By default, use desktop sale_rate.
+        let initialPrice = desktopRate;
+        let isWebSale = false;
+        let soldRate = null;
+
+        if (soldInfo && soldInfo.found) {
+            soldRate = soldInfo.soldRate;
+            initialPrice = soldInfo.soldRate;
+            isWebSale = Boolean(soldInfo.isWebSale);
+            if (!customerName && soldInfo.customerName) {
+                setCustomerName(soldInfo.customerName);
+            }
+            if (!originalInvoiceNo && (soldInfo.webOrderNumber || soldInfo.invoiceNo)) {
+                setOriginalInvoiceNo(soldInfo.webOrderNumber || soldInfo.invoiceNo);
+            }
+        } else if (originalInvoiceNo && (originalInvoiceNo.toUpperCase().startsWith('ATG-') || originalInvoiceNo.toLowerCase().includes('web'))) {
+            initialPrice = webPrice;
+            isWebSale = true;
+        }
+
+        const initialDiscount = Math.max(0, desktopRate - initialPrice);
 
         setItems(prev => [
             ...prev,
@@ -139,7 +180,12 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                 item_description: found.variant_name || `${found.size}+${found.description} ${found.label}`,
                 size: found.size,
                 image: found.image,
-                price: found.sale_rate || 0,
+                desktopRate: desktopRate,
+                webPrice: webPrice,
+                soldRate: soldRate,
+                isWebSale: isWebSale,
+                discount: initialDiscount,
+                price: initialPrice,
                 quantity: 1,
                 stock: found.available_stock,
                 returnable: returnableInfo.returnable,
@@ -148,7 +194,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
             }
         ]);
         setDraftCode('');
-        setMessage('');
+        setMessage(isWebSale ? `🌐 Web price loaded for ${cleaned}: PKR ${initialPrice}` : '');
     };
 
     const addFromDraft = async () => {
@@ -189,40 +235,98 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         setMessage('');
     };
 
+    const updateItemPrice = (index, val) => {
+        const num = parseFloat(val);
+        setItems(prev => {
+            const copy = [...prev];
+            const it = copy[index];
+            const price = isNaN(num) ? '' : Math.max(0, num);
+            const discount = isNaN(num) ? 0 : Math.max(0, (it.desktopRate || 0) - price);
+            copy[index] = { ...it, price, discount };
+            return copy;
+        });
+    };
+
+    const updateItemDiscount = (index, val) => {
+        const num = parseFloat(val);
+        setItems(prev => {
+            const copy = [...prev];
+            const it = copy[index];
+            const discount = isNaN(num) ? '' : Math.max(0, num);
+            const price = isNaN(num) ? (it.desktopRate || 0) : Math.max(0, (it.desktopRate || 0) - discount);
+            copy[index] = { ...it, discount, price };
+            return copy;
+        });
+    };
+
+    const applyWebPrice = (index) => {
+        setItems(prev => {
+            const copy = [...prev];
+            const it = copy[index];
+            const targetPrice = (it.soldRate !== null && it.soldRate !== undefined) ? it.soldRate : (it.webPrice || it.desktopRate);
+            const discount = Math.max(0, (it.desktopRate || 0) - targetPrice);
+            copy[index] = { ...it, price: targetPrice, discount, isWebSale: true };
+            return copy;
+        });
+    };
+
+    const applyDesktopPrice = (index) => {
+        setItems(prev => {
+            const copy = [...prev];
+            const it = copy[index];
+            copy[index] = { ...it, price: it.desktopRate || 0, discount: 0, isWebSale: false };
+            return copy;
+        });
+    };
+
     const onSave = async () => {
+        if (isSaving || savingRef.current) return;
         if (items.length === 0) { setMessage('Add at least one item'); return; }
 
-        const payload = {
-            id: returnToEdit ? returnToEdit.id : null,
-            returnNo: returnNo,
-            date: new Date(returnDate.getTime() - returnDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
-            invoiceNo: originalInvoiceNo, // Ref Original Invoice
-            customerName,
-            items: items.map(i => ({
-                productId: i.product_id,
-                itemCode: i.item_code,
-                description: i.item_description,
-                quantity: Number(i.quantity) || 0,
-                price: Number(i.price) || 0
-            })),
-            notes: '',
-            userId: currentUser?.id // Track who processed the return
-        };
+        savingRef.current = true;
+        setIsSaving(true);
+        setMessage('Saving return...');
 
-        const res = await ipcRenderer.invoke('save-sales-return', payload);
-        if (res.success) {
-            setMessage('Return saved successfully!');
-            if (onSaveSuccess) onSaveSuccess();
-            else {
-                // Reset if staying on page
-                setItems([]);
-                setCustomerName('');
-                setOriginalInvoiceNo('');
-                setReturnId('New');
-                ipcRenderer.invoke('get-next-sales-return-no').then(setReturnNo);
+        try {
+            const payload = {
+                id: returnToEdit ? returnToEdit.id : null,
+                returnNo: returnNo,
+                date: new Date(returnDate.getTime() - returnDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
+                invoiceNo: originalInvoiceNo, // Ref Original Invoice
+                customerName,
+                items: items.map(i => ({
+                    productId: i.product_id,
+                    itemCode: i.item_code,
+                    description: i.item_description,
+                    quantity: Number(i.quantity) || 0,
+                    price: Number(i.price) || 0,
+                    discount: Number(i.discount) || 0,
+                    webPrice: Number(i.webPrice) || null
+                })),
+                notes: '',
+                userId: currentUser?.id // Track who processed the return
+            };
+
+            const res = await ipcRenderer.invoke('save-sales-return', payload);
+            if (res.success) {
+                setMessage('Return saved successfully!');
+                if (onSaveSuccess) onSaveSuccess();
+                else {
+                    // Reset if staying on page
+                    setItems([]);
+                    setCustomerName('');
+                    setOriginalInvoiceNo('');
+                    setReturnId('New');
+                    ipcRenderer.invoke('get-next-sales-return-no').then(setReturnNo);
+                }
+            } else {
+                setMessage('Error saving return: ' + res.error);
             }
-        } else {
-            setMessage('Error saving return: ' + res.error);
+        } catch (err) {
+            setMessage('Error saving return: ' + err.message);
+        } finally {
+            savingRef.current = false;
+            setIsSaving(false);
         }
     };
 
@@ -239,22 +343,23 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                 return;
             }
 
-            // Ctrl+S to save
+            // Ctrl+S to save (with duplicate debounce)
             if (e.ctrlKey && e.key.toLowerCase() === 's') {
                 e.preventDefault();
-                onSave();
+                if (!isSaving && !savingRef.current) {
+                    onSave();
+                }
             }
 
             // Ctrl+X to exit
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
-                // Only prevent if we are NOT cutting text
                 const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
                 const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
                 
                 if (!hasSelection) {
                     e.preventDefault();
                     e.stopPropagation();
-                    e.stopImmediatePropagation(); // Forcefully stop other listeners on window
+                    e.stopImmediatePropagation();
                     handleExit();
                 }
             }
@@ -262,7 +367,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
 
         window.addEventListener('keydown', handleGlobalKeyDown);
         return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-    }, [items, originalInvoiceNo, customerName, returnToEdit, showImageModal, isActive, onSave, handleExit]);
+    }, [items, originalInvoiceNo, customerName, returnToEdit, showImageModal, isActive, onSave, handleExit, isSaving]);
 
     return (
         <div className="sale-page">
@@ -271,12 +376,12 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                     <span className="topbar-title pink" style={{ marginLeft: '40px' }}>{isOpenReturn ? 'Open Sales Return' : 'Sales Return'}</span>
                     <span className="topbar-inv" style={{ marginLeft: '10px' }}>Return #: <strong>{returnNo}</strong></span>
                     <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px', marginLeft: '15px' }}>
-                        <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice:</label>
+                        <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice / Web #:</label>
                         <input
                             value={originalInvoiceNo}
                             onChange={e => setOriginalInvoiceNo(e.target.value)}
-                            placeholder="e.g. 1045"
-                            style={{ padding: '4px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.8rem', width: '100px' }}
+                            placeholder="e.g. 1045 or ATG-..."
+                            style={{ padding: '4px', borderRadius: '4px', border: '1px solid #ccc', fontSize: '0.8rem', width: '130px' }}
                         />
                     </div>
                     <span className="topbar-dt">
@@ -294,7 +399,15 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                 <div className="topbar-right">
                     <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewList}>Return List</button>
                     <button type="button" className="topbar-btn topbar-btn-tertiary" onClick={onExit}>Exit</button>
-                    <button type="button" className="topbar-btn topbar-btn-primary" onClick={onSave}>{returnToEdit ? 'Update Return' : 'Save Return'}</button>
+                    <button 
+                        type="button" 
+                        className="topbar-btn topbar-btn-primary" 
+                        onClick={onSave}
+                        disabled={isSaving}
+                        style={{ opacity: isSaving ? 0.7 : 1, cursor: isSaving ? 'not-allowed' : 'pointer' }}
+                    >
+                        {isSaving ? 'Saving...' : (returnToEdit ? 'Update Return' : 'Save Return')}
+                    </button>
                 </div>
             </div>
 
@@ -303,9 +416,8 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                     <div className="customer-fields">
                         <div className="field">
                             <label>Customer Name</label>
-                            <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in" />
+                            <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Walk-in / Online Customer" />
                         </div>
-                        {/* Original Layout had phone too, simplifying for return */}
                     </div>
                 </div>
             </div>
@@ -317,13 +429,17 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                     <table className="sale-table">
                         <thead>
                             <tr>
-                                <th>#</th>
-                                <th>Code</th>
+                                <th style={{ width: '40px' }}>#</th>
+                                <th style={{ width: '90px' }}>Code</th>
                                 <th>Description</th>
-                                <th>Qty</th>
-                                <th className="right">Rate</th>
-                                <th className="center">Action</th>
-                                <th>Image</th>
+                                <th style={{ width: '70px' }}>Qty</th>
+                                <th className="right" style={{ width: '90px' }}>Orig. Rate</th>
+                                <th className="center" style={{ width: '130px' }}>Web Price</th>
+                                <th className="right" style={{ width: '95px' }}>Discount</th>
+                                <th className="right" style={{ width: '105px' }}>Refund Rate</th>
+                                <th className="right" style={{ width: '95px' }}>Amount</th>
+                                <th className="center" style={{ width: '50px' }}>Action</th>
+                                <th style={{ width: '60px' }}>Image</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -361,14 +477,79 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                                             min="1"
                                         />
                                     </td>
-                                    <td className="right">
+                                    <td className="right" style={{ verticalAlign: 'middle' }}>
+                                        <span style={{ fontWeight: 600, color: '#475569', fontSize: '0.9rem' }}>
+                                            PKR {it.desktopRate || it.price}
+                                        </span>
+                                    </td>
+                                    <td className="center" style={{ verticalAlign: 'middle' }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
+                                            {it.isWebSale ? (
+                                                <span 
+                                                    title={`Item sold on web at PKR ${it.soldRate || it.webPrice}`}
+                                                    style={{ 
+                                                        background: '#e0f2fe', 
+                                                        color: '#0369a1', 
+                                                        padding: '2px 6px', 
+                                                        borderRadius: '4px', 
+                                                        fontSize: '0.74rem', 
+                                                        fontWeight: 700,
+                                                        border: '1px solid #7dd3fc'
+                                                    }}
+                                                >
+                                                    🌐 Sold: {it.soldRate || it.webPrice}
+                                                </span>
+                                            ) : (
+                                                <span style={{ fontSize: '0.8rem', color: it.webPrice !== it.desktopRate ? '#0284c7' : '#64748b', fontWeight: it.webPrice !== it.desktopRate ? 700 : 400 }}>
+                                                    PKR {it.webPrice || it.desktopRate}
+                                                </span>
+                                            )}
+                                            {it.price !== (it.isWebSale ? (it.soldRate || it.webPrice) : it.webPrice) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => applyWebPrice(idx)}
+                                                    style={{
+                                                        fontSize: '0.68rem',
+                                                        padding: '1px 5px',
+                                                        borderRadius: '3px',
+                                                        background: '#f0f9ff',
+                                                        border: '1px solid #bae6fd',
+                                                        color: '#0284c7',
+                                                        cursor: 'pointer',
+                                                        fontWeight: 600
+                                                    }}
+                                                    title="Set refund rate to web sale rate"
+                                                >
+                                                    Apply Web
+                                                </button>
+                                            )}
+                                        </div>
+                                    </td>
+                                    <td className="right" style={{ verticalAlign: 'middle' }}>
+                                        <input
+                                            type="number"
+                                            className="rate-field right"
+                                            value={it.discount ?? ''}
+                                            onChange={e => updateItemDiscount(idx, e.target.value)}
+                                            placeholder="0"
+                                            style={{ width: '80px', padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: '4px', fontSize: '0.85rem', textAlign: 'right' }}
+                                            title="Discount deducted from original rate"
+                                        />
+                                    </td>
+                                    <td className="right" style={{ verticalAlign: 'middle' }}>
                                         <input
                                             type="number"
                                             value={it.price}
-                                            readOnly
-                                            className="rate-field right disabled"
-                                            disabled
+                                            onChange={e => updateItemPrice(idx, e.target.value)}
+                                            className="rate-field right"
+                                            style={{ width: '90px', padding: '4px 6px', border: '1px solid #0284c7', borderRadius: '4px', fontWeight: 700, color: '#0f172a', fontSize: '0.9rem', textAlign: 'right' }}
+                                            title="Editable refund price per item"
                                         />
+                                    </td>
+                                    <td className="right" style={{ verticalAlign: 'middle' }}>
+                                        <span style={{ fontWeight: 700, color: '#059669', fontSize: '0.95rem' }}>
+                                            PKR {((Number(it.quantity) || 0) * (Number(it.price) || 0)).toLocaleString()}
+                                        </span>
                                     </td>
                                     <td className="center">
                                         <button className="btn-icon" onClick={() => removeItem(idx)} tabIndex="-1">✖</button>
@@ -381,7 +562,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                                 </tr>
                             ))}
                             {items.length === 0 && (
-                                <tr><td colSpan={7} className="empty">Scan item to return.</td></tr>
+                                <tr><td colSpan={11} className="empty">Scan item to return.</td></tr>
                             )}
                         </tbody>
                     </table>

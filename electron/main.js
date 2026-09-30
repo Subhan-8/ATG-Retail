@@ -358,6 +358,12 @@ async function initDatabase() {
     db.run('ALTER TABLE products ADD COLUMN updated_at DATETIME;');
   }
 
+  // Add web_price column to products (Online store price override)
+  const hasWebPrice = Array.isArray(columns) && columns.length > 0 && columns[0].values.some((row) => row[1] === 'web_price');
+  if (!hasWebPrice) {
+    try { db.run('ALTER TABLE products ADD COLUMN web_price REAL;'); } catch (e) {}
+  }
+
   db.run(`
     CREATE TABLE IF NOT EXISTS product_variants (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -394,6 +400,12 @@ async function initDatabase() {
       SET item_code = (SELECT item_no FROM products WHERE products.id = product_variants.product_id) || label
     `);
     console.log('[MIGRATION] Populated item_code in product_variants');
+  }
+
+  // Add web_price column to variants if missing
+  const variantHasWebPrice = Array.isArray(variantColumns) && variantColumns.length > 0 && variantColumns[0].values.some((row) => row[1] === 'web_price');
+  if (!variantHasWebPrice) {
+    try { db.run('ALTER TABLE product_variants ADD COLUMN web_price REAL;'); } catch (e) {}
   }
 
   // Create users table
@@ -577,9 +589,22 @@ async function initDatabase() {
       quantity REAL,
       price REAL, -- Sale Price being returned
       amount REAL,
+      discount REAL DEFAULT 0,
+      web_price REAL,
       FOREIGN KEY(return_id) REFERENCES sales_returns(id)
     )
   `);
+
+  // Ensure discount and web_price columns exist in sales_return_items
+  const sriCols = db.exec("PRAGMA table_info(sales_return_items);");
+  const sriHasDiscount = Array.isArray(sriCols) && sriCols.length > 0 && sriCols[0].values.some((row) => row[1] === 'discount');
+  if (!sriHasDiscount) {
+    try { db.run('ALTER TABLE sales_return_items ADD COLUMN discount REAL DEFAULT 0;'); } catch (e) {}
+  }
+  const sriHasWebPrice = Array.isArray(sriCols) && sriCols.length > 0 && sriCols[0].values.some((row) => row[1] === 'web_price');
+  if (!sriHasWebPrice) {
+    try { db.run('ALTER TABLE sales_return_items ADD COLUMN web_price REAL;'); } catch (e) {}
+  }
 
 
   // Create purchase_return_items table
@@ -1779,10 +1804,14 @@ app.on('window-all-closed', () => {
 // Update item handler
 ipcMain.handle('update-item', async (event, itemData) => {
   try {
-    // Calculate average sale rate
+    // Calculate average sale rate and web price
     const saleRates = itemData.saleRates || {};
     const avgRate = Object.values(saleRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(saleRates).length || 1);
     const calculatedSaleRate = Math.round(avgRate);
+
+    const webRates = itemData.webRates || itemData.saleRates || {};
+    const avgWebRate = Object.values(webRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(webRates).length || 1);
+    const calculatedWebPrice = Math.round(avgWebRate || calculatedSaleRate);
 
     const photosDir = path.join(sharedDataDir, 'photos');
     if (!fs.existsSync(photosDir)) {
@@ -1807,6 +1836,7 @@ ipcMain.handle('update-item', async (event, itemData) => {
           description = @description, 
           purchase_rate = @purchaseRate, 
           sale_rate = @saleRate, 
+          web_price = @webPrice,
           sizing = @sizing, 
           packing_quantity = @packingQuantity,
           category = @category,
@@ -1823,6 +1853,7 @@ ipcMain.handle('update-item', async (event, itemData) => {
       '@description': itemData.description,
       '@purchaseRate': itemData.purchaseRate,
       '@saleRate': calculatedSaleRate,
+      '@webPrice': calculatedWebPrice,
       '@sizing': itemData.sizing,
       '@packingQuantity': itemData.packingQuantity,
       '@category': itemData.category,
@@ -1841,8 +1872,8 @@ ipcMain.handle('update-item', async (event, itemData) => {
     // Then insert new ones
     if (itemData.variants && itemData.variants.length > 0) {
       const variantStmt = db.prepare(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code, photo_path)
-        VALUES (@productId, @size, @label, @value, @saleRate, @position, @itemCode, @photoPath)
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, web_price, position, item_code, photo_path)
+        VALUES (@productId, @size, @label, @value, @saleRate, @webPrice, @position, @itemCode, @photoPath)
       `);
 
       itemData.variants.forEach((variant, index) => {
@@ -1861,12 +1892,15 @@ ipcMain.handle('update-item', async (event, itemData) => {
           firstVariantPhotoPath = vPhotoPath;
         }
 
+        const vWebPrice = Math.round(parseFloat(variant.webPrice) || parseFloat(variant.saleRate) || calculatedWebPrice);
+
         variantStmt.run({
           '@productId': itemData.id,
           '@size': variant.size,
           '@label': variant.label,
           '@value': variant.value,
           '@saleRate': variant.saleRate,
+          '@webPrice': vWebPrice,
           '@position': index,
           '@itemCode': variant.itemCode || (itemData.itemNo + variant.label),
           '@photoPath': vPhotoPath
@@ -2113,6 +2147,10 @@ ipcMain.handle('save-product', async (event, productData) => {
     const roundedPurchaseRate = Math.round(purchaseRate);
     const isLiveVal = isLive ? 1 : 0;
 
+    const webRates = productData.webRates || productData.saleRates || {};
+    const avgWebRate = Object.values(webRates).reduce((acc, val) => acc + (parseFloat(val) || 0), 0) / (Object.keys(webRates).length || 1);
+    const calculatedWebPrice = Math.round(avgWebRate || saleRate);
+
     const photosDir = path.join(sharedDataDir, 'photos');
     if (!fs.existsSync(photosDir)) {
       fs.mkdirSync(photosDir, { recursive: true });
@@ -2129,9 +2167,9 @@ ipcMain.handle('save-product', async (event, productData) => {
     }
 
     db.run(`
-      INSERT INTO products (item_no, sku, description, item_name, is_live, purchase_rate, sale_rate, sizing, packing_quantity, category, size_range, photo_path, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `, [itemNo, sku, description, itemName ? itemName.trim() : null, isLiveVal, roundedPurchaseRate, saleRate, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '', mainPhotoPath]);
+      INSERT INTO products (item_no, sku, description, item_name, is_live, purchase_rate, sale_rate, web_price, sizing, packing_quantity, category, size_range, photo_path, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `, [itemNo, sku, description, itemName ? itemName.trim() : null, isLiveVal, roundedPurchaseRate, saleRate, calculatedWebPrice, sizing, packingQuantity, category || 'Uncategorized', sizeRange || '', mainPhotoPath]);
 
     // Get the last inserted ID
     const idResult = db.exec('SELECT last_insert_rowid() as id');
@@ -2171,10 +2209,12 @@ ipcMain.handle('save-product', async (event, productData) => {
         firstVariantPhotoPath = variantPhotoPath;
       }
 
+      const vWebPrice = Math.round(parseFloat(variant.webPrice) || parseFloat(variant.saleRate) || calculatedWebPrice);
+
       db.run(`
-        INSERT INTO product_variants (product_id, size, label, value, sale_rate, position, item_code, photo_path)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), index, variantItemCode, variantPhotoPath]);
+        INSERT INTO product_variants (product_id, size, label, value, sale_rate, web_price, position, item_code, photo_path)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [productId, variant.size, variant.label, variant.value || '', Math.round(parseFloat(variant.saleRate) || 0), vWebPrice, index, variantItemCode, variantPhotoPath]);
     });
 
     // If no main photo was given, fallback to the first variant photo as cover
@@ -2638,6 +2678,16 @@ ipcMain.handle('save-sales-return', async (event, returnData) => {
     let returnId = id;
     const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
 
+    // Backend deduplication safeguard: if no returnId is provided but a return with returnNo already exists,
+    // update that return rather than creating an accidental duplicate row!
+    if (!returnId && returnNo) {
+      const existingRes = db.exec('SELECT id FROM sales_returns WHERE return_no = ?', [returnNo]);
+      if (existingRes.length > 0 && existingRes[0].values.length > 0) {
+        returnId = existingRes[0].values[0][0];
+        console.warn(`[SALES-RETURN] Duplicate save detected for return_no ${returnNo}. Updating existing return ID ${returnId} instead of inserting duplicate.`);
+      }
+    }
+
     if (returnId) {
       db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ?, return_no = ? WHERE id = ?',
         [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null, returnId]);
@@ -2651,8 +2701,10 @@ ipcMain.handle('save-sales-return', async (event, returnData) => {
 
     items.forEach(item => {
       const amount = item.quantity * item.price;
-      db.run('INSERT INTO sales_return_items (return_id, product_id, item_code, item_description, quantity, price, amount) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [returnId, item.productId, item.itemCode, item.description, item.quantity, item.price, amount]);
+      const discount = item.discount || 0;
+      const webPrice = item.webPrice || null;
+      db.run('INSERT INTO sales_return_items (return_id, product_id, item_code, item_description, quantity, price, amount, discount, web_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [returnId, item.productId, item.itemCode, item.description, item.quantity, item.price, amount, discount, webPrice]);
     });
 
     saveDatabase();
@@ -3951,6 +4003,7 @@ ipcMain.handle('print-receipt', async (event, payload) => {
         pv.label,
         pv.value as variant_name,
         COALESCE(pv.sale_rate, p.sale_rate) as sale_rate,
+        COALESCE(pv.web_price, p.web_price, pv.sale_rate, p.sale_rate) as web_price,
         COALESCE(pur.total_purchased, 0) - COALESCE(sal.total_sold, 0) - COALESCE(ret.total_returned, 0) + COALESCE(s_ret.total_returned, 0) + COALESCE(adj.total_adjustment, 0) - COALESCE(res.total_reserved, 0) AS available_stock,
         COALESCE(res.total_reserved, 0) as reserved_stock
       FROM product_variants pv
@@ -4054,6 +4107,100 @@ ipcMain.handle('print-receipt', async (event, payload) => {
     } catch (error) {
       console.error('Error finding item by code:', error);
       return null;
+    }
+  });
+
+  // Query actual sold rate & web order info for an item (for sales returns)
+  ipcMain.handle('get-item-sold-info', async (event, { itemCode, invoiceNo }) => {
+    try {
+      const cleanCode = String(itemCode || '').trim().toUpperCase();
+      const cleanInv = String(invoiceNo || '').trim();
+
+      // 1. If invoiceNo is specified, query sale_items for that specific invoice/web order
+      if (cleanInv) {
+        const invStmt = db.prepare(`
+          SELECT si.sale_rate, si.quantity, s.invoice_no, s.web_order_number, s.customer_name, s.notes, s.sale_date
+          FROM sale_items si
+          JOIN sales s ON si.sale_id = s.id
+          WHERE (s.invoice_no = ? OR s.web_order_number = ? OR s.notes LIKE ?)
+            AND UPPER(si.item_code) = ?
+          ORDER BY s.id DESC LIMIT 1
+        `);
+        invStmt.bind([cleanInv, cleanInv, `%${cleanInv}%`, cleanCode]);
+        if (invStmt.step()) {
+          const row = invStmt.getAsObject();
+          invStmt.free();
+          const isWeb = Boolean(row.web_order_number || (row.notes && row.notes.toLowerCase().includes('online')));
+          return {
+            found: true,
+            soldRate: row.sale_rate,
+            quantity: row.quantity,
+            isWebSale: isWeb,
+            invoiceNo: row.invoice_no,
+            webOrderNumber: row.web_order_number,
+            customerName: row.customer_name,
+            saleDate: row.sale_date
+          };
+        }
+        invStmt.free();
+      }
+
+      // 2. If no invoiceNo provided or not found, check if this item was sold via web order
+      const webStmt = db.prepare(`
+        SELECT si.sale_rate, si.quantity, s.invoice_no, s.web_order_number, s.customer_name, s.notes, s.sale_date
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        WHERE UPPER(si.item_code) = ?
+          AND (s.web_order_number IS NOT NULL OR s.notes LIKE '%Online%')
+        ORDER BY s.id DESC LIMIT 1
+      `);
+      webStmt.bind([cleanCode]);
+      if (webStmt.step()) {
+        const row = webStmt.getAsObject();
+        webStmt.free();
+        return {
+          found: true,
+          soldRate: row.sale_rate,
+          quantity: row.quantity,
+          isWebSale: true,
+          invoiceNo: row.invoice_no,
+          webOrderNumber: row.web_order_number,
+          customerName: row.customer_name,
+          saleDate: row.sale_date
+        };
+      }
+      webStmt.free();
+
+      // 3. Fallback: most recent sale of this item
+      const recentStmt = db.prepare(`
+        SELECT si.sale_rate, si.quantity, s.invoice_no, s.web_order_number, s.customer_name, s.notes, s.sale_date
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        WHERE UPPER(si.item_code) = ?
+        ORDER BY s.id DESC LIMIT 1
+      `);
+      recentStmt.bind([cleanCode]);
+      if (recentStmt.step()) {
+        const row = recentStmt.getAsObject();
+        recentStmt.free();
+        const isWeb = Boolean(row.web_order_number || (row.notes && row.notes.toLowerCase().includes('online')));
+        return {
+          found: true,
+          soldRate: row.sale_rate,
+          quantity: row.quantity,
+          isWebSale: isWeb,
+          invoiceNo: row.invoice_no,
+          webOrderNumber: row.web_order_number,
+          customerName: row.customer_name,
+          saleDate: row.sale_date
+        };
+      }
+      recentStmt.free();
+
+      return { found: false, soldRate: null, isWebSale: false };
+    } catch (err) {
+      console.error('Error getting item sold info:', err);
+      return { found: false, error: err.message };
     }
   });
 
