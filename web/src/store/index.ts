@@ -4,9 +4,55 @@ import { CartItem, WishlistItem, Product } from '@/types';
 
 export const FREE_SHIPPING_THRESHOLD = 3000;
 
+/** Normalised key for a variant: POS item_code, uppercased. */
+export const stockKey = (code?: string | null) => (code || '').trim().toUpperCase();
+
+/**
+ * Latest known stock per item code, pushed by LiveStockSync (Supabase Realtime + polling).
+ * Codes absent from the map fall back to the stock that came with the server-rendered page.
+ */
+interface LiveStockStore {
+  stock: Record<string, number>;
+  setStock: (entries: Record<string, number>) => void;
+}
+
+export const useLiveStockStore = create<LiveStockStore>()((set) => ({
+  stock: {},
+  setStock: (entries) => set((s) => ({ stock: { ...s.stock, ...entries } })),
+}));
+
+/** Stock for a variant: live value when known, otherwise the server-rendered one. */
+export function liveStockFor(code: string | undefined, fallback: number): number {
+  const key = stockKey(code);
+  const live = key ? useLiveStockStore.getState().stock[key] : undefined;
+  return typeof live === 'number' ? live : fallback;
+}
+
+/**
+ * This shopper's own bank-transfer hold. The hold already deducted these quantities
+ * from Supabase stock, so they must be added back before judging whether the cart
+ * is still fulfilable — otherwise the shopper's own hold would look like a sale.
+ */
+export interface CartReservation {
+  orderNumber: string;
+  expiresAt: number; // epoch ms
+  quantities: Record<string, number>; // stockKey(item_code) → qty held
+}
+
+export interface StockNotice {
+  id: string;
+  message: string;
+}
+
 interface CartStore {
   items: CartItem[];
   isOpen: boolean;
+  reservation: CartReservation | null;
+  stockNotices: StockNotice[];
+  setReservation: (reservation: CartReservation | null) => void;
+  /** Re-check cart lines against fresh stock; drops sold-out lines and clamps quantities. */
+  reconcileStock: (stock: Record<string, number>) => void;
+  dismissStockNotice: (id: string) => void;
   addItem: (
     product: Product,
     size: string,
@@ -31,6 +77,47 @@ export const useCartStore = create<CartStore>()(
     (set, get) => ({
       items: [],
       isOpen: false,
+      reservation: null,
+      stockNotices: [],
+
+      setReservation: (reservation) => set({ reservation }),
+
+      dismissStockNotice: (id) => set({ stockNotices: get().stockNotices.filter((n) => n.id !== id) }),
+
+      reconcileStock: (stock) => {
+        const { items, reservation } = get();
+        const held = reservation && reservation.expiresAt > Date.now() ? reservation.quantities : {};
+        const notices: StockNotice[] = [];
+        let changed = false;
+        const next: CartItem[] = [];
+
+        for (const item of items) {
+          const key = stockKey(item.itemCode);
+          const live = key ? stock[key] : undefined;
+          if (typeof live !== 'number') {
+            next.push(item);
+            continue;
+          }
+          const available = Math.max(0, live + (held[key] || 0));
+          const label = `${item.name} (Size ${item.size}${item.variantLabel && item.variantLabel !== 'Standard' ? ` • ${item.variantLabel}` : ''})`;
+
+          if (available <= 0) {
+            changed = true;
+            notices.push({ id: `${item.id}-${Date.now()}`, message: `${label} was just sold and has been removed from your bag.` });
+          } else if (item.quantity > available) {
+            changed = true;
+            notices.push({ id: `${item.id}-${Date.now()}`, message: `Only ${available} left of ${label} — your bag has been updated.` });
+            next.push({ ...item, quantity: available, maxStock: available });
+          } else if (item.maxStock !== available) {
+            changed = true;
+            next.push({ ...item, maxStock: available });
+          } else {
+            next.push(item);
+          }
+        }
+
+        if (changed) set({ items: next, stockNotices: [...get().stockNotices, ...notices] });
+      },
 
       addItem: (product, size, colorOrVariant = 'Standard', quantity = 1, variant) => {
         // Resolve exact variant
@@ -50,9 +137,13 @@ export const useCartStore = create<CartStore>()(
         const itemId = `${product.id}-${size}-${variantKey}`;
         const existing = get().items.find((i) => i.id === itemId);
 
-        const maxStock = typeof targetVariant?.stock === 'number'
+        const pageStock = typeof targetVariant?.stock === 'number'
           ? targetVariant.stock
           : (product.isLivePos ? 0 : 20);
+        // Prefer live stock: the page may have been rendered before a store sale
+        const maxStock = targetVariant
+          ? liveStockFor(targetVariant.itemCode || targetVariant.sku, pageStock)
+          : pageStock;
 
         if (maxStock <= 0) {
           // Variant is completely out of stock; do not add to cart
@@ -121,7 +212,7 @@ export const useCartStore = create<CartStore>()(
         }
       },
 
-      clearCart: () => set({ items: [] }),
+      clearCart: () => set({ items: [], reservation: null }),
       openCart: () => set({ isOpen: true }),
       closeCart: () => set({ isOpen: false }),
       toggleCart: () => set({ isOpen: !get().isOpen }),
@@ -147,7 +238,8 @@ export const useCartStore = create<CartStore>()(
     }),
     {
       name: 'mini-co-cart-storage',
-      partialize: (state) => ({ items: state.items }),
+      // reservation is persisted so a reload during checkout resumes the same hold
+      partialize: (state) => ({ items: state.items, reservation: state.reservation }),
     }
   )
 );

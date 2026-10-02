@@ -309,6 +309,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         product_purchase_rate: Math.round(found.purchase_rate || 0),
         quantity: 1,
         available_stock: found.available_stock,
+        reserved_stock: found.reserved_stock || 0,
         is_live: Boolean(found.is_live),
         isPlaceholderN: isPlaceholderN,  // Mark if this is a placeholder item
         isLocked: true // Lock item code after adding
@@ -359,13 +360,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         : null;
 
       const isLiveOnWeb = Boolean(found.is_live);
+      const isHeldOnline = found.reserved_stock > 0;
 
-      // If the item is LIVE on the website, it MUST NOT be added when stock is 0
-      if (isLiveOnWeb && effectiveRemaining !== null && effectiveRemaining <= 0) {
+      // LIVE-on-website items, and items held in an online checkout, MUST NOT be added when stock is 0
+      if ((isLiveOnWeb || isHeldOnline) && effectiveRemaining !== null && effectiveRemaining <= 0) {
         const isReserved = found.reserved_stock > 0;
         setMessage(
           isReserved
-            ? `❌ Cannot add ${cleaned}: Temporarily held in online bank transfer checkout (${found.reserved_stock} reserved)!`
+            ? `❌ Cannot add ${cleaned}: Temporarily held in an online checkout (${found.reserved_stock} reserved)!`
             : `❌ Cannot add ${cleaned}: Item is LIVE on website with 0 stock!`
         );
         setTimeout(() => setMessage(''), 4500);
@@ -722,9 +724,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           : null;
 
         const isLiveOnWeb = Boolean(found.is_live);
+        const isHeldOnline = found.reserved_stock > 0;
 
-        // If the item is LIVE on the website, prevent changing to it when no stock remaining
-        if (isLiveOnWeb && effectiveRemaining !== null && effectiveRemaining <= 0) {
+        // If the item is LIVE on the website or held in an online checkout, prevent changing to it when no stock remaining
+        if ((isLiveOnWeb || isHeldOnline) && effectiveRemaining !== null && effectiveRemaining <= 0) {
           // Revert to original item code
           if (originalItem) {
             setItems(prev => {
@@ -734,7 +737,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             });
           }
 
-          setMessage(`❌ Cannot change to ${currentCode}: Item is LIVE on website with 0 stock!`);
+          setMessage(isHeldOnline
+            ? `❌ Cannot change to ${currentCode}: Temporarily held in an online checkout (${found.reserved_stock} reserved)!`
+            : `❌ Cannot change to ${currentCode}: Item is LIVE on website with 0 stock!`);
           setTimeout(() => setMessage(''), 4000);
           return;
         }
@@ -755,6 +760,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             sale_rate: Math.round(found.sale_rate || 0),
             product_purchase_rate: Math.round(found.purchase_rate || 0),
             available_stock: found.available_stock,
+            reserved_stock: found.reserved_stock || 0,
             is_live: Boolean(found.is_live),
             isPlaceholderN: false  // No longer a placeholder
           };
@@ -853,7 +859,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   const handleQtyFieldBlur = (index) => {
     const currentQty = items[index]?.quantity;
     const availableStock = items[index]?.available_stock;
-    const isLiveOnWeb = Boolean(items[index]?.is_live);
+    const isLiveOnWeb = Boolean(items[index]?.is_live) || items[index]?.reserved_stock > 0;
     const parsedQty = parseInt(currentQty);
 
     // Validate and correct the quantity

@@ -22,16 +22,20 @@ import {
 import { Product } from '@/types';
 import { useCartStore, useWishlistStore } from '@/store';
 import { formatPrice } from '@/lib/utils';
+import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 import { RatingStars } from '@/components/common/RatingStars';
 import { SizeGuideModal } from '@/components/product/SizeGuideModal';
 import { ProductCarousel } from '@/components/product/ProductCarousel';
+import { useLiveProduct } from '@/lib/use-live-product';
 
 interface ProductDetailClientProps {
   product: Product;
   relatedProducts?: Product[];
 }
 
-export function ProductDetailClient({ product, relatedProducts = [] }: ProductDetailClientProps) {
+export function ProductDetailClient({ product: initialProduct, relatedProducts = [] }: ProductDetailClientProps) {
+  // Live stock: a variant sold in-store flips to Sold Out here without a reload
+  const product = useLiveProduct(initialProduct);
   const router = useRouter();
   const { addItem, openCart } = useCartStore();
   const { isInWishlist, toggleWishlist } = useWishlistStore();
@@ -659,7 +663,7 @@ export function ProductDetailClient({ product, relatedProducts = [] }: ProductDe
                       <strong>Lifetime Returns:</strong> We offer lifetime returns and size exchanges on all unworn, unwashed items with tags intact.
                     </p>
                     <p>
-                      <strong>Secure Payments:</strong> Debit/Credit Cards & Direct Bank Transfer (IBFT/Raast) only.
+                      <strong>Secure Payments:</strong> {CARD_PAYMENTS_ENABLED ? 'Debit/Credit Cards & Direct Bank Transfer (IBFT/Raast) only.' : 'Direct Bank Transfer (IBFT/Raast). Card payments coming soon.'}
                     </p>
                   </div>
                 )}

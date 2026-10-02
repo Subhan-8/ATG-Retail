@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
+import { allocateOrderNumber } from '@/lib/order-number';
 
 export async function POST(request: Request) {
   try {
@@ -25,6 +26,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // Card orders are created by /api/payments/safepay/create and only marked paid after
+    // Safepay confirms them. Accepting them here would let anyone place a "paid" order.
+    if (paymentMethod !== 'bank_transfer') {
+      return NextResponse.json(
+        { error: 'Card payments must go through the secure card checkout.' },
+        { status: 400 }
+      );
+    }
+
     // Require payment screenshot for bank transfer orders
     if (paymentMethod === 'bank_transfer' && !receiptUrl) {
       return NextResponse.json(
@@ -39,17 +49,20 @@ export async function POST(request: Request) {
       ? `Bank Transfer${refSuffix}${receiptSuffix}`
       : (paymentMethod || 'card');
 
-    const targetOrderNumber = orderNumber || `ATG-${Date.now().toString().slice(-6)}`;
     const supabase = getSupabaseAdmin();
 
     // Check if order was already held via 20-min temporary reservation
-    const { data: existingReserved } = await supabase
-      .from('web_orders')
-      .select('id, order_status')
-      .eq('order_number', targetOrderNumber)
-      .maybeSingle();
+    const { data: existingReserved } = orderNumber
+      ? await supabase
+          .from('web_orders')
+          .select('id, order_status')
+          .eq('order_number', orderNumber)
+          .maybeSingle()
+      : { data: null };
 
     const isExistingReservation = existingReserved && existingReserved.order_status === 'reserved';
+    // Keep the number issued for the hold; otherwise issue the next one (ATG-1, ATG-2, …)
+    const targetOrderNumber: string = isExistingReservation ? orderNumber : await allocateOrderNumber(supabase);
 
     const orderData = {
       order_number: targetOrderNumber,

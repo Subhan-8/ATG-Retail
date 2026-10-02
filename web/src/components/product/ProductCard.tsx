@@ -10,13 +10,15 @@ import { WishlistButton } from '@/components/common/WishlistButton';
 import { RatingStars } from '@/components/common/RatingStars';
 import { useCartStore } from '@/store';
 import { formatPrice } from '@/lib/utils';
+import { useLiveProduct } from '@/lib/use-live-product';
 
 interface ProductCardProps {
   product: Product;
   priority?: boolean;
 }
 
-export function ProductCard({ product, priority = false }: ProductCardProps) {
+export function ProductCard({ product: initialProduct, priority = false }: ProductCardProps) {
+  const product = useLiveProduct(initialProduct);
   const { addItem } = useCartStore();
   const [quickSizeOpen, setQuickSizeOpen] = useState(false);
   const [addedAnimation, setAddedAnimation] = useState(false);
@@ -33,6 +35,9 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
     setAddedAnimation(true);
     setTimeout(() => setAddedAnimation(false), 1500);
   };
+
+  // Sold out since the page was rendered (in-store sale or online hold): drop it from listings live
+  if (isOutOfStock) return null;
 
   return (
     <div className="group relative bg-white rounded-2xl overflow-hidden border border-[#EBE6DE] hover:border-slate-300 hover:shadow-md transition-all duration-300 flex flex-col">

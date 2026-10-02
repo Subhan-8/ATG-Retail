@@ -27,10 +27,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useCartStore, FREE_SHIPPING_THRESHOLD } from '@/store';
+import { useCartStore, stockKey } from '@/store';
 import { formatPrice } from '@/lib/utils';
 import { CheckoutFormValues } from '@/types';
-import { STORE_BANK_CONFIG } from '@/lib/payment-config';
+import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '@/lib/store-settings';
+import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 
 const checkoutSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -49,13 +50,39 @@ const checkoutSchema = z.object({
 
 type Step = 'information' | 'delivery' | 'payment' | 'review';
 
+// Card payments go through Safepay hosted checkout (/api/payments/safepay/*) and are
+// switched on in lib/payment-config.ts. While off, card shows as "Coming soon".
+
 export default function CheckoutPage() {
   const router = useRouter();
-  const { items, getSubtotal, clearCart } = useCartStore();
+  const { items, getSubtotal, clearCart, setReservation } = useCartStore();
   const [currentStep, setCurrentStep] = useState<Step>('information');
   const [orderConfirmedId, setOrderConfirmedId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  // Dynamic store settings (delivery charges, bank account) — loaded from API
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  useEffect(() => {
+    fetch('/api/store-settings')
+      .then(r => r.json())
+      .then(d => setStoreSettings({ ...DEFAULT_STORE_SETTINGS, ...d }))
+      .catch(() => { /* keep defaults on error */ });
+  }, []);
+
+  // Derived delivery values from live settings
+  const FREE_SHIPPING_THRESHOLD = storeSettings.free_delivery_threshold;
+  const DELIVERY_CHARGE = storeSettings.delivery_charges;
+  const STORE_BANK_CONFIG = {
+    bankName: storeSettings.bank_name,
+    accountTitle: storeSettings.account_title,
+    accountNumber: storeSettings.account_number,
+    iban: storeSettings.iban,
+    raastId: storeSettings.raast_id,
+    branchName: storeSettings.branch_name,
+    whatsappNumber: storeSettings.whatsapp_number,
+    instructions: storeSettings.payment_instructions,
+  };
 
   // Bank Transfer Payment Receipt States
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -66,12 +93,43 @@ export default function CheckoutPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 20-Minute Temporary Stock Hold States
-  const [orderRefId] = useState<string>(() => `ATG-${Math.floor(100000 + Math.random() * 900000)}`);
+  // Issued by the server (ATG-1, ATG-2, …) when the hold or order is created; empty until then
+  const [orderRefId, setOrderRefId] = useState<string>('');
   const [reservationExpiresAt, setReservationExpiresAt] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(20 * 60);
   const [isReservationExpired, setIsReservationExpired] = useState<boolean>(false);
   const [isReservingStock, setIsReservingStock] = useState<boolean>(false);
   const [reservationError, setReservationError] = useState<string | null>(null);
+
+  // Card (Safepay) payment state
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [paymentReturnNotice, setPaymentReturnNotice] = useState<string | null>(null);
+
+  // Resume an unexpired hold after a reload instead of placing a second one on the same items
+  useEffect(() => {
+    // Back from Safepay without paying: the hold was released server-side
+    const paymentResult = new URLSearchParams(window.location.search).get('payment');
+    if (paymentResult === 'cancelled' || paymentResult === 'failed') {
+      setReservation(null);
+      setPaymentReturnNotice(
+        paymentResult === 'cancelled'
+          ? 'Card payment was cancelled. Your bag is still here — you can try again or choose Bank Transfer.'
+          : 'We could not confirm your card payment, so no order was placed. Please try again or choose Bank Transfer.'
+      );
+      window.history.replaceState(null, '', '/checkout');
+      return;
+    }
+
+    const saved = useCartStore.getState().reservation;
+    if (!saved) return;
+    if (saved.expiresAt > Date.now() && saved.orderNumber.startsWith('ATG-')) {
+      setOrderRefId(saved.orderNumber);
+      setReservationExpiresAt(saved.expiresAt);
+      setSecondsLeft(Math.max(0, Math.floor((saved.expiresAt - Date.now()) / 1000)));
+    } else {
+      setReservation(null);
+    }
+  }, [setReservation]);
 
   const handleReceiptFileChange = async (file: File) => {
     if (!file) return;
@@ -139,7 +197,7 @@ export default function CheckoutPage() {
       city: 'Lahore',
       postalCode: '54000',
       deliveryMethod: 'standard',
-      paymentMethod: 'card',
+      paymentMethod: CARD_PAYMENTS_ENABLED ? 'card' : 'bank_transfer',
       transactionRef: '',
       notes: '',
     },
@@ -154,23 +212,44 @@ export default function CheckoutPage() {
       ? 450
       : subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0
         ? 0
-        : 250;
+        : DELIVERY_CHARGE;
   const orderTotal = subtotal + shippingFee;
+
+  // Every state update here re-renders and re-creates this callback, which re-runs the
+  // effect that calls it. Without these guards one checkout fired dozens of reserve
+  // requests — each allocating a new order number and deducting stock again.
+  const reservationInFlight = useRef(false);
+  const failedReservationCart = useRef<string | null>(null);
 
   // Function to temporarily reserve items for 20 minutes in cloud and POS
   const triggerReservation = useCallback(async () => {
     if (reservationExpiresAt && !isReservationExpired) return;
     if (!items || items.length === 0) return;
+    if (reservationInFlight.current) return;
+    // Don't auto-retry a bag the server already refused (e.g. sold out); retry once it changes
+    const cartKey = items.map((i) => `${i.itemCode}x${i.quantity}`).join(',');
+    if (failedReservationCart.current === cartKey) return;
+    reservationInFlight.current = true;
 
     setIsReservingStock(true);
     setReservationError(null);
     try {
       const expiresAtIso = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+
+      // Register our own hold BEFORE the request: the Realtime stock drop it causes can
+      // arrive before the response, and must not be mistaken for someone else buying.
+      const quantities: Record<string, number> = {};
+      for (const item of items) {
+        const key = stockKey(item.itemCode);
+        if (key) quantities[key] = (quantities[key] || 0) + item.quantity;
+      }
+      setReservation({ orderNumber: orderRefId || 'pending-hold', expiresAt: new Date(expiresAtIso).getTime(), quantities });
+
       const res = await fetch('/api/orders/reserve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          orderNumber: orderRefId,
+          orderNumber: orderRefId || undefined,
           customerName: `${formValues.firstName || ''} ${formValues.lastName || ''}`.trim() || 'Online Customer',
           customerPhone: formValues.phone || '',
           customerEmail: formValues.email || null,
@@ -193,10 +272,14 @@ export default function CheckoutPage() {
       const data = await res.json();
       if (res.ok && data.success) {
         const expTime = new Date(data.expiresAt).getTime();
+        setOrderRefId(data.orderNumber);
+        setReservation({ orderNumber: data.orderNumber, expiresAt: expTime, quantities });
         setReservationExpiresAt(expTime);
         setSecondsLeft(Math.max(0, Math.floor((expTime - Date.now()) / 1000)));
         setIsReservationExpired(false);
       } else {
+        failedReservationCart.current = cartKey;
+        setReservation(null);
         setReservationError(data.error || 'Could not reserve stock. Some items may be sold out.');
       }
     } catch (err: any) {
@@ -205,9 +288,10 @@ export default function CheckoutPage() {
       setReservationExpiresAt(Date.now() + 20 * 60 * 1000);
       setSecondsLeft(20 * 60);
     } finally {
+      reservationInFlight.current = false;
       setIsReservingStock(false);
     }
-  }, [items, orderRefId, formValues, orderTotal, reservationExpiresAt, isReservationExpired]);
+  }, [items, orderRefId, formValues, orderTotal, reservationExpiresAt, isReservationExpired, setReservation]);
 
   // Live 20-minute countdown timer effect
   useEffect(() => {
@@ -219,17 +303,20 @@ export default function CheckoutPage() {
 
       if (remaining <= 0) {
         setIsReservationExpired(true);
+        setReservation(null);
         clearInterval(interval);
-        fetch('/api/orders/expire', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderNumber: orderRefId })
-        }).catch(() => {});
+        if (orderRefId) {
+          fetch('/api/orders/expire', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderNumber: orderRefId })
+          }).catch(() => {});
+        }
       }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [reservationExpiresAt, isReservationExpired, orderConfirmedId, orderRefId]);
+  }, [reservationExpiresAt, isReservationExpired, orderConfirmedId, orderRefId, setReservation]);
 
   // Automatically trigger stock hold when user navigates to Payment step with Bank Transfer selected
   useEffect(() => {
@@ -274,7 +361,69 @@ export default function CheckoutPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Card: hold stock + create a Safepay session server-side, then go to Safepay's hosted page
+  const startCardPayment = async (data: CheckoutFormValues) => {
+    setIsSubmitting(true);
+    setSubmitError(null);
+
+    // Register our own hold before the request so the Realtime stock drop it causes
+    // is not mistaken for someone else buying (see LiveStockSync)
+    const previousHold = useCartStore.getState().reservation;
+    const quantities: Record<string, number> = {};
+    for (const item of items) {
+      const key = stockKey(item.itemCode);
+      if (key) quantities[key] = (quantities[key] || 0) + item.quantity;
+    }
+    setReservation({ orderNumber: 'pending-card', expiresAt: Date.now() + 20 * 60 * 1000, quantities });
+
+    try {
+      const res = await fetch('/api/payments/safepay/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: `${data.firstName} ${data.lastName}`.trim(),
+          customerPhone: data.phone,
+          customerEmail: data.email || null,
+          shippingAddress: data.apartment ? `${data.address}, ${data.apartment}` : data.address,
+          city: data.city,
+          deliveryMethod: data.deliveryMethod,
+          clientTotal: orderTotal,
+          // A bank-transfer hold from earlier in this checkout would block our own stock check
+          releaseHoldOrderNumber: previousHold && previousHold.expiresAt > Date.now() && previousHold.orderNumber.startsWith('ATG-') ? previousHold.orderNumber : null,
+          items: items.map((item) => ({
+            id: item.productId,
+            name: item.name,
+            size: item.size,
+            variant: item.variantLabel || item.color || 'Standard',
+            item_code: item.itemCode || '',
+            price: item.price,
+            quantity: item.quantity,
+            image: item.image,
+          })),
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.url) {
+        setReservation(null);
+        setSubmitError(result.error || 'Could not start card payment. Please try again.');
+        setIsSubmitting(false);
+        return;
+      }
+      setReservation({ orderNumber: result.orderNumber, expiresAt: new Date(result.expiresAt).getTime(), quantities });
+      window.location.assign(result.url);
+    } catch {
+      setReservation(null);
+      setSubmitError('Network error — could not reach the payment service. Please try again.');
+      setIsSubmitting(false);
+    }
+  };
+
   const onFinalSubmit = async (data: CheckoutFormValues) => {
+    if (data.paymentMethod === 'card') {
+      await startCardPayment(data);
+      return;
+    }
+
     if (data.paymentMethod === 'bank_transfer' && !receiptUrl) {
       setReceiptError('Payment screenshot is required to place and confirm your order.');
       setCurrentStep('payment');
@@ -288,15 +437,14 @@ export default function CheckoutPage() {
     }
 
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
-      const orderId = orderRefId;
-
       // Post order directly to live Supabase database
       const response = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          orderNumber: orderId,
+          orderNumber: orderRefId || undefined,
           customerName: `${data.firstName} ${data.lastName}`,
           customerPhone: data.phone,
           customerEmail: data.email,
@@ -319,18 +467,16 @@ export default function CheckoutPage() {
         }),
       });
 
-      const result = await response.json();
-      if (result.order?.order_number) {
-        setOrderConfirmedId(result.order.order_number);
-      } else {
-        setOrderConfirmedId(orderId);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.order?.order_number) {
+        setSubmitError(result.error || 'Your order could not be placed. Please try again — you have not been charged.');
+        return;
       }
+      setOrderConfirmedId(result.order.order_number);
       clearCart();
     } catch (err) {
       console.error('Checkout error:', err);
-      const fallbackId = `ATG-${Math.floor(100000 + Math.random() * 900000)}`;
-      setOrderConfirmedId(fallbackId);
-      clearCart();
+      setSubmitError('Network error — your order was not placed. Please check your connection and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -608,6 +754,15 @@ export default function CheckoutPage() {
           {/* LEFT: Multi-Step Forms */}
           <div className="lg:col-span-7 bg-white p-5 sm:p-8 rounded-3xl border border-stone-200 shadow-xs">
             <form onSubmit={handleSubmit(onFinalSubmit)}>
+              {paymentReturnNotice && (
+                <div className="mb-5 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900">
+                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                  <span className="flex-1">{paymentReturnNotice}</span>
+                  <button type="button" onClick={() => setPaymentReturnNotice(null)} aria-label="Dismiss" className="text-amber-700 hover:text-amber-950">
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
               {/* STEP 1: INFORMATION */}
               {currentStep === 'information' && (
                 <div className="space-y-4">
@@ -846,12 +1001,37 @@ export default function CheckoutPage() {
                       3. Payment Method
                     </h2>
                     <p className="text-xs text-stone-500 mt-0.5">
-                      Select your preferred payment method. We accept Cards and Direct Bank Transfers.
+                      {CARD_PAYMENTS_ENABLED
+                        ? 'Select your preferred payment method. We accept Cards and Direct Bank Transfers.'
+                        : 'Pay securely by Direct Bank Transfer / Raast. Card payments are coming soon.'}
                     </p>
                   </div>
 
                   <div className="space-y-3 pt-2">
-                    {/* Credit / Debit Card */}
+                    {/* Credit / Debit Card (Safepay hosted checkout) */}
+                    {!CARD_PAYMENTS_ENABLED && (
+                      <div
+                        aria-disabled="true"
+                        className="block p-4 rounded-2xl border border-dashed border-stone-200 bg-stone-50/60 opacity-70 cursor-not-allowed select-none"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <input type="radio" disabled className="w-4 h-4 cursor-not-allowed" aria-label="Debit / Credit Card (coming soon)" />
+                            <div className="flex items-center gap-2">
+                              <CreditCard size={18} className="text-stone-400" />
+                              <div>
+                                <span className="text-xs font-semibold text-stone-500">Debit / Credit Card</span>
+                                <span className="block text-[10px] text-stone-400">Visa, Mastercard, UnionPay & PayPak</span>
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                            Coming soon
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {CARD_PAYMENTS_ENABLED && (
                     <label
                       className={`block p-4 rounded-2xl border cursor-pointer transition-all ${formValues.paymentMethod === 'card'
                         ? 'border-stone-900 bg-stone-50/60 shadow-xs ring-1 ring-stone-900/10'
@@ -884,59 +1064,19 @@ export default function CheckoutPage() {
                       </div>
 
                       {formValues.paymentMethod === 'card' && (
-                        <div className="mt-3.5 pl-7 space-y-2.5 pt-3 border-t border-stone-200/80">
-                          <div>
-                            <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                              Cardholder Name
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="e.g. Muhammad Ali"
-                              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                              Card Number
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={19}
-                              placeholder="4000 1234 5678 9010"
-                              className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
-                            />
-                          </div>
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div>
-                              <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                                Expiry Date
-                              </label>
-                              <input
-                                type="text"
-                                maxLength={5}
-                                placeholder="MM / YY"
-                                className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                                CVV / CVC
-                              </label>
-                              <input
-                                type="password"
-                                maxLength={4}
-                                placeholder="•••"
-                                className="w-full text-xs font-mono px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
-                              />
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[10px] text-stone-500 pt-1">
+                        <div className="mt-3.5 pl-7 space-y-2 pt-3 border-t border-stone-200/80 text-[11px] text-stone-600 leading-relaxed">
+                          <p>
+                            You&apos;ll enter your card details on <strong className="text-stone-900">Safepay&apos;s secure payment page</strong> after
+                            reviewing your order. Your items are held for 20 minutes while you pay.
+                          </p>
+                          <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
                             <Lock size={11} className="text-stone-400" />
-                            <span>Payments processed safely via PCI-DSS certified gateway.</span>
+                            <span>We never see or store your card number. 3D Secure verified by your bank.</span>
                           </div>
                         </div>
                       )}
                     </label>
+                    )}
 
                     {/* Direct Bank Transfer / Raast */}
                     <label
@@ -1398,9 +1538,17 @@ export default function CheckoutPage() {
                       disabled={isSubmitting}
                       className="py-4 px-8 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-all shadow-md disabled:opacity-50 cursor-pointer"
                     >
-                      {isSubmitting ? 'Securing Order...' : `Confirm & Place Order • ${formatPrice(orderTotal)}`}
+                      {formValues.paymentMethod === 'card'
+                        ? (isSubmitting ? 'Opening Secure Payment...' : `Pay ${formatPrice(orderTotal)} by Card`)
+                        : (isSubmitting ? 'Securing Order...' : `Confirm & Place Order • ${formatPrice(orderTotal)}`)}
                     </button>
                   </div>
+                  {submitError && (
+                    <p className="flex items-start gap-1.5 text-[11px] text-red-600 pt-2">
+                      <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                      {submitError}
+                    </p>
+                  )}
                 </div>
               )}
             </form>

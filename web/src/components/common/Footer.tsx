@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Truck, RotateCcw, HeartHandshake, Check } from 'lucide-react';
+import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 
 export function Footer() {
   const [subscribed, setSubscribed] = useState(false);
@@ -24,7 +25,7 @@ export function Footer() {
           </div>
           <div className="flex flex-col items-center text-center p-3">
             <ShieldCheck size={24} className="text-[#D9A036] mb-2.5" />
-            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">Card & Bank Transfer</h4>
+            <h4 className="text-xs uppercase tracking-wider font-semibold text-white">{CARD_PAYMENTS_ENABLED ? 'Card & Bank Transfer' : 'Bank Transfer'}</h4>
             <p className="text-[11px] text-slate-400 mt-1">100% secure direct payments</p>
           </div>
           <div className="flex flex-col items-center text-center p-3">

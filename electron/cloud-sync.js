@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const Store = require('electron-store');
 const nodemailer = require('nodemailer');
+const { generateOrderCode } = require('./order-code');
 
 // ── Shared Storage for Configuration ─────────────────────────────────────────
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -161,6 +162,10 @@ function parseRows(sqlResult) {
  * Calculates live stock quantity for item codes matching desktop app logic:
  * available = purchases - purchase_returns - sales + sales_returns + adjustments
  */
+// Active web checkout holds. expires_at is stored as a UTC ISO string, so it must be
+// compared with UTC now — datetime('now', 'localtime') would make every hold look expired in PKT.
+const ACTIVE_RESERVATION_WHERE = "status = 'active' AND datetime(expires_at) > datetime('now')";
+
 function getLiveStockMap(db) {
   const fetchAggregate = (query) => {
     try {
@@ -182,6 +187,7 @@ function getLiveStockMap(db) {
   const sReturns = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sales_return_items GROUP BY item_code`);
   const sales = fetchAggregate(`SELECT item_code, SUM(quantity) FROM sale_items GROUP BY item_code`);
   const adjustments = fetchAggregate(`SELECT item_code, SUM(adjustment_qty) FROM stock_adjustments GROUP BY item_code`);
+  const reserved = fetchAggregate(`SELECT item_code, SUM(quantity) FROM stock_reservations WHERE ${ACTIVE_RESERVATION_WHERE} GROUP BY item_code`);
 
   return {
     get(itemCode) {
@@ -192,7 +198,8 @@ function getLiveStockMap(db) {
       const sret = sReturns[code] || 0;
       const sld = sales[code] || 0;
       const adj = adjustments[code] || 0;
-      return pur - pret - sld + sret + adj;
+      const res = reserved[code] || 0;
+      return pur - pret - sld + sret + adj - res;
     }
   };
 }
@@ -509,6 +516,7 @@ async function syncStockInstant(db, { itemCodes = [], productIds = [] } = {}) {
     const sales = queryAggregate('sale_items', 'item_code', 'quantity');
     const sReturns = queryAggregate('sales_return_items', 'item_code', 'quantity');
     const adjustments = queryAggregate('stock_adjustments', 'item_code', 'adjustment_qty');
+    const reserved = queryAggregate('stock_reservations', 'item_code', 'quantity', `AND ${ACTIVE_RESERVATION_WHERE}`);
 
     // 4. Concurrently update product_variants in Supabase
     const nowIso = new Date().toISOString();
@@ -518,7 +526,8 @@ async function syncStockInstant(db, { itemCodes = [], productIds = [] } = {}) {
       const sld = sales[code] || 0;
       const sret = sReturns[code] || 0;
       const adj = adjustments[code] || 0;
-      const liveStock = Math.max(0, pur - pret - sld + sret + adj);
+      const res = reserved[code] || 0;
+      const liveStock = Math.max(0, pur - pret - sld + sret + adj - res);
 
       return supabase
         .from('product_variants')
@@ -850,7 +859,7 @@ async function checkExpiredReservations(db) {
     const expiredRes = db.exec(`
       SELECT DISTINCT web_order_number, customer_name, customer_email, expires_at
       FROM stock_reservations
-      WHERE status = 'active' AND datetime(expires_at) <= datetime('now', 'localtime')
+      WHERE status = 'active' AND datetime(expires_at) <= datetime('now')
     `);
 
     if (!expiredRes || expiredRes.length === 0 || expiredRes[0].values.length === 0) {
@@ -954,9 +963,17 @@ function processWebOrderToSale(db, order) {
 
   // 1. Prevent duplicate invoices
   try {
-    const checkStmt = db.prepare('SELECT id, invoice_no FROM sales WHERE web_order_number = ? OR notes LIKE ? LIMIT 1');
+    // Legacy sales only carry the order number inside notes ("Online Web Order #ATG-12 | …").
+    // LIKE alone would also match longer numbers (ATG-1 inside ATG-133158), so confirm the
+    // match ends at a non-digit before treating the order as already imported.
+    const exactInNotes = new RegExp(`#${order.order_number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9A-Za-z])`);
+    const checkStmt = db.prepare('SELECT web_order_number, notes FROM sales WHERE web_order_number = ? OR notes LIKE ?');
     checkStmt.bind([order.order_number, `%${order.order_number}%`]);
-    const exists = checkStmt.step();
+    let exists = false;
+    while (!exists && checkStmt.step()) {
+      const row = checkStmt.getAsObject();
+      exists = row.web_order_number === order.order_number || exactInNotes.test(row.notes || '');
+    }
     checkStmt.free();
     if (exists) {
       return null;
@@ -1058,6 +1075,22 @@ function processWebOrderToSale(db, order) {
 
   const idRes = db.exec('SELECT last_insert_rowid() as id');
   const saleId = idRes[0].values[0][0];
+
+  // Confirmation code: exact invoice no. + invoice date/time, digits scrambled with the shop secret.
+  // Saved on the sale; a failure here must never block importing the order.
+  let orderCode = null;
+  let invoiceDateTime = null;
+  try {
+    invoiceDateTime = db.exec(`SELECT created_at FROM sales WHERE id = ${parseInt(saleId, 10)}`)[0].values[0][0];
+    orderCode = generateOrderCode(db, invoiceNo, invoiceDateTime);
+    db.run('UPDATE sales SET order_code = ? WHERE id = ?', [orderCode, saleId]);
+    // Keep a copy on the cloud order too (needs supabase/migrations/order_confirmation_code.sql)
+    supabase.from('web_orders').update({ confirmation_code: orderCode }).eq('order_number', order.order_number)
+      .then((res) => { if (res && res.error) console.warn('[CLOUD-SYNC] Could not store confirmation code online:', res.error.message); })
+      .catch(() => {});
+  } catch (codeErr) {
+    console.error('[CLOUD-SYNC] Could not generate order confirmation code:', codeErr.message);
+  }
 
   // Ensure sale_items has photo_path column for storing item thumbnails
   const siCols = db.exec("PRAGMA table_info(sale_items);");
@@ -1172,6 +1205,11 @@ function processWebOrderToSale(db, order) {
   return {
     saleId,
     invoiceNo,
+    invoiceDateTime,
+    orderCode,
+    orderNumber: order.order_number,
+    customerEmail: (order.customer_email || '').trim(),
+    customerPhone,
     customerName,
     createdByName,
     paymentMethod: formattedPaymentMethod,

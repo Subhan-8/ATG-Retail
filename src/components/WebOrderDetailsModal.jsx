@@ -375,6 +375,15 @@ export default function WebOrderDetailsModal({ order, onClose }) {
                 </span>
               </div>
 
+              {order.order_code && (
+                <div className="web-order-detail-row">
+                  <span className="web-order-detail-label">Confirmation Code</span>
+                  <span className="web-order-detail-val">
+                    <strong style={{ fontFamily: 'Consolas, monospace', letterSpacing: '1px' }}>{order.order_code}</strong>
+                  </span>
+                </div>
+              )}
+
               {/* Payment Proof / Receipt Screenshot */}
               {meta.receiptUrl ? (
                 <div className="receipt-proof-preview">
