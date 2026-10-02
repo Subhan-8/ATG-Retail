@@ -1,8 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Drawer } from '@/components/ui/Drawer';
 import { Check } from 'lucide-react';
+import { Drawer } from '@/components/ui/Drawer';
 import { SortOption } from '@/types';
 
 interface SortDrawerProps {
@@ -12,44 +12,36 @@ interface SortDrawerProps {
   onSortChange: (sort: SortOption) => void;
 }
 
-export function SortDrawer({ isOpen, onClose, currentSort, onSortChange }: SortDrawerProps) {
-  const options: { label: string; value: SortOption }[] = [
-    { label: 'Featured Curations', value: 'featured' },
-    { label: 'Newest Arrivals', value: 'newest' },
-    { label: 'Price: Low to High', value: 'price-asc' },
-    { label: 'Price: High to Low', value: 'price-desc' },
-    { label: 'Best Selling Pieces', value: 'best-selling' },
-    { label: 'Highest Rated', value: 'rating' },
-  ];
+// Only sorts backed by real data (no ratings or sales counts exist yet)
+export const SORT_OPTIONS: { label: string; value: SortOption }[] = [
+  { label: 'Newest', value: 'newest' },
+  { label: 'Price: low to high', value: 'price-asc' },
+  { label: 'Price: high to low', value: 'price-desc' },
+];
 
+export function SortDrawer({ isOpen, onClose, currentSort, onSortChange }: SortDrawerProps) {
   return (
-    <Drawer
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Sort Pieces"
-      position="bottom"
-      className="max-w-md mx-auto"
-    >
-      <div className="p-4 space-y-1">
-        {options.map((opt) => {
+    <Drawer isOpen={isOpen} onClose={onClose} title="Sort by" position="bottom" className="max-w-md mx-auto">
+      <ul className="py-2">
+        {SORT_OPTIONS.map((opt) => {
           const selected = currentSort === opt.value;
           return (
-            <button
-              key={opt.value}
-              onClick={() => {
-                onSortChange(opt.value);
-                onClose();
-              }}
-              className={`w-full py-3.5 px-4 rounded-xl flex items-center justify-between text-sm transition-colors cursor-pointer ${
-                selected ? 'bg-[#FAF8F5] text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <span>{opt.label}</span>
-              {selected && <Check size={18} className="text-slate-900" />}
-            </button>
+            <li key={opt.value}>
+              <button
+                onClick={() => {
+                  onSortChange(opt.value);
+                  onClose();
+                }}
+                aria-pressed={selected}
+                className={`w-full h-14 px-5 flex items-center justify-between text-[15px] ${selected ? 'font-semibold' : 'text-ink-soft'}`}
+              >
+                {opt.label}
+                {selected && <Check size={18} />}
+              </button>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </Drawer>
   );
 }

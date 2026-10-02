@@ -32,6 +32,9 @@ import { formatPrice } from '@/lib/utils';
 import { CheckoutFormValues } from '@/types';
 import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '@/lib/store-settings';
 import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
+import { useHydrated } from '@/lib/use-hydrated';
+import { cartItemOptionText } from '@/lib/cart-display';
+import { whatsappDigits } from '@/lib/use-store-settings';
 
 const checkoutSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -56,6 +59,7 @@ type Step = 'information' | 'delivery' | 'payment' | 'review';
 export default function CheckoutPage() {
   const router = useRouter();
   const { items, getSubtotal, clearCart, setReservation } = useCartStore();
+  const hydrated = useHydrated();
   const [currentStep, setCurrentStep] = useState<Step>('information');
   const [orderConfirmedId, setOrderConfirmedId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -63,11 +67,13 @@ export default function CheckoutPage() {
 
   // Dynamic store settings (delivery charges, bank account) — loaded from API
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [storeSettingsLoaded, setStoreSettingsLoaded] = useState(false);
   useEffect(() => {
     fetch('/api/store-settings')
       .then(r => r.json())
       .then(d => setStoreSettings({ ...DEFAULT_STORE_SETTINGS, ...d }))
-      .catch(() => { /* keep defaults on error */ });
+      .catch(() => { /* keep defaults on error */ })
+      .finally(() => setStoreSettingsLoaded(true));
   }, []);
 
   // Derived delivery values from live settings
@@ -83,6 +89,10 @@ export default function CheckoutPage() {
     whatsappNumber: storeSettings.whatsapp_number,
     instructions: storeSettings.payment_instructions,
   };
+  // Bank details come only from the desktop app's Store Settings. Until they are saved there,
+  // bank transfer is unavailable rather than showing an account that isn't the shop's.
+  const hasBankDetails = Boolean(STORE_BANK_CONFIG.accountNumber || STORE_BANK_CONFIG.iban || STORE_BANK_CONFIG.raastId);
+  const bankTransferUnavailable = storeSettingsLoaded && !hasBankDetails;
 
   // Bank Transfer Payment Receipt States
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -320,10 +330,10 @@ export default function CheckoutPage() {
 
   // Automatically trigger stock hold when user navigates to Payment step with Bank Transfer selected
   useEffect(() => {
-    if ((currentStep === 'payment' || currentStep === 'review') && formValues.paymentMethod === 'bank_transfer') {
+    if ((currentStep === 'payment' || currentStep === 'review') && formValues.paymentMethod === 'bank_transfer' && hasBankDetails) {
       triggerReservation();
     }
-  }, [currentStep, formValues.paymentMethod, triggerReservation]);
+  }, [currentStep, formValues.paymentMethod, triggerReservation, hasBankDetails]);
 
   // Step navigation validations
   const handleNextFromInformation = async () => {
@@ -347,6 +357,10 @@ export default function CheckoutPage() {
     if (!isValid) return;
 
     if (formValues.paymentMethod === 'bank_transfer') {
+      if (!hasBankDetails) {
+        setReceiptError('Bank transfer is not available yet. Please contact the store to place your order.');
+        return;
+      }
       if (!receiptUrl && !receiptFile) {
         setReceiptError('Payment screenshot is required for Bank Transfer. Please attach your payment receipt to continue.');
         return;
@@ -483,26 +497,30 @@ export default function CheckoutPage() {
   };
 
   // If order is completed
+  // The bag is restored from localStorage in the browser; render nothing until then
+  if (!hydrated) return <div className="min-h-[60vh]" aria-busy="true" />;
+
   if (orderConfirmedId) {
     const isBank = formValues.paymentMethod === 'bank_transfer';
     const whatsappMsg = `Assalam o Alaikum! I placed Order #${orderConfirmedId} for ${formatPrice(orderTotal)} at ATG Kids.%0A%0APayment Method: Direct Bank Transfer%0AName: ${formValues.firstName} ${formValues.lastName}%0APhone: ${formValues.phone}%0ACity: ${formValues.city}%0A${formValues.transactionRef ? `Transaction Ref / UTR: ${formValues.transactionRef}%0A` : ''}%0APlease find my payment transfer screenshot attached for Order #${orderConfirmedId} to confirm my order.`;
-    const whatsappUrl = `https://wa.me/${STORE_BANK_CONFIG.whatsappNumber}?text=${whatsappMsg}`;
+    const whatsappNumber = whatsappDigits(STORE_BANK_CONFIG.whatsappNumber);
+    const whatsappUrl = whatsappNumber ? `https://wa.me/${whatsappNumber}?text=${whatsappMsg}` : '';
 
     return (
-      <div className="bg-[#FAF8F5] min-h-screen py-12 px-4 sm:px-6">
-        <div className="max-w-xl mx-auto bg-white rounded-3xl border border-stone-200 p-6 sm:p-10 shadow-sm text-center">
+      <div className="bg-surface min-h-screen py-12 px-4 sm:px-6">
+        <div className="max-w-xl mx-auto bg-white rounded-2xl border border-neutral-200 p-6 sm:p-10 shadow-sm text-center">
           <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
             <CheckCircle2 size={36} />
           </div>
           <span className="text-[11px] font-semibold tracking-widest text-emerald-700 uppercase bg-emerald-50 px-3 py-1 rounded-full">
             Order Confirmed
           </span>
-          <h1 className="text-2xl sm:text-3xl font-serif text-stone-900 mt-3 font-semibold">
+          <h1 className="text-2xl sm:text-3xl text-neutral-900 mt-3 font-semibold">
             Thank you for trusting ATG
           </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mt-2 max-w-sm mx-auto leading-relaxed">
+          <p className="text-xs sm:text-sm text-neutral-500 mt-2 max-w-sm mx-auto leading-relaxed">
             Your order has been registered with Al-Touheed Garments under reference{' '}
-            <strong className="text-stone-900 font-mono font-bold">{orderConfirmedId}</strong>.
+            <strong className="text-neutral-900 font-mono font-bold">{orderConfirmedId}</strong>.
           </p>
 
           {isBank && (
@@ -519,21 +537,21 @@ export default function CheckoutPage() {
 
               <div className="mt-3 bg-white p-3 rounded-xl border border-amber-200/80 text-xs space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-stone-500 text-[11px]">Bank:</span>
-                  <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.bankName}</span>
+                  <span className="text-neutral-500 text-[11px]">Bank:</span>
+                  <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-stone-500 text-[11px]">Account Title:</span>
-                  <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                  <span className="text-neutral-500 text-[11px]">Account Title:</span>
+                  <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.accountTitle}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-stone-500 text-[11px]">Account #:</span>
-                  <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                  <span className="text-neutral-500 text-[11px]">Account #:</span>
+                  <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
                     <span>{STORE_BANK_CONFIG.accountNumber}</span>
                     <button
                       type="button"
                       onClick={() => copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'confirm_acc')}
-                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      className="p-1 text-neutral-400 hover:text-neutral-700 rounded transition-colors"
                       title="Copy Account Number"
                     >
                       {copiedField === 'confirm_acc' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
@@ -541,13 +559,13 @@ export default function CheckoutPage() {
                   </div>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-stone-500 text-[11px]">IBAN:</span>
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-stone-900">
+                  <span className="text-neutral-500 text-[11px]">IBAN:</span>
+                  <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-neutral-900">
                     <span>{STORE_BANK_CONFIG.iban}</span>
                     <button
                       type="button"
                       onClick={() => copyToClipboard(STORE_BANK_CONFIG.iban, 'confirm_iban')}
-                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      className="p-1 text-neutral-400 hover:text-neutral-700 rounded transition-colors"
                       title="Copy IBAN"
                     >
                       {copiedField === 'confirm_iban' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
@@ -555,13 +573,13 @@ export default function CheckoutPage() {
                   </div>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-stone-500 text-[11px]">Raast ID:</span>
-                  <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                  <span className="text-neutral-500 text-[11px]">Raast ID:</span>
+                  <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
                     <span>{STORE_BANK_CONFIG.raastId}</span>
                     <button
                       type="button"
                       onClick={() => copyToClipboard(STORE_BANK_CONFIG.raastId, 'confirm_raast')}
-                      className="p-1 text-stone-400 hover:text-stone-700 rounded transition-colors"
+                      className="p-1 text-neutral-400 hover:text-neutral-700 rounded transition-colors"
                       title="Copy Raast ID"
                     >
                       {copiedField === 'confirm_raast' ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
@@ -595,11 +613,12 @@ export default function CheckoutPage() {
                   <AlertCircle size={16} className="text-amber-800 shrink-0 mt-0.5" />
                   <div className="text-[11px] leading-relaxed">
                     <span className="font-bold text-amber-950 block mb-0.5">Payment Verification:</span>
-                    Please ensure your payment screenshot is shared with your Order ID (<span className="font-mono font-bold text-stone-900">#{orderConfirmedId}</span>) to confirm your order.
+                    Please ensure your payment screenshot is shared with your Order ID (<span className="font-mono font-bold text-neutral-900">#{orderConfirmedId}</span>) to confirm your order.
                   </div>
                 </div>
               )}
 
+              {whatsappUrl && (
               <a
                 href={whatsappUrl}
                 target="_blank"
@@ -609,25 +628,26 @@ export default function CheckoutPage() {
                 <MessageCircle size={15} />
                 <span>Chat or Confirm via WhatsApp</span>
               </a>
+              )}
             </div>
           )}
 
-          <div className="mt-6 p-4 rounded-2xl bg-stone-50 border border-stone-200 text-left text-xs space-y-2">
+          <div className="mt-6 p-4 rounded-2xl bg-neutral-50 border border-neutral-200 text-left text-xs space-y-2">
             <div className="flex justify-between">
-              <span className="text-stone-500">Recipient:</span>
-              <span className="font-semibold text-stone-900">
+              <span className="text-neutral-500">Recipient:</span>
+              <span className="font-semibold text-neutral-900">
                 {formValues.firstName} {formValues.lastName}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-stone-500">Destination:</span>
-              <span className="font-semibold text-stone-900">
+              <span className="text-neutral-500">Destination:</span>
+              <span className="font-semibold text-neutral-900">
                 {formValues.city}, Pakistan
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-stone-500">Payment:</span>
-              <span className="font-semibold text-stone-900 uppercase">
+              <span className="text-neutral-500">Payment:</span>
+              <span className="font-semibold text-neutral-900 uppercase">
                 {formValues.paymentMethod === 'card'
                   ? 'Debit / Credit Card (Paid)'
                   : 'Direct Bank Transfer (Verification Pending)'}
@@ -635,26 +655,26 @@ export default function CheckoutPage() {
             </div>
             {formValues.transactionRef && (
               <div className="flex justify-between">
-                <span className="text-stone-500">Transaction Ref / UTR:</span>
-                <span className="font-mono text-stone-900 font-semibold">{formValues.transactionRef}</span>
+                <span className="text-neutral-500">Transaction Ref / UTR:</span>
+                <span className="font-mono text-neutral-900 font-semibold">{formValues.transactionRef}</span>
               </div>
             )}
-            <div className="flex justify-between pt-2 border-t border-stone-200 font-bold text-sm">
-              <span className="text-stone-900">Total Payable:</span>
-              <span className="text-stone-900">{formatPrice(orderTotal)}</span>
+            <div className="flex justify-between pt-2 border-t border-neutral-200 font-bold text-sm">
+              <span className="text-neutral-900">Total Payable:</span>
+              <span className="text-neutral-900">{formatPrice(orderTotal)}</span>
             </div>
           </div>
 
           <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
             <Link
               href="/shop"
-              className="px-6 py-3 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-colors"
+              className="px-6 py-3 rounded-lg bg-ink text-white text-[14px] font-semibold hover:bg-neutral-800 transition-colors"
             >
               Continue Exploring
             </Link>
             <Link
               href="/"
-              className="px-6 py-3 rounded-xl bg-stone-100 text-stone-700 text-xs font-semibold uppercase tracking-wider hover:bg-stone-200 transition-colors"
+              className="px-6 py-3 rounded-xl bg-neutral-100 text-neutral-700 text-[14px] font-semibold hover:bg-neutral-200 transition-colors"
             >
               Return to Homepage
             </Link>
@@ -667,16 +687,16 @@ export default function CheckoutPage() {
   // If cart is empty and no confirmed order
   if (items.length === 0) {
     return (
-      <div className="bg-[#FAF8F5] min-h-screen py-16 px-4 text-center">
-        <div className="max-w-md mx-auto bg-white p-8 rounded-3xl border border-stone-200 shadow-xs">
-          <ShoppingBag size={32} className="mx-auto text-stone-400 mb-3" />
-          <h2 className="text-xl font-serif text-stone-900 font-medium">Your bag is empty</h2>
-          <p className="text-xs text-stone-500 mt-1 mb-5">
+      <div className="bg-surface min-h-screen py-16 px-4 text-center">
+        <div className="max-w-md mx-auto bg-white p-8 rounded-2xl border border-neutral-200 shadow-xs">
+          <ShoppingBag size={32} className="mx-auto text-neutral-400 mb-3" />
+          <h2 className="text-xl text-neutral-900 font-medium">Your bag is empty</h2>
+          <p className="text-xs text-neutral-500 mt-1 mb-5">
             Add items to your shopping bag before proceeding to checkout.
           </p>
           <Link
             href="/shop"
-            className="inline-flex px-6 py-3 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider"
+            className="inline-flex px-6 py-3 rounded-lg bg-ink text-white text-[14px] font-semibold"
           >
             Explore Collections
           </Link>
@@ -693,18 +713,18 @@ export default function CheckoutPage() {
   ];
 
   return (
-    <div className="bg-[#FAF8F5] min-h-screen py-6 sm:py-10 pb-28 md:pb-16">
+    <div className="bg-surface min-h-screen py-6 sm:py-10 pb-28 md:pb-16">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         {/* Header & Steps Progress */}
         <div className="mb-8">
-          <div className="flex items-center justify-between pb-4 border-b border-stone-200">
-            <Link href="/cart" className="flex items-center gap-1.5 text-xs text-stone-500 hover:text-stone-900">
+          <div className="flex items-center justify-between pb-4 border-b border-neutral-200">
+            <Link href="/cart" className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-900">
               <ArrowLeft size={14} />
               <span>Back to Bag</span>
             </Link>
-            <div className="flex items-center gap-1.5 text-xs text-stone-500">
+            <div className="flex items-center gap-1.5 text-xs text-neutral-500">
               <Lock size={13} className="text-emerald-600" />
-              <span>256-bit Encrypted Checkout</span>
+              <span>Secure checkout</span>
             </div>
           </div>
 
@@ -722,16 +742,16 @@ export default function CheckoutPage() {
                   <div className="flex flex-col items-center gap-1">
                     <div
                       className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${isActive
-                        ? 'bg-stone-900 text-white ring-4 ring-stone-200'
+                        ? 'bg-neutral-900 text-white ring-4 ring-neutral-200'
                         : isPassed
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-stone-200 text-stone-500'
+                          : 'bg-neutral-200 text-neutral-500'
                         }`}
                     >
                       {isPassed ? '✓' : st.number}
                     </div>
                     <span
-                      className={`text-[11px] font-medium ${isActive ? 'text-stone-900 font-bold' : 'text-stone-500'
+                      className={`text-[11px] font-medium ${isActive ? 'text-neutral-900 font-bold' : 'text-neutral-500'
                         }`}
                     >
                       {st.label}
@@ -739,7 +759,7 @@ export default function CheckoutPage() {
                   </div>
                   {idx < stepsList.length - 1 && (
                     <div
-                      className={`flex-1 h-0.5 mx-2 ${isPassed ? 'bg-emerald-600' : 'bg-stone-200'
+                      className={`flex-1 h-0.5 mx-2 ${isPassed ? 'bg-emerald-600' : 'bg-neutral-200'
                         }`}
                     />
                   )}
@@ -752,7 +772,7 @@ export default function CheckoutPage() {
         {/* Main Content Layout */}
         <div className="lg:grid lg:grid-cols-12 lg:gap-10 items-start">
           {/* LEFT: Multi-Step Forms */}
-          <div className="lg:col-span-7 bg-white p-5 sm:p-8 rounded-3xl border border-stone-200 shadow-xs">
+          <div className="lg:col-span-7 bg-white p-5 sm:p-8 rounded-2xl border border-neutral-200 shadow-xs">
             <form onSubmit={handleSubmit(onFinalSubmit)}>
               {paymentReturnNotice && (
                 <div className="mb-5 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900">
@@ -767,24 +787,24 @@ export default function CheckoutPage() {
               {currentStep === 'information' && (
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                    <h2 className="text-lg text-neutral-900 font-semibold">
                       1. Contact Information
                     </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
-                      We will send your order tracking updates via SMS & email.
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      We'll send your order confirmation by email and WhatsApp.
                     </p>
                   </div>
 
                   <div className="space-y-3 pt-2">
                     <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
                         Email Address *
                       </label>
                       <input
                         {...register('email')}
                         type="email"
                         placeholder="parent@example.com"
-                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                       />
                       {errors.email && (
                         <p className="text-[11px] text-rose-600 mt-1">{errors.email.message}</p>
@@ -792,14 +812,14 @@ export default function CheckoutPage() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
                         Mobile Phone Number *
                       </label>
                       <input
                         {...register('phone')}
                         type="tel"
                         placeholder="0300 1234567"
-                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                       />
                       {errors.phone && (
                         <p className="text-[11px] text-rose-600 mt-1">{errors.phone.message}</p>
@@ -808,14 +828,14 @@ export default function CheckoutPage() {
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        <label className="block text-xs font-semibold text-neutral-700 mb-1">
                           First Name *
                         </label>
                         <input
                           {...register('firstName')}
                           type="text"
                           placeholder="Fatima"
-                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                         />
                         {errors.firstName && (
                           <p className="text-[11px] text-rose-600 mt-1">{errors.firstName.message}</p>
@@ -823,14 +843,14 @@ export default function CheckoutPage() {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        <label className="block text-xs font-semibold text-neutral-700 mb-1">
                           Last Name *
                         </label>
                         <input
                           {...register('lastName')}
                           type="text"
                           placeholder="Khan"
-                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                         />
                         {errors.lastName && (
                           <p className="text-[11px] text-rose-600 mt-1">{errors.lastName.message}</p>
@@ -839,11 +859,11 @@ export default function CheckoutPage() {
                     </div>
                   </div>
 
-                  <div className="pt-5 border-t border-stone-100 flex justify-end">
+                  <div className="pt-5 border-t border-neutral-100 flex justify-end">
                     <button
                       type="button"
                       onClick={handleNextFromInformation}
-                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                      className="py-3.5 px-6 rounded-lg bg-ink text-white text-[14px] font-semibold flex items-center gap-2 hover:bg-neutral-800 transition-colors cursor-pointer"
                     >
                       <span>Continue to Delivery</span>
                       <ArrowRight size={15} />
@@ -856,24 +876,24 @@ export default function CheckoutPage() {
               {currentStep === 'delivery' && (
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                    <h2 className="text-lg text-neutral-900 font-semibold">
                       2. Delivery Address
                     </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 mt-0.5">
                       Where should we deliver your parcel?
                     </p>
                   </div>
 
                   <div className="space-y-3 pt-2">
                     <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
                         Street Address *
                       </label>
                       <input
                         {...register('address')}
                         type="text"
                         placeholder="House / Apartment #, Street, Area"
-                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                        className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                       />
                       {errors.address && (
                         <p className="text-[11px] text-rose-600 mt-1">{errors.address.message}</p>
@@ -882,12 +902,12 @@ export default function CheckoutPage() {
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        <label className="block text-xs font-semibold text-neutral-700 mb-1">
                           City *
                         </label>
                         <select
                           {...register('city')}
-                          className="w-full text-xs px-3 py-3 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                          className="w-full text-xs px-3 py-3 rounded-xl border border-neutral-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                         >
                           <option value="Lahore">Lahore</option>
                           <option value="Karachi">Karachi</option>
@@ -904,28 +924,28 @@ export default function CheckoutPage() {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                        <label className="block text-xs font-semibold text-neutral-700 mb-1">
                           Postal / Zip Code *
                         </label>
                         <input
                           {...register('postalCode')}
                           type="text"
                           placeholder="54000"
-                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                          className="w-full text-xs px-3.5 py-3 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                         />
                       </div>
                     </div>
 
                     {/* Delivery Method Choice */}
                     <div className="pt-2">
-                      <label className="block text-xs font-semibold text-stone-700 mb-2">
+                      <label className="block text-xs font-semibold text-neutral-700 mb-2">
                         Delivery Method
                       </label>
                       <div className="space-y-2">
                         <label
                           className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'standard'
-                            ? 'border-stone-900 bg-stone-50/70 font-semibold'
-                            : 'border-stone-200 hover:border-stone-300'
+                            ? 'border-neutral-900 bg-neutral-50/70 font-semibold'
+                            : 'border-neutral-200 hover:border-neutral-300'
                             }`}
                         >
                           <div className="flex items-center gap-3">
@@ -933,26 +953,26 @@ export default function CheckoutPage() {
                               type="radio"
                               value="standard"
                               {...register('deliveryMethod')}
-                              className="accent-stone-900 w-4 h-4"
+                              className="accent-neutral-900 w-4 h-4"
                             />
                             <div>
-                              <p className="text-xs text-stone-900 font-medium">Standard Delivery (2–4 Days)</p>
-                              <p className="text-[11px] text-stone-500">
+                              <p className="text-xs text-neutral-900 font-medium">Standard Delivery (2–4 Days)</p>
+                              <p className="text-[11px] text-neutral-500">
                                 {subtotal >= FREE_SHIPPING_THRESHOLD
                                   ? 'Free Delivery unlocked (Orders over Rs. 3,000)'
                                   : 'TCS / Trax Courier (Free on orders over Rs. 3,000)'}
                               </p>
                             </div>
                           </div>
-                          <span className="text-xs text-stone-900">
+                          <span className="text-xs text-neutral-900">
                             {subtotal >= FREE_SHIPPING_THRESHOLD ? 'FREE' : 'Rs. 250'}
                           </span>
                         </label>
 
                         <label
                           className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'express'
-                            ? 'border-stone-900 bg-stone-50/70 font-semibold'
-                            : 'border-stone-200 hover:border-stone-300'
+                            ? 'border-neutral-900 bg-neutral-50/70 font-semibold'
+                            : 'border-neutral-200 hover:border-neutral-300'
                             }`}
                         >
                           <div className="flex items-center gap-3">
@@ -960,31 +980,31 @@ export default function CheckoutPage() {
                               type="radio"
                               value="express"
                               {...register('deliveryMethod')}
-                              className="accent-stone-900 w-4 h-4"
+                              className="accent-neutral-900 w-4 h-4"
                             />
                             <div>
-                              <p className="text-xs text-stone-900">Next-Day Priority Express</p>
-                              <p className="text-[11px] text-stone-500">Available in major metro hubs</p>
+                              <p className="text-xs text-neutral-900">Next-Day Priority Express</p>
+                              <p className="text-[11px] text-neutral-500">Available in major metro hubs</p>
                             </div>
                           </div>
-                          <span className="text-xs text-stone-900">Rs. 450</span>
+                          <span className="text-xs text-neutral-900">Rs. 450</span>
                         </label>
                       </div>
                     </div>
                   </div>
 
-                  <div className="pt-5 border-t border-stone-100 flex items-center justify-between">
+                  <div className="pt-5 border-t border-neutral-100 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => setCurrentStep('information')}
-                      className="text-xs text-stone-500 hover:text-stone-900"
+                      className="text-xs text-neutral-500 hover:text-neutral-900"
                     >
                       ← Back to Info
                     </button>
                     <button
                       type="button"
                       onClick={handleNextFromDelivery}
-                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                      className="py-3.5 px-6 rounded-lg bg-ink text-white text-[14px] font-semibold flex items-center gap-2 hover:bg-neutral-800 transition-colors cursor-pointer"
                     >
                       <span>Continue to Payment</span>
                       <ArrowRight size={15} />
@@ -997,10 +1017,10 @@ export default function CheckoutPage() {
               {currentStep === 'payment' && (
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                    <h2 className="text-lg text-neutral-900 font-semibold">
                       3. Payment Method
                     </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 mt-0.5">
                       {CARD_PAYMENTS_ENABLED
                         ? 'Select your preferred payment method. We accept Cards and Direct Bank Transfers.'
                         : 'Pay securely by Direct Bank Transfer / Raast. Card payments are coming soon.'}
@@ -1012,20 +1032,20 @@ export default function CheckoutPage() {
                     {!CARD_PAYMENTS_ENABLED && (
                       <div
                         aria-disabled="true"
-                        className="block p-4 rounded-2xl border border-dashed border-stone-200 bg-stone-50/60 opacity-70 cursor-not-allowed select-none"
+                        className="block p-4 rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/60 opacity-70 cursor-not-allowed select-none"
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
                             <input type="radio" disabled className="w-4 h-4 cursor-not-allowed" aria-label="Debit / Credit Card (coming soon)" />
                             <div className="flex items-center gap-2">
-                              <CreditCard size={18} className="text-stone-400" />
+                              <CreditCard size={18} className="text-neutral-400" />
                               <div>
-                                <span className="text-xs font-semibold text-stone-500">Debit / Credit Card</span>
-                                <span className="block text-[10px] text-stone-400">Visa, Mastercard, UnionPay & PayPak</span>
+                                <span className="text-xs font-semibold text-neutral-500">Debit / Credit Card</span>
+                                <span className="block text-[10px] text-neutral-400">Visa, Mastercard, UnionPay & PayPak</span>
                               </div>
                             </div>
                           </div>
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                          <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wide text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
                             Coming soon
                           </span>
                         </div>
@@ -1034,8 +1054,8 @@ export default function CheckoutPage() {
                     {CARD_PAYMENTS_ENABLED && (
                     <label
                       className={`block p-4 rounded-2xl border cursor-pointer transition-all ${formValues.paymentMethod === 'card'
-                        ? 'border-stone-900 bg-stone-50/60 shadow-xs ring-1 ring-stone-900/10'
-                        : 'border-stone-200 hover:border-stone-300'
+                        ? 'border-neutral-900 bg-neutral-50/60 shadow-xs ring-1 ring-neutral-900/10'
+                        : 'border-neutral-200 hover:border-neutral-300'
                         }`}
                     >
                       <div className="flex items-center justify-between">
@@ -1044,33 +1064,33 @@ export default function CheckoutPage() {
                             type="radio"
                             value="card"
                             {...register('paymentMethod')}
-                            className="accent-stone-900 w-4 h-4 cursor-pointer"
+                            className="accent-neutral-900 w-4 h-4 cursor-pointer"
                           />
                           <div className="flex items-center gap-2">
-                            <CreditCard size={18} className="text-stone-700" />
+                            <CreditCard size={18} className="text-neutral-700" />
                             <div>
-                              <span className="text-xs font-semibold text-stone-900">
+                              <span className="text-xs font-semibold text-neutral-900">
                                 Debit / Credit Card
                               </span>
-                              <span className="block text-[10px] text-stone-500">
+                              <span className="block text-[10px] text-neutral-500">
                                 Visa, Mastercard, UnionPay & PayPak
                               </span>
                             </div>
                           </div>
                         </div>
-                        <span className="text-[10px] font-medium text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <span className="text-[10px] font-medium text-neutral-500 bg-neutral-100 px-2 py-0.5 rounded-md flex items-center gap-1">
                           <Lock size={10} /> 3D Secure
                         </span>
                       </div>
 
                       {formValues.paymentMethod === 'card' && (
-                        <div className="mt-3.5 pl-7 space-y-2 pt-3 border-t border-stone-200/80 text-[11px] text-stone-600 leading-relaxed">
+                        <div className="mt-3.5 pl-7 space-y-2 pt-3 border-t border-neutral-200/80 text-[11px] text-neutral-600 leading-relaxed">
                           <p>
-                            You&apos;ll enter your card details on <strong className="text-stone-900">Safepay&apos;s secure payment page</strong> after
+                            You&apos;ll enter your card details on <strong className="text-neutral-900">Safepay&apos;s secure payment page</strong> after
                             reviewing your order. Your items are held for 20 minutes while you pay.
                           </p>
-                          <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
-                            <Lock size={11} className="text-stone-400" />
+                          <div className="flex items-center gap-1.5 text-[10px] text-neutral-500">
+                            <Lock size={11} className="text-neutral-400" />
                             <span>We never see or store your card number. 3D Secure verified by your bank.</span>
                           </div>
                         </div>
@@ -1081,8 +1101,8 @@ export default function CheckoutPage() {
                     {/* Direct Bank Transfer / Raast */}
                     <label
                       className={`block p-4 rounded-2xl border cursor-pointer transition-all ${formValues.paymentMethod === 'bank_transfer'
-                        ? 'border-stone-900 bg-stone-50/60 shadow-xs ring-1 ring-stone-900/10'
-                        : 'border-stone-200 hover:border-stone-300'
+                        ? 'border-neutral-900 bg-neutral-50/60 shadow-xs ring-1 ring-neutral-900/10'
+                        : 'border-neutral-200 hover:border-neutral-300'
                         }`}
                     >
                       <div className="flex items-center justify-between">
@@ -1091,40 +1111,48 @@ export default function CheckoutPage() {
                             type="radio"
                             value="bank_transfer"
                             {...register('paymentMethod')}
-                            className="accent-stone-900 w-4 h-4 cursor-pointer"
+                            className="accent-neutral-900 w-4 h-4 cursor-pointer"
                           />
                           <div className="flex items-center gap-2">
-                            <Building2 size={18} className="text-stone-700" />
+                            <Building2 size={18} className="text-neutral-700" />
                             <div>
-                              <span className="text-xs font-semibold text-stone-900">
+                              <span className="text-xs font-semibold text-neutral-900">
                                 Direct Bank Transfer / Raast (IBFT)
                               </span>
-                              <span className="block text-[10px] text-stone-500">
+                              <span className="block text-[10px] text-neutral-500">
                                 Transfer from any Pakistani bank app or Raast
                               </span>
                             </div>
                           </div>
                         </div>
-                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
+                        <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
                           Zero Fee
                         </span>
                       </div>
 
-                      {formValues.paymentMethod === 'bank_transfer' && (
-                        <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-stone-200/80">
+                      {formValues.paymentMethod === 'bank_transfer' && bankTransferUnavailable && (
+                        <div className="mt-3.5 pl-7 pt-3 border-t border-neutral-200/80">
+                          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                            <strong className="block mb-0.5">Bank transfer isn&apos;t available right now.</strong>
+                            Our account details are being updated. Please contact the store to place your order.
+                          </div>
+                        </div>
+                      )}
+                      {formValues.paymentMethod === 'bank_transfer' && hasBankDetails && (
+                        <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-neutral-200/80">
                           {/* Account details box */}
-                          <div className="p-3.5 rounded-xl bg-white border border-stone-200 text-xs space-y-2">
+                          <div className="p-3.5 rounded-xl bg-white border border-neutral-200 text-xs space-y-2">
                             <div className="flex justify-between items-center">
-                              <span className="text-stone-500 text-[11px]">Bank:</span>
-                              <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.bankName}</span>
+                              <span className="text-neutral-500 text-[11px]">Bank:</span>
+                              <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-stone-500 text-[11px]">Account Title:</span>
-                              <span className="font-semibold text-stone-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                              <span className="text-neutral-500 text-[11px]">Account Title:</span>
+                              <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.accountTitle}</span>
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-stone-500 text-[11px]">Account Number:</span>
-                              <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                              <span className="text-neutral-500 text-[11px]">Account Number:</span>
+                              <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
                                 <span>{STORE_BANK_CONFIG.accountNumber}</span>
                                 <button
                                   type="button"
@@ -1132,7 +1160,7 @@ export default function CheckoutPage() {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'acc_num');
                                   }}
-                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
                                   title="Copy"
                                 >
                                   {copiedField === 'acc_num' ? (
@@ -1144,8 +1172,8 @@ export default function CheckoutPage() {
                               </div>
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-stone-500 text-[11px]">IBAN:</span>
-                              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-stone-900">
+                              <span className="text-neutral-500 text-[11px]">IBAN:</span>
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-neutral-900">
                                 <span>{STORE_BANK_CONFIG.iban}</span>
                                 <button
                                   type="button"
@@ -1153,7 +1181,7 @@ export default function CheckoutPage() {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.iban, 'iban');
                                   }}
-                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
                                   title="Copy"
                                 >
                                   {copiedField === 'iban' ? (
@@ -1165,8 +1193,8 @@ export default function CheckoutPage() {
                               </div>
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-stone-500 text-[11px]">Raast ID:</span>
-                              <div className="flex items-center gap-1.5 font-mono font-semibold text-stone-900">
+                              <span className="text-neutral-500 text-[11px]">Raast ID:</span>
+                              <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
                                 <span>{STORE_BANK_CONFIG.raastId}</span>
                                 <button
                                   type="button"
@@ -1174,7 +1202,7 @@ export default function CheckoutPage() {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.raastId, 'raast');
                                   }}
-                                  className="p-1 hover:bg-stone-100 rounded text-stone-500 transition-colors"
+                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
                                   title="Copy"
                                 >
                                   {copiedField === 'raast' ? (
@@ -1241,16 +1269,16 @@ export default function CheckoutPage() {
 
                           {/* Transaction Reference Input */}
                           <div>
-                            <label className="block text-[11px] font-medium text-stone-700 mb-1">
+                            <label className="block text-[11px] font-medium text-neutral-700 mb-1">
                               Bank Transaction ID / Reference (Optional)
                             </label>
                             <input
                               type="text"
                               {...register('transactionRef')}
                               placeholder="e.g. 240927123456 or Sender Account Title"
-                              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-stone-900"
+                              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-white focus:outline-hidden focus:ring-1 focus:ring-neutral-900"
                             />
-                            <p className="text-[10px] text-stone-500 mt-1">
+                            <p className="text-[10px] text-neutral-500 mt-1">
                               Enter the bank transfer UTR / reference number or sender account title.
                             </p>
                           </div>
@@ -1258,8 +1286,8 @@ export default function CheckoutPage() {
                           {/* Payment Screenshot Upload Section (MANDATORY FOR BANK TRANSFER) */}
                           <div className="pt-2">
                             <div className="flex items-center justify-between mb-1.5">
-                              <label className="block text-xs font-bold text-stone-900 flex items-center gap-1.5">
-                                <Camera size={14} className="text-stone-700" />
+                              <label className="block text-xs font-bold text-neutral-900 flex items-center gap-1.5">
+                                <Camera size={14} className="text-neutral-700" />
                                 <span>Attach Payment Receipt / Screenshot *</span>
                               </label>
                               <span className="text-[10px] uppercase font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200/60">
@@ -1267,8 +1295,8 @@ export default function CheckoutPage() {
                               </span>
                             </div>
 
-                            <p className="text-[11px] text-stone-500 mb-2.5">
-                              Please transfer <strong className="text-stone-900 font-semibold">{formatPrice(orderTotal)}</strong> to the account above and attach your payment screenshot. Without this screenshot, your order cannot be placed or confirmed.
+                            <p className="text-[11px] text-neutral-500 mb-2.5">
+                              Please transfer <strong className="text-neutral-900 font-semibold">{formatPrice(orderTotal)}</strong> to the account above and attach your payment screenshot. Without this screenshot, your order cannot be placed or confirmed.
                             </p>
 
                             <input
@@ -1286,29 +1314,29 @@ export default function CheckoutPage() {
                             {!receiptPreview ? (
                               <div
                                 onClick={() => fileInputRef.current?.click()}
-                                className={`group p-5 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center bg-stone-50/50 hover:bg-white flex flex-col items-center justify-center gap-2 ${
+                                className={`group p-5 rounded-2xl border-2 border-dashed transition-all cursor-pointer text-center bg-neutral-50/50 hover:bg-white flex flex-col items-center justify-center gap-2 ${
                                   receiptError
                                     ? 'border-rose-300 bg-rose-50/30'
-                                    : 'border-stone-300 hover:border-stone-900'
+                                    : 'border-neutral-300 hover:border-neutral-900'
                                 }`}
                               >
-                                <div className="w-12 h-12 rounded-2xl bg-white shadow-xs border border-stone-200 flex items-center justify-center text-stone-700 group-hover:scale-105 group-hover:bg-stone-900 group-hover:text-white transition-all">
+                                <div className="w-12 h-12 rounded-2xl bg-white shadow-xs border border-neutral-200 flex items-center justify-center text-neutral-700 group-hover:scale-105 group-hover:bg-neutral-900 group-hover:text-white transition-all">
                                   <Upload size={20} />
                                 </div>
                                 <div>
-                                  <p className="text-xs font-semibold text-stone-900">
+                                  <p className="text-xs font-semibold text-neutral-900">
                                     Click or tap to upload payment screenshot
                                   </p>
-                                  <p className="text-[10.5px] text-stone-500 mt-0.5">
+                                  <p className="text-[10.5px] text-neutral-500 mt-0.5">
                                     Supports JPG, PNG, WebP or PDF (Take screenshot from your banking app)
                                   </p>
                                 </div>
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-600 bg-white px-2.5 py-1 rounded-full border border-stone-200 mt-1 shadow-2xs">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-neutral-600 bg-white px-2.5 py-1 rounded-full border border-neutral-200 mt-1 shadow-2xs">
                                   <Camera size={11} /> Select from Gallery or Camera
                                 </span>
                               </div>
                             ) : (
-                              <div className="p-3.5 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-3">
+                              <div className="p-3.5 rounded-2xl bg-white border border-neutral-200 shadow-xs space-y-3">
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
                                     <CheckCircle2 size={16} className="text-emerald-600" />
@@ -1322,7 +1350,7 @@ export default function CheckoutPage() {
                                       setReceiptUrl(null);
                                       if (fileInputRef.current) fileInputRef.current.value = '';
                                     }}
-                                    className="p-1.5 hover:bg-stone-100 rounded-lg text-stone-400 hover:text-stone-700 transition-colors"
+                                    className="p-1.5 hover:bg-neutral-100 rounded-lg text-neutral-400 hover:text-neutral-700 transition-colors"
                                     title="Remove Screenshot"
                                   >
                                     <X size={15} />
@@ -1331,7 +1359,7 @@ export default function CheckoutPage() {
 
                                 <div className="flex gap-3 items-center">
                                   {/* Thumbnail Preview */}
-                                  <div className="relative w-20 h-24 rounded-xl overflow-hidden border border-stone-200 bg-stone-100 shrink-0 shadow-2xs">
+                                  <div className="relative w-20 h-24 rounded-xl overflow-hidden border border-neutral-200 bg-neutral-100 shrink-0 shadow-2xs">
                                     <img
                                       src={receiptPreview}
                                       alt="Payment Screenshot Preview"
@@ -1345,10 +1373,10 @@ export default function CheckoutPage() {
                                   </div>
 
                                   <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-semibold text-stone-900 truncate">
+                                    <p className="text-xs font-semibold text-neutral-900 truncate">
                                       {receiptFile?.name || 'Payment Receipt'}
                                     </p>
-                                    <p className="text-[11px] text-stone-500">
+                                    <p className="text-[11px] text-neutral-500">
                                       {receiptFile?.size ? `${(receiptFile.size / 1024).toFixed(1)} KB` : 'Verified attachment'}
                                     </p>
                                     {receiptUrl && (
@@ -1360,7 +1388,7 @@ export default function CheckoutPage() {
                                       <button
                                         type="button"
                                         onClick={() => fileInputRef.current?.click()}
-                                        className="text-[11px] text-stone-600 hover:text-stone-900 underline font-medium"
+                                        className="text-[11px] text-neutral-600 hover:text-neutral-900 underline font-medium"
                                       >
                                         Change image
                                       </button>
@@ -1382,18 +1410,18 @@ export default function CheckoutPage() {
                     </label>
                   </div>
 
-                  <div className="pt-5 border-t border-stone-100 flex items-center justify-between">
+                  <div className="pt-5 border-t border-neutral-100 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => setCurrentStep('delivery')}
-                      className="text-xs text-stone-500 hover:text-stone-900"
+                      className="text-xs text-neutral-500 hover:text-neutral-900"
                     >
                       ← Back to Delivery
                     </button>
                     <button
                       type="button"
                       onClick={handleNextFromPayment}
-                      className="py-3.5 px-6 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider flex items-center gap-2 hover:bg-stone-800 transition-colors cursor-pointer"
+                      className="py-3.5 px-6 rounded-lg bg-ink text-white text-[14px] font-semibold flex items-center gap-2 hover:bg-neutral-800 transition-colors cursor-pointer"
                     >
                       <span>Review Order</span>
                       <ArrowRight size={15} />
@@ -1406,27 +1434,27 @@ export default function CheckoutPage() {
               {currentStep === 'review' && (
                 <div className="space-y-5">
                   <div>
-                    <h2 className="text-lg font-serif text-stone-900 font-semibold">
+                    <h2 className="text-lg text-neutral-900 font-semibold">
                       4. Review & Confirm
                     </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
+                    <p className="text-xs text-neutral-500 mt-0.5">
                       Verify your details before placing the order.
                     </p>
                   </div>
 
                   {/* Summary Box */}
-                  <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                  <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3 text-xs">
                     <div className="flex justify-between items-start">
                       <div>
-                        <span className="text-stone-400 block text-[10px] uppercase font-semibold">
+                        <span className="text-neutral-400 block text-[10px] uppercase font-semibold">
                           Delivering To:
                         </span>
-                        <p className="font-semibold text-stone-900">
+                        <p className="font-semibold text-neutral-900">
                           {formValues.firstName} {formValues.lastName}
                         </p>
-                        <p className="text-stone-600">{formValues.address}</p>
-                        <p className="text-stone-600">{formValues.city}, Pakistan</p>
-                        <p className="text-stone-600">{formValues.phone}</p>
+                        <p className="text-neutral-600">{formValues.address}</p>
+                        <p className="text-neutral-600">{formValues.city}, Pakistan</p>
+                        <p className="text-neutral-600">{formValues.phone}</p>
                       </div>
                       <button
                         type="button"
@@ -1437,18 +1465,18 @@ export default function CheckoutPage() {
                       </button>
                     </div>
 
-                    <div className="pt-2 border-t border-stone-200 flex justify-between items-start">
+                    <div className="pt-2 border-t border-neutral-200 flex justify-between items-start">
                       <div>
-                        <span className="text-stone-400 block text-[10px] uppercase font-semibold">
+                        <span className="text-neutral-400 block text-[10px] uppercase font-semibold">
                           Payment Method:
                         </span>
-                        <p className="font-semibold text-stone-900">
+                        <p className="font-semibold text-neutral-900">
                           {formValues.paymentMethod === 'card'
                             ? 'Debit / Credit Card'
                             : 'Direct Bank Transfer / Raast (IBFT)'}
                         </p>
                         {formValues.transactionRef && (
-                          <p className="text-[11px] text-stone-500 font-mono mt-0.5">
+                          <p className="text-[11px] text-neutral-500 font-mono mt-0.5">
                             Ref: {formValues.transactionRef}
                           </p>
                         )}
@@ -1473,11 +1501,11 @@ export default function CheckoutPage() {
                                       className="w-full h-full object-cover"
                                     />
                                   </div>
-                                  <div className="min-w-0 flex-1 text-[11px] text-stone-600">
-                                    <p className="font-medium text-stone-900 truncate">
+                                  <div className="min-w-0 flex-1 text-[11px] text-neutral-600">
+                                    <p className="font-medium text-neutral-900 truncate">
                                       {receiptFile?.name || 'Bank Transfer Receipt'}
                                     </p>
-                                    <p className="text-[10px] text-stone-500">
+                                    <p className="text-[10px] text-neutral-500">
                                       {receiptFile?.size ? `${(receiptFile.size / 1024).toFixed(1)} KB • ` : ''}
                                       Attached for order verification
                                     </p>
@@ -1514,29 +1542,29 @@ export default function CheckoutPage() {
 
                   {/* Optional Delivery Instructions */}
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
                       Delivery Instructions (Optional)
                     </label>
                     <textarea
                       {...register('notes')}
                       rows={2}
                       placeholder="e.g. Ring bell twice, deliver after 3pm..."
-                      className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-900"
+                      className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-neutral-200 focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                     />
                   </div>
 
-                  <div className="pt-4 border-t border-stone-100 flex items-center justify-between">
+                  <div className="pt-4 border-t border-neutral-100 flex items-center justify-between">
                     <button
                       type="button"
                       onClick={() => setCurrentStep('payment')}
-                      className="text-xs text-stone-500 hover:text-stone-900"
+                      className="text-xs text-neutral-500 hover:text-neutral-900"
                     >
                       ← Back to Payment
                     </button>
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="py-4 px-8 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                      className="py-4 px-8 rounded-lg bg-ink text-white text-[14px] font-semibold hover:bg-neutral-800 transition-all shadow-md disabled:opacity-50 cursor-pointer"
                     >
                       {formValues.paymentMethod === 'card'
                         ? (isSubmitting ? 'Opening Secure Payment...' : `Pay ${formatPrice(orderTotal)} by Card`)
@@ -1555,54 +1583,52 @@ export default function CheckoutPage() {
           </div>
 
           {/* RIGHT: Order Summary Panel */}
-          <div className="lg:col-span-5 mt-6 lg:mt-0 bg-white p-5 sm:p-6 rounded-3xl border border-stone-200 shadow-xs space-y-4">
-            <h3 className="text-base font-serif text-stone-900 font-semibold">
+          <div className="lg:col-span-5 mt-6 lg:mt-0 bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200 shadow-xs space-y-4">
+            <h3 className="text-base text-neutral-900 font-semibold">
               Items in Your Bag ({items.length})
             </h3>
 
-            <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto pr-1">
+            <div className="divide-y divide-neutral-100 max-h-72 overflow-y-auto pr-1">
               {items.map((item) => (
                 <div key={item.id} className="py-3 flex gap-3 items-center">
-                  <div className="relative w-12 h-14 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 shrink-0">
+                  <div className="relative w-12 h-14 rounded-lg overflow-hidden bg-neutral-100 border border-neutral-200 shrink-0">
                     <Image src={item.image} alt={item.name} fill className="object-cover" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
-                    <p className="text-[11px] text-stone-500">
-                      Qty: {item.quantity} • {item.size}
-                      {item.variantLabel && item.variantLabel !== 'Standard' ? ` • Var ${item.variantLabel}` : ''}
-                      {item.itemCode ? ` (#${item.itemCode})` : ''}
+                    <p className="text-xs font-semibold text-neutral-900 truncate">{item.name}</p>
+                    <p className="text-[11px] text-neutral-500">
+                      {cartItemOptionText(item)} · Qty {item.quantity}
                     </p>
                   </div>
-                  <div className="text-xs font-bold text-stone-900">
+                  <div className="text-xs font-bold text-neutral-900">
                     {formatPrice(item.price * item.quantity)}
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="space-y-2 pt-3 border-t border-stone-100 text-xs text-stone-600">
+            <div className="space-y-2 pt-3 border-t border-neutral-100 text-xs text-neutral-600">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="font-semibold text-stone-900">{formatPrice(subtotal)}</span>
+                <span className="font-semibold text-neutral-900">{formatPrice(subtotal)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Shipping</span>
-                <span className="font-semibold text-stone-900">
+                <span className="font-semibold text-neutral-900">
                   {shippingFee === 0 ? 'FREE' : formatPrice(shippingFee)}
                 </span>
               </div>
-              <div className="pt-2 border-t border-stone-200 flex justify-between items-baseline text-sm">
-                <span className="font-bold text-stone-900">Total Payable</span>
-                <span className="text-lg font-bold text-stone-900">
+              <div className="pt-2 border-t border-neutral-200 flex justify-between items-baseline text-sm">
+                <span className="font-bold text-neutral-900">Total Payable</span>
+                <span className="text-lg font-bold text-neutral-900">
                   {formatPrice(orderTotal)}
                 </span>
               </div>
             </div>
 
-            <div className="p-3 bg-stone-50 rounded-xl text-[11px] text-stone-600 flex items-center gap-2 border border-stone-100">
-              <ShieldCheck size={16} className="text-stone-700 shrink-0" />
-              <span>Lifetime Returns Guarantee & full customer satisfaction.</span>
+            <div className="p-3 bg-neutral-50 rounded-xl text-[11px] text-neutral-600 flex items-center gap-2 border border-neutral-100">
+              <ShieldCheck size={16} className="text-neutral-700 shrink-0" />
+              <span>Lifetime returns and size exchanges.</span>
             </div>
           </div>
         </div>

@@ -110,11 +110,11 @@ export function LiveStockSync() {
           className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-white px-4 py-3 shadow-lg"
         >
           <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-600" />
-          <p className="flex-1 text-xs leading-relaxed text-slate-800">{n.message}</p>
+          <p className="flex-1 text-xs leading-relaxed text-neutral-800">{n.message}</p>
           <button
             type="button"
             onClick={() => dismissNotice(n.id)}
-            className="shrink-0 text-slate-400 hover:text-slate-700"
+            className="shrink-0 text-neutral-400 hover:text-neutral-700"
             aria-label="Dismiss"
           >
             <X size={16} />

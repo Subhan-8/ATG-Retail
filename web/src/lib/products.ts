@@ -154,40 +154,32 @@ export function mapSupabaseToProduct(
   // Price must show the price of the smallest in-stock size (not average price)
   const smallestInStockVariant = mappedVariants[0];
   const displayPrice = smallestInStockVariant ? smallestInStockVariant.salePrice : (raw.sale_rate || 1450);
-  const compareAtPrice = Math.round(displayPrice * 1.25);
+  // "New" = listed in the last 30 days (no invented badges, discounts or fabric claims —
+  // the shop has no "was" prices, so none are shown)
+  const createdMs = Date.parse(raw.created_at || '');
+  const isRecent = Number.isFinite(createdMs) && Date.now() - createdMs < 30 * 24 * 60 * 60 * 1000;
 
   return {
     id: `atg-sp-${raw.id}`,
     name: formattedName,
     slug,
-    description: `Handcrafted premium children's clothing from Al-Touheed Garments. Category: ${raw.category || 'Kids Fashion'}, Item Code: #${raw.item_no}. Tailored for everyday durability, elegance, and skin-friendly comfort.`,
+    description: '',
     category,
     gender,
-    ageRange: raw.size_range || '2-8Y',
+    ageRange: raw.size_range || '',
     price: displayPrice,
-    compareAtPrice,
-    discount: 20,
     rating: 0,
     reviewCount: 0,
     inStock: totalStock > 0 && mappedVariants.length > 0,
-    isNew: true,
-    isFeatured: true,
+    isNew: isRecent,
+    isFeatured: false,
     images,
     colors: [],
     sizes,
     variants: mappedVariants,
-    material: 'Breathable Cotton & Linen Fabric',
-    careInstructions: [
-      'Machine wash gentle cycle cold',
-      'Wash inside out with similar colors',
-      'Warm iron if needed',
-    ],
-    features: [
-      `Item Code: #${raw.item_no}`,
-      `Department: ${raw.category}`,
-      'Child-safe tested fabrics',
-      'Comfort-fit tailored stitching',
-    ],
+    material: '',
+    careInstructions: [],
+    features: [],
     createdAt: raw.created_at || new Date().toISOString(),
     isLivePos: false, // Standard e-commerce product display
     isLive,

@@ -9,14 +9,14 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', isLoading, children, disabled, ...props }, ref) => {
-    const baseStyles = 'inline-flex items-center justify-center font-medium rounded-full transition-all duration-200 select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2';
+    const baseStyles = 'inline-flex items-center justify-center font-medium rounded-full transition-all duration-200 select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2';
 
     const variants = {
-      primary: 'bg-slate-900 text-white hover:bg-slate-800 shadow-sm hover:shadow',
-      secondary: 'bg-[#F3EFE8] text-slate-900 hover:bg-[#EAE4DC]',
-      outline: 'border border-[#E5E0D8] text-slate-800 hover:bg-[#F9F7F3] hover:border-slate-300',
-      ghost: 'text-slate-700 hover:bg-black/5',
-      accent: 'bg-[#B36B4F] text-white hover:bg-[#9E5B41] shadow-sm',
+      primary: 'bg-neutral-900 text-white hover:bg-neutral-800 shadow-sm hover:shadow',
+      secondary: 'bg-surface text-neutral-900 hover:bg-surface',
+      outline: 'border border-line text-neutral-800 hover:bg-surface hover:border-neutral-300',
+      ghost: 'text-neutral-700 hover:bg-black/5',
+      accent: 'bg-ink text-white hover:bg-ink-soft shadow-sm',
       whatsapp: 'bg-[#25D366] text-white hover:bg-[#20BA5A] shadow-sm',
     };
 

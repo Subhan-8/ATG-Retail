@@ -5,6 +5,7 @@ import { Heart } from 'lucide-react';
 import { useWishlistStore } from '@/store';
 import { Product } from '@/types';
 import { cn } from '@/lib/utils';
+import { useHydrated } from '@/lib/use-hydrated';
 
 interface WishlistButtonProps {
   product: Product;
@@ -14,31 +15,24 @@ interface WishlistButtonProps {
 
 export function WishlistButton({ product, className, size = 18 }: WishlistButtonProps) {
   const { toggleWishlist, isInWishlist } = useWishlistStore();
-  const active = isInWishlist(product.id);
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    toggleWishlist(product);
-  };
+  const hydrated = useHydrated();
+  const active = hydrated && isInWishlist(product.id);
 
   return (
     <button
-      onClick={handleClick}
-      aria-label={active ? 'Remove from wishlist' : 'Add to wishlist'}
-      className={cn(
-        'w-9 h-9 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-85 bg-white/90 backdrop-blur-xs shadow-xs hover:bg-white',
-        active ? 'text-[#B36B4F]' : 'text-slate-600 hover:text-slate-900',
-        className
-      )}
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleWishlist(product);
+      }}
+      aria-label={active ? 'Remove from wishlist' : 'Save to wishlist'}
+      aria-pressed={active}
+      className={cn('w-11 h-11 flex items-center justify-center', className)}
     >
-      <Heart
-        size={size}
-        className={cn(
-          'transition-all duration-200',
-          active && 'fill-[#B36B4F] stroke-[#B36B4F] scale-110'
-        )}
-      />
+      <span className="w-8 h-8 rounded-full bg-canvas/90 flex items-center justify-center">
+        <Heart size={size - 2} strokeWidth={1.7} className={cn(active ? 'fill-ink text-ink' : 'text-ink-soft')} />
+      </span>
     </button>
   );
 }

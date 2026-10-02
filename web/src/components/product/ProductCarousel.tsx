@@ -29,12 +29,12 @@ export function ProductCarousel({ products, title, subtitle, viewAllHref }: Prod
         <div className="flex items-end justify-between mb-4 sm:mb-6">
           <div>
             {subtitle && (
-              <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase">
+              <span className="text-[10px] tracking-[0.2em] font-semibold text-accent uppercase">
                 {subtitle}
               </span>
             )}
             {title && (
-              <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
+              <h2 className="text-xl sm:text-2xl font-bold text-neutral-900 mt-0.5">
                 {title}
               </h2>
             )}
@@ -44,21 +44,21 @@ export function ProductCarousel({ products, title, subtitle, viewAllHref }: Prod
             {viewAllHref && (
               <a
                 href={viewAllHref}
-                className="text-xs font-semibold text-slate-700 hover:text-slate-900 underline mr-2 hidden sm:inline-block"
+                className="text-xs font-semibold text-neutral-700 hover:text-neutral-900 underline mr-2 hidden sm:inline-block"
               >
                 View Collection
               </a>
             )}
             <button
               onClick={() => scroll('left')}
-              className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:bg-slate-100 active:scale-90 transition-all cursor-pointer"
+              className="w-8 h-8 rounded-full border border-neutral-200 bg-white flex items-center justify-center text-neutral-700 hover:bg-neutral-100 active:scale-90 transition-all cursor-pointer"
               aria-label="Scroll left"
             >
               <ChevronLeft size={16} />
             </button>
             <button
               onClick={() => scroll('right')}
-              className="w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-700 hover:bg-slate-100 active:scale-90 transition-all cursor-pointer"
+              className="w-8 h-8 rounded-full border border-neutral-200 bg-white flex items-center justify-center text-neutral-700 hover:bg-neutral-100 active:scale-90 transition-all cursor-pointer"
               aria-label="Scroll right"
             >
               <ChevronRight size={16} />

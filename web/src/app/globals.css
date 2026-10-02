@@ -1,75 +1,84 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --bg-main: #FAF8F5;
-    --bg-surface: #FFFFFF;
-    --bg-subtle: #F3EFE8;
-    --text-primary: #111827;
-    --text-secondary: #4B5563;
-    --text-muted: #9CA3AF;
-    --border-light: #EBE6DE;
-    --accent-terracotta: #B36B4F;
-    --accent-blue: #6B9AC4;
-    --accent-pink: #E8B4B8;
-    --accent-yellow: #D9A036;
-    --accent-lavender: #9B8EB9;
-  }
+/*
+ * ATG Kids design tokens — clean, minimal, photo-led.
+ * Neutral canvas, near-black type, one restrained accent for status (stock/alerts).
+ * Use these via Tailwind utilities (bg-canvas, text-ink, border-line, …).
+ */
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
+  --color-canvas: #ffffff;
+  --color-surface: #f6f6f5;       /* image wells, subtle panels */
+  --color-ink: #141414;           /* primary text, primary buttons */
+  --color-ink-soft: #3d3d3d;      /* secondary text */
+  --color-muted: #767676;         /* tertiary text (AA on white) */
+  --color-line: #e7e7e5;          /* hairlines, borders */
+  --color-line-strong: #cfcfcc;   /* input borders, hover borders */
+  --color-accent: #b4532a;        /* low stock, "new", small highlights */
+  --color-success: #1f7a4d;
+  --color-danger: #b42318;
+
+  --radius-card: 0.75rem;
+  --shadow-float: 0 8px 30px rgb(0 0 0 / 0.08);
+
+  --animate-fade-in: fade-in 180ms ease-out;
+  --animate-slide-up: slide-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-up {
+    from { transform: translateY(12px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+}
+
+@layer base {
   html {
-    -webkit-tap-highlight-color: rgba(179, 107, 79, 0.25);
-    -webkit-overflow-scrolling: touch;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;
   }
 
   body {
-    background-color: var(--bg-main);
-    color: var(--text-primary);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
   }
 
-  /* Universal mobile touch & press feedback */
-  button, 
-  a, 
-  [role="button"],
-  input[type="submit"],
-  input[type="button"],
-  .interactive-tap {
-    -webkit-tap-highlight-color: rgba(179, 107, 79, 0.25);
+  /* Calm, uniform press feedback (no bouncing/scaling) */
+  button,
+  a,
+  [role="button"] {
     touch-action: manipulation;
-    transition: transform 0.09s cubic-bezier(0.2, 0, 0, 1), opacity 0.09s ease;
+  }
+  button:not(:disabled):active,
+  [role="button"]:active {
+    opacity: 0.75;
   }
 
-  button:active, 
-  a:active, 
-  [role="button"]:active,
-  input[type="submit"]:active,
-  input[type="button"]:active,
-  .interactive-tap:active {
-    transform: scale(0.955) !important;
-    opacity: 0.82 !important;
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  /* iOS zooms into inputs below 16px — keep form text at 16px on phones */
+  @media (max-width: 639px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: #F3EFE8;
-}
-::-webkit-scrollbar-thumb {
-  background: #D4CDC3;
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #B8B0A4;
-}
-
-/* Hide scrollbar for category pills / horizontal scroll */
+/* Hide scrollbar for horizontal rails (chips, carousels, galleries) */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -78,7 +87,7 @@
   scrollbar-width: none;
 }
 
-/* Subtle transitions */
-.transition-luxury {
-  transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+/* Space for the fixed mobile tab bar + iPhone home indicator */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
 }

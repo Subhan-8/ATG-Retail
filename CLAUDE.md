@@ -35,6 +35,17 @@ The handler modules were cut out of the old monolithic `main.js`. Each one must 
 
 `web/package.json` sets `browserslist` to include `safari 15` and `ios_saf 15`. Next.js 16 defaults to Safari 16.4+, and its own router code then ships class `static {}` blocks that Safari 15 can't parse, which breaks all interactivity on iPhones stuck on iOS 15 (6s, 7). Don't remove it. After changing client code, check `.next/static` for `static{` or regex lookbehind `(?<`.
 
+**Storefront design and content rules:**
+- **Design tokens** live in `web/src/app/globals.css` (`@theme`): `canvas`, `surface`, `ink`, `ink-soft`, `muted`, `line`, `line-strong`, `accent`. The type is Inter only, and the look is minimal and photo-led. Don't reintroduce hex colours, serif headings, or `slate-`/`stone-` mixes.
+- **Honesty:**
+  - No invented content: discounts or "was" prices, ratings, review counts, fabric or certification claims, promo codes, or offers.
+  - The only confirmed promise is lifetime returns.
+  - Delivery charges, bank details and contact details come only from desktop Store Settings via `useStoreSettings()`.
+  - The defaults in `lib/store-settings.ts` are blank on purpose. With no bank details saved, checkout shows "bank transfer unavailable" rather than a placeholder account.
+- **Hydration:** UI rendered from the persisted bag or wishlist (counts, hearts, cart and checkout pages) must wait for `useHydrated()`, or React hydration fails.
+- **Bottom bars:** `MobileBottomNav` hides on `/product`, `/cart` and `/checkout`, which have their own bottom action bars.
+- **Accounts:** customer accounts don't exist. `/login`, `/signup` and `/forgot-password` show an "accounts coming soon" notice.
+
 `web/AGENTS.md` (imported by `web/CLAUDE.md`) says that Next.js 16 has breaking changes compared with older versions. **Before writing Next.js code, read the relevant guide in `web/node_modules/next/dist/docs/`.**
 
 ---

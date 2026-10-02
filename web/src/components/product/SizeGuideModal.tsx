@@ -29,16 +29,16 @@ export function SizeGuideModal({ isOpen, onClose }: SizeGuideModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-scale-in">
+      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-scale-in">
         {/* Header */}
-        <div className="p-5 border-b border-[#EFEBE4] flex items-center justify-between">
+        <div className="p-5 border-b border-line flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Ruler size={20} className="text-[#B36B4F]" />
-            <h3 className="text-lg font-semibold text-slate-900">Kids Sizing Guide</h3>
+            <Ruler size={20} className="text-accent" />
+            <h3 className="text-lg font-semibold text-neutral-900">Kids Sizing Guide</h3>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-500 hover:bg-neutral-100 cursor-pointer"
             aria-label="Close modal"
           >
             <X size={18} />
@@ -46,15 +46,15 @@ export function SizeGuideModal({ isOpen, onClose }: SizeGuideModalProps) {
         </div>
 
         {/* Unit Toggle & Instructions */}
-        <div className="px-5 py-3 bg-[#FAF8F5] border-b border-[#EFEBE4] flex items-center justify-between">
-          <p className="text-xs text-slate-600">
+        <div className="px-5 py-3 bg-surface border-b border-line flex items-center justify-between">
+          <p className="text-xs text-neutral-600">
             Select child’s height and chest for optimal tailored fit.
           </p>
-          <div className="flex border border-[#E5E0D8] rounded-full p-0.5 bg-white">
+          <div className="flex border border-line rounded-full p-0.5 bg-white">
             <button
               onClick={() => setUnit('inches')}
               className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                unit === 'inches' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                unit === 'inches' ? 'bg-neutral-900 text-white' : 'text-neutral-600'
               }`}
             >
               Inches
@@ -62,7 +62,7 @@ export function SizeGuideModal({ isOpen, onClose }: SizeGuideModalProps) {
             <button
               onClick={() => setUnit('cm')}
               className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                unit === 'cm' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                unit === 'cm' ? 'bg-neutral-900 text-white' : 'text-neutral-600'
               }`}
             >
               CM
@@ -74,7 +74,7 @@ export function SizeGuideModal({ isOpen, onClose }: SizeGuideModalProps) {
         <div className="flex-1 overflow-y-auto p-5">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-500 uppercase tracking-wider text-[10px]">
+              <tr className="border-b border-neutral-200 text-neutral-500 uppercase tracking-wider text-[10px]">
                 <th className="pb-2 font-semibold">Size</th>
                 <th className="pb-2 font-semibold">Age Range</th>
                 <th className="pb-2 font-semibold">Height</th>
@@ -82,21 +82,21 @@ export function SizeGuideModal({ isOpen, onClose }: SizeGuideModalProps) {
                 <th className="pb-2 font-semibold">Weight</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
+            <tbody className="divide-y divide-neutral-100 text-neutral-700">
               {chartData.map((row) => (
-                <tr key={row.size} className="hover:bg-[#FAF8F5]">
-                  <td className="py-2.5 font-bold text-slate-900">{row.size}</td>
-                  <td className="py-2.5 text-slate-500">{row.age}</td>
+                <tr key={row.size} className="hover:bg-surface">
+                  <td className="py-2.5 font-bold text-neutral-900">{row.size}</td>
+                  <td className="py-2.5 text-neutral-500">{row.age}</td>
                   <td className="py-2.5">{unit === 'inches' ? `${row.heightIn} in` : `${row.heightCm} cm`}</td>
                   <td className="py-2.5">{unit === 'inches' ? `${row.chestIn} in` : `${row.chestCm} cm`}</td>
-                  <td className="py-2.5 text-slate-500">{row.weight}</td>
+                  <td className="py-2.5 text-neutral-500">{row.weight}</td>
                 </tr>
               ))}
             </tbody>
           </table>
 
-          <div className="mt-6 p-4 rounded-2xl bg-[#F5F2EB] text-xs text-slate-600 space-y-1">
-            <p className="font-semibold text-slate-900">💡 Fit Recommendation:</p>
+          <div className="mt-6 p-4 rounded-2xl bg-surface text-xs text-neutral-600 space-y-1">
+            <p className="font-semibold text-neutral-900">💡 Fit Recommendation:</p>
             <p>If your child is between sizes, we recommend sizing up for comfortable room to grow.</p>
           </div>
         </div>

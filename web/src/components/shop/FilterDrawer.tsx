@@ -53,29 +53,29 @@ export function FilterDrawer({
     >
       <div className="p-5 space-y-6">
         {/* Availability Toggle */}
-        <div className="flex items-center justify-between pb-4 border-b border-stone-200">
+        <div className="flex items-center justify-between pb-4 border-b border-neutral-200">
           <div>
-            <h4 className="text-sm font-semibold text-stone-900">In Stock Only</h4>
-            <p className="text-xs text-stone-500">Show only pieces ready for immediate delivery</p>
+            <h4 className="text-sm font-semibold text-neutral-900">In Stock Only</h4>
+            <p className="text-xs text-neutral-500">Show only pieces ready for immediate delivery</p>
           </div>
           <input
             type="checkbox"
             checked={filters.inStockOnly}
             onChange={(e) => onFilterChange({ ...filters, inStockOnly: e.target.checked })}
-            className="w-5 h-5 rounded accent-[#B36B4F] cursor-pointer"
+            className="w-5 h-5 rounded accent-ink cursor-pointer"
           />
         </div>
 
         {/* 1. GENDER FILTER (GENDER-WISE) */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+            <h4 className="text-xs uppercase tracking-wider font-bold text-neutral-700">
               Gender
             </h4>
             {filters.gender.length > 0 && (
               <button
                 onClick={() => onFilterChange({ ...filters, gender: [] })}
-                className="text-[11px] text-[#B36B4F] hover:underline"
+                className="text-[11px] text-accent hover:underline"
               >
                 Clear
               </button>
@@ -90,8 +90,8 @@ export function FilterDrawer({
                   onClick={() => toggleArrayFilter('gender', g.value)}
                   className={`text-xs px-3.5 py-1.5 rounded-full border transition-all cursor-pointer ${
                     active
-                      ? 'bg-stone-900 text-white border-stone-900 font-semibold shadow-xs'
-                      : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                      ? 'bg-neutral-900 text-white border-neutral-900 font-semibold shadow-xs'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400'
                   }`}
                 >
                   {g.label}
@@ -103,15 +103,15 @@ export function FilterDrawer({
 
         {/* 2. CATEGORIES FILTER (CATEGORY-WISE, FETCHED FROM APP) */}
         {availableCategories.length > 0 && (
-          <div className="space-y-2.5 pt-2 border-t border-stone-100">
+          <div className="space-y-2.5 pt-2 border-t border-neutral-100">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+              <h4 className="text-xs uppercase tracking-wider font-bold text-neutral-700">
                 Categories (App)
               </h4>
               {filters.category.length > 0 && (
                 <button
                   onClick={() => onFilterChange({ ...filters, category: [] })}
-                  className="text-[11px] text-[#B36B4F] hover:underline"
+                  className="text-[11px] text-accent hover:underline"
                 >
                   Clear
                 </button>
@@ -126,8 +126,8 @@ export function FilterDrawer({
                     onClick={() => toggleArrayFilter('category', cat)}
                     className={`text-xs px-3.5 py-1.5 rounded-full border transition-all cursor-pointer ${
                       active
-                        ? 'bg-[#B36B4F] text-white border-[#B36B4F] font-semibold shadow-xs'
-                        : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                        ? 'bg-ink text-white border-ink font-semibold shadow-xs'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400'
                     }`}
                   >
                     {cat}
@@ -140,15 +140,15 @@ export function FilterDrawer({
 
         {/* 3. SIZE FILTER (SIZE-WISE) */}
         {availableSizes.length > 0 && (
-          <div className="space-y-2.5 pt-2 border-t border-stone-100">
+          <div className="space-y-2.5 pt-2 border-t border-neutral-100">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs uppercase tracking-wider font-bold text-stone-700">
+              <h4 className="text-xs uppercase tracking-wider font-bold text-neutral-700">
                 Size
               </h4>
               {filters.size.length > 0 && (
                 <button
                   onClick={() => onFilterChange({ ...filters, size: [] })}
-                  className="text-[11px] text-[#B36B4F] hover:underline"
+                  className="text-[11px] text-accent hover:underline"
                 >
                   Clear
                 </button>
@@ -163,8 +163,8 @@ export function FilterDrawer({
                     onClick={() => toggleArrayFilter('size', s)}
                     className={`py-2 px-1 text-center text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                       active
-                        ? 'bg-stone-900 text-white border-stone-900 font-bold shadow-xs'
-                        : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                        ? 'bg-neutral-900 text-white border-neutral-900 font-bold shadow-xs'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400'
                     }`}
                   >
                     {s}
@@ -176,10 +176,10 @@ export function FilterDrawer({
         )}
 
         {/* 4. Price Slider */}
-        <div className="space-y-2.5 pt-2 border-t border-stone-100">
+        <div className="space-y-2.5 pt-2 border-t border-neutral-100">
           <div className="flex justify-between items-center text-xs">
-            <span className="font-semibold text-stone-700 uppercase tracking-wider">Maximum Price</span>
-            <span className="font-bold text-stone-900">{formatPrice(filters.maxPrice)}</span>
+            <span className="font-semibold text-neutral-700 uppercase tracking-wider">Maximum Price</span>
+            <span className="font-bold text-neutral-900">{formatPrice(filters.maxPrice)}</span>
           </div>
           <input
             type="range"
@@ -188,16 +188,16 @@ export function FilterDrawer({
             step="200"
             value={filters.maxPrice}
             onChange={(e) => onFilterChange({ ...filters, maxPrice: Number(e.target.value) })}
-            className="w-full accent-[#B36B4F] cursor-pointer"
+            className="w-full accent-ink cursor-pointer"
           />
-          <div className="flex justify-between text-[11px] text-stone-400">
+          <div className="flex justify-between text-[11px] text-neutral-400">
             <span>Rs. 1,000</span>
             <span>Rs. 15,000</span>
           </div>
         </div>
 
         {/* Action Buttons */}
-        <div className="pt-4 border-t border-stone-200 flex gap-3">
+        <div className="pt-4 border-t border-neutral-200 flex gap-3">
           <Button variant="outline" size="md" onClick={onReset} className="flex-1">
             Reset Filters
           </Button>
