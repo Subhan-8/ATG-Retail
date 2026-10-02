@@ -70,10 +70,10 @@ export function SearchModal() {
 
   const popularSearches = ['Summer Clothes', 'Winter Clothes', 'Shorts', 'Kurta', 'Frock'];
   const suggestedCategories = [
-    { name: 'Boys Collection', href: '/shop/boys' },
-    { name: 'Girls Collection', href: '/shop/girls' },
-    { name: 'Baby & Newborn', href: '/shop/baby' },
-    { name: 'All Collection', href: '/shop/all' },
+    { name: 'Boys', href: '/shop/boys' },
+    { name: 'Girls', href: '/shop/girls' },
+    { name: 'Baby', href: '/shop/baby' },
+    { name: 'Shop all', href: '/shop' },
   ];
 
   if (!isOpen) return null;
@@ -84,23 +84,23 @@ export function SearchModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#FAF8F5]/98 backdrop-blur-md animate-fade-in">
+    <div className="fixed inset-0 z-50 flex flex-col bg-surface/98 backdrop-blur-md animate-fade-in">
       {/* Top Search Input Bar */}
-      <div className="border-b border-[#EBE6DE] px-4 sm:px-6 py-4 bg-white/80">
+      <div className="border-b border-line px-4 sm:px-6 py-4 bg-white/80">
         <div className="max-w-3xl mx-auto flex items-center gap-3">
-          <Search size={22} className="text-slate-400 shrink-0" />
+          <Search size={22} className="text-neutral-400 shrink-0" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search summer clothes, winter clothes, item codes (e.g. 4470)..."
-            className="w-full text-base sm:text-lg bg-transparent text-slate-900 placeholder:text-slate-400 outline-none font-medium"
+            className="w-full text-base sm:text-lg bg-transparent text-neutral-900 placeholder:text-neutral-400 outline-none font-medium"
             autoFocus
           />
           {query ? (
             <button
               onClick={() => setQuery('')}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-neutral-400 hover:text-neutral-700 cursor-pointer"
               aria-label="Clear input"
             >
               <X size={18} />
@@ -108,7 +108,7 @@ export function SearchModal() {
           ) : null}
           <button
             onClick={closeSearch}
-            className="text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-900 px-2 py-1 cursor-pointer"
+            className="text-xs font-semibold uppercase tracking-wider text-neutral-500 hover:text-neutral-900 px-2 py-1 cursor-pointer"
           >
             Cancel
           </button>
@@ -121,7 +121,7 @@ export function SearchModal() {
         {debouncedQuery.trim() ? (
           <div>
             <div className="flex items-center justify-between mb-4">
-              <span className="text-xs uppercase tracking-wider font-semibold text-slate-500">
+              <span className="text-xs uppercase tracking-wider font-semibold text-neutral-500">
                 Search Results ({searchResults.length})
               </span>
               {searchResults.length > 0 && (
@@ -131,7 +131,7 @@ export function SearchModal() {
                     addRecentSearch(debouncedQuery);
                     closeSearch();
                   }}
-                  className="text-xs font-semibold text-[#B36B4F] flex items-center gap-1 hover:underline"
+                  className="text-xs font-semibold text-accent flex items-center gap-1 hover:underline"
                 >
                   View in Shop Catalog <ArrowRight size={13} />
                 </Link>
@@ -140,8 +140,8 @@ export function SearchModal() {
 
             {searchResults.length === 0 ? (
               <div className="text-center py-12">
-                <p className="text-base font-semibold text-slate-800">No items found for &ldquo;{debouncedQuery}&rdquo;</p>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-base font-semibold text-neutral-800">No items found for &ldquo;{debouncedQuery}&rdquo;</p>
+                <p className="text-xs text-neutral-500 mt-1">
                   Try typing the item code saved in the desktop app (e.g. &ldquo;1000&rdquo;, &ldquo;1000A&rdquo;), or keywords like &ldquo;Kurta&rdquo; or &ldquo;Frock&rdquo;.
                 </p>
               </div>
@@ -152,9 +152,9 @@ export function SearchModal() {
                     key={product.id}
                     href={`/product/${product.slug}`}
                     onClick={() => handleSelectProduct(product.name)}
-                    className="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-[#EBE6DE] hover:border-slate-400 hover:shadow-xs transition-all group"
+                    className="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-line hover:border-neutral-400 hover:shadow-xs transition-all group"
                   >
-                    <div className="relative w-16 h-20 bg-[#F8F6F2] rounded-xl overflow-hidden shrink-0 border border-slate-100 p-1">
+                    <div className="relative w-16 h-20 bg-surface rounded-xl overflow-hidden shrink-0 border border-neutral-100 p-1">
                       <Image
                         src={matchingVariant?.imageUrl || product.images[0] || '/boy_kurta.jpg'}
                         alt={product.name}
@@ -165,11 +165,11 @@ export function SearchModal() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] tracking-wider uppercase font-semibold text-[#B36B4F]">
+                        <span className="text-[10px] tracking-wider uppercase font-semibold text-accent">
                           {product.posCategory || product.category}
                         </span>
                         {product.itemNo && (
-                          <span className="text-[10px] font-mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded shadow-xs">
+                          <span className="text-[10px] font-mono font-bold bg-neutral-900 text-white px-1.5 py-0.5 rounded shadow-xs">
                             #{product.itemNo}
                           </span>
                         )}
@@ -179,10 +179,10 @@ export function SearchModal() {
                           </span>
                         )}
                       </div>
-                      <h4 className="text-sm font-semibold text-slate-900 truncate mt-0.5">
+                      <h4 className="text-sm font-semibold text-neutral-900 truncate mt-0.5">
                         {product.name}
                       </h4>
-                      <p className="text-xs font-bold text-slate-900 mt-0.5">
+                      <p className="text-xs font-bold text-neutral-900 mt-0.5">
                         {formatPrice(matchingVariant?.salePrice || product.price)}
                       </p>
                     </div>
@@ -196,7 +196,7 @@ export function SearchModal() {
           <div className="space-y-8">
             {recentSearches.length > 0 && (
               <div>
-                <span className="text-xs uppercase tracking-wider font-semibold text-slate-500 flex items-center gap-1.5 mb-3">
+                <span className="text-xs uppercase tracking-wider font-semibold text-neutral-500 flex items-center gap-1.5 mb-3">
                   <Clock size={14} /> Recent Searches
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -204,7 +204,7 @@ export function SearchModal() {
                     <button
                       key={term}
                       onClick={() => setQuery(term)}
-                      className="text-xs px-3.5 py-1.5 rounded-full bg-white border border-[#E5E0D8] text-slate-700 hover:border-slate-800 transition-colors cursor-pointer"
+                      className="text-xs px-3.5 py-1.5 rounded-full bg-white border border-line text-neutral-700 hover:border-neutral-800 transition-colors cursor-pointer"
                     >
                       {term}
                     </button>
@@ -214,15 +214,15 @@ export function SearchModal() {
             )}
 
             <div>
-              <span className="text-xs uppercase tracking-wider font-semibold text-slate-500 flex items-center gap-1.5 mb-3">
-                <TrendingUp size={14} /> Popular Inquiries
+              <span className="text-xs uppercase tracking-wider font-semibold text-neutral-500 flex items-center gap-1.5 mb-3">
+                <TrendingUp size={14} /> Try searching
               </span>
               <div className="flex flex-wrap gap-2">
                 {popularSearches.map((term) => (
                   <button
                     key={term}
                     onClick={() => setQuery(term)}
-                    className="text-xs px-3.5 py-1.5 rounded-full bg-white border border-[#E5E0D8] text-slate-700 hover:border-slate-800 transition-colors cursor-pointer"
+                    className="text-xs px-3.5 py-1.5 rounded-full bg-white border border-line text-neutral-700 hover:border-neutral-800 transition-colors cursor-pointer"
                   >
                     {term}
                   </button>
@@ -231,8 +231,8 @@ export function SearchModal() {
             </div>
 
             <div>
-              <span className="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3 block">
-                Featured Departments
+              <span className="text-xs uppercase tracking-wider font-semibold text-neutral-500 mb-3 block">
+                Departments
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {suggestedCategories.map((c) => (
@@ -240,7 +240,7 @@ export function SearchModal() {
                     key={c.name}
                     href={c.href}
                     onClick={closeSearch}
-                    className="p-3.5 rounded-2xl bg-white border border-[#EBE6DE] hover:border-slate-800 transition-all text-xs font-semibold text-slate-800 block text-center"
+                    className="p-3.5 rounded-2xl bg-white border border-line hover:border-neutral-800 transition-all text-xs font-semibold text-neutral-800 block text-center"
                   >
                     {c.name}
                   </Link>

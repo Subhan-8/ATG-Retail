@@ -7,41 +7,45 @@ import { Heart, Trash2, ShoppingBag, ArrowRight } from 'lucide-react';
 import { useWishlistStore, useCartStore } from '@/store';
 import { formatPrice } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
+import { useHydrated } from '@/lib/use-hydrated';
 
 export default function WishlistPage() {
   const router = useRouter();
   const { items, removeItem, clearWishlist } = useWishlistStore();
   const { addItem } = useCartStore();
+  const hydrated = useHydrated();
 
   const handleMoveToBag = (slug: string) => {
     router.push(`/product/${slug}`);
   };
 
+  if (!hydrated) return <div className="min-h-[60vh]" aria-busy="true" />;
+
   return (
-    <div className="bg-[#FAF8F5] min-h-screen py-6 sm:py-10 pb-28 md:pb-16">
+    <div className="bg-surface min-h-screen py-6 sm:py-10 pb-28 md:pb-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* Breadcrumb */}
-        <nav className="flex items-center gap-1.5 text-xs text-stone-500 mb-4">
-          <Link href="/" className="hover:text-stone-900 transition-colors">
+        <nav className="flex items-center gap-1.5 text-xs text-neutral-500 mb-4">
+          <Link href="/" className="hover:text-neutral-900 transition-colors">
             Home
           </Link>
           <span>/</span>
-          <span className="text-stone-900 font-medium">Saved Pieces</span>
+          <span className="text-neutral-900 font-medium">Saved Pieces</span>
         </nav>
 
-        <div className="flex items-baseline justify-between mb-6 pb-4 border-b border-stone-200">
+        <div className="flex items-baseline justify-between mb-6 pb-4 border-b border-neutral-200">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-serif text-stone-900 tracking-tight">
+            <h1 className="text-2xl sm:text-3xl text-neutral-900 tracking-tight">
               Your Saved Wishlist
             </h1>
-            <p className="text-xs sm:text-sm text-stone-500 mt-1">
-              Curate your favorite heirlooms and timeless silhouettes.
+            <p className="text-xs sm:text-sm text-neutral-500 mt-1">
+              Pieces you've saved for later.
             </p>
           </div>
           {items.length > 0 && (
             <button
               onClick={clearWishlist}
-              className="text-xs text-stone-500 hover:text-rose-600 transition-colors"
+              className="text-xs text-neutral-500 hover:text-rose-600 transition-colors"
             >
               Clear all
             </button>
@@ -50,20 +54,20 @@ export default function WishlistPage() {
 
         {items.length === 0 ? (
           /* Empty Wishlist State */
-          <div className="bg-white rounded-3xl border border-stone-200 p-8 sm:p-14 text-center max-w-lg mx-auto shadow-xs my-8">
-            <div className="w-16 h-16 rounded-full bg-stone-100 flex items-center justify-center mx-auto mb-4 text-stone-400">
+          <div className="bg-white rounded-2xl border border-neutral-200 p-8 sm:p-14 text-center max-w-lg mx-auto shadow-xs my-8">
+            <div className="w-16 h-16 rounded-full bg-neutral-100 flex items-center justify-center mx-auto mb-4 text-neutral-400">
               <Heart size={28} />
             </div>
-            <h2 className="text-xl font-serif text-stone-900 font-medium">
+            <h2 className="text-xl text-neutral-900 font-medium">
               Your wishlist is waiting for something special
             </h2>
-            <p className="text-xs sm:text-sm text-stone-500 mt-2 max-w-xs mx-auto leading-relaxed">
-              Save pieces you love as you explore our bespoke linen kurtas and heirloom dresses.
+            <p className="text-xs sm:text-sm text-neutral-500 mt-2 max-w-xs mx-auto leading-relaxed">
+              Tap the heart on any piece to save it here.
             </p>
             <div className="mt-6">
               <Link
                 href="/shop"
-                className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-stone-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-stone-800 transition-colors"
+                className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-neutral-900 text-white text-xs font-semibold uppercase tracking-wider hover:bg-neutral-800 transition-colors"
               >
                 <span>Explore Collection</span>
                 <ArrowRight size={14} className="ml-2" />
@@ -76,10 +80,10 @@ export default function WishlistPage() {
             {items.map((item) => (
               <div
                 key={item.productId}
-                className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs flex flex-col group"
+                className="bg-white rounded-2xl border border-neutral-200 overflow-hidden shadow-xs flex flex-col group"
               >
                 {/* Image */}
-                <div className="relative aspect-[3/4] w-full bg-[#F8F6F2] overflow-hidden p-2">
+                <div className="relative aspect-[3/4] w-full bg-surface overflow-hidden p-2">
                   <Link href={`/product/${item.slug}`} className="block relative w-full h-full">
                     <Image
                       src={item.image}
@@ -91,7 +95,7 @@ export default function WishlistPage() {
 
                   <button
                     onClick={() => removeItem(item.productId)}
-                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center text-stone-500 hover:text-rose-600 transition-colors shadow-sm"
+                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center text-neutral-500 hover:text-rose-600 transition-colors shadow-sm"
                     aria-label="Remove from wishlist"
                   >
                     <Trash2 size={15} />
@@ -101,21 +105,21 @@ export default function WishlistPage() {
                 {/* Info */}
                 <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between space-y-3">
                   <div>
-                    <span className="text-[10px] uppercase tracking-wider text-stone-400 font-semibold block">
+                    <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold block">
                       {item.category}
                     </span>
                     <Link
                       href={`/product/${item.slug}`}
-                      className="text-xs sm:text-sm font-semibold text-stone-900 hover:text-amber-800 transition-colors line-clamp-1 mt-0.5"
+                      className="text-xs sm:text-sm font-semibold text-neutral-900 hover:text-amber-800 transition-colors line-clamp-1 mt-0.5"
                     >
                       {item.name}
                     </Link>
                     <div className="flex items-baseline gap-2 mt-1">
-                      <span className="text-xs sm:text-sm font-bold text-stone-900">
+                      <span className="text-xs sm:text-sm font-bold text-neutral-900">
                         {formatPrice(item.price)}
                       </span>
                       {item.compareAtPrice && item.compareAtPrice > item.price && (
-                        <span className="text-[10px] sm:text-xs text-stone-400 line-through">
+                        <span className="text-[10px] sm:text-xs text-neutral-400 line-through">
                           {formatPrice(item.compareAtPrice)}
                         </span>
                       )}
@@ -124,7 +128,7 @@ export default function WishlistPage() {
 
                   <button
                     onClick={() => handleMoveToBag(item.slug)}
-                    className="w-full py-2.5 px-3 rounded-xl bg-stone-900 text-white text-[11px] font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-stone-800 transition-colors cursor-pointer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-neutral-900 text-white text-[11px] font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-neutral-800 transition-colors cursor-pointer"
                   >
                     <ShoppingBag size={13} />
                     <span>Choose Size & Add</span>

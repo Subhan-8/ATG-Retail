@@ -1,363 +1,94 @@
 import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ArrowRight, Sparkles, Shield, HeartHandshake, Leaf, Camera } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
-import { ProductCarousel } from '@/components/product/ProductCarousel';
+import { ArrowRight } from 'lucide-react';
 import { ProductGrid } from '@/components/product/ProductGrid';
-import { CATEGORIES, AGE_GROUPS } from '@/lib/mock-data';
+import { StorePromises } from '@/components/common/StorePromises';
 import { getLiveProducts } from '@/lib/products';
-
-function InstagramIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-    </svg>
-  );
-}
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
+const DEPARTMENTS = [
+  { name: 'Boys', href: '/shop/boys', image: '/atg_boys_banner.jpg' },
+  { name: 'Girls', href: '/shop/girls', image: '/atg_girls_banner.jpg' },
+  { name: 'Baby', href: '/shop/baby', image: '/atg_baby_banner.jpg' },
+];
+
 export default async function HomePage() {
-  const allProducts = await getLiveProducts(40);
-  const featuredPieces = allProducts.slice(0, 8);
-  const newArrivals = allProducts.slice(0, 8);
-  const bestSellers = allProducts.slice(0, 4);
+  const products = await getLiveProducts(40);
+  const newIn = products.slice(0, 8);
 
   return (
-    <div className="space-y-12 sm:space-y-20">
-      {/* 5. HERO SECTION (Mobile Portrait / Desktop Editorial) */}
-      <section className="px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto pt-2 sm:pt-4">
-        <div className="relative rounded-3xl overflow-hidden shadow-sm bg-[#EFECE6] border border-[#EBE6DE]">
-          {/* Hero Background Image */}
-          <div className="relative w-full aspect-[4/5] sm:aspect-[16/9] lg:aspect-[21/9]">
-            <Image
-              src="/atg_hero_banner.jpg"
-              alt="ATG Kids - Little Styles, Big Adventures"
-              fill
-              priority
-              sizes="100vw"
-              className="object-cover object-center"
-            />
-            {/* Gradient Overlay for Readable Typography */}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/15 sm:via-black/25" />
-
-            {/* Hero Text Content */}
-            <div className="absolute inset-0 flex flex-col justify-end p-6 sm:p-10 lg:p-14 text-white max-w-2xl">
-              <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs tracking-[0.25em] font-semibold text-[#DFD5C6] uppercase mb-2">
-                <Sparkles size={13} className="text-[#D9A036]" /> ATG KIDS • FESTIVE & CASUAL CAPSULE 2026
-              </span>
-
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold tracking-tight leading-[1.1] mb-3 text-white">
-                Little Styles, <br className="hidden sm:inline" />Big Adventures.
-              </h1>
-
-              <p className="text-xs sm:text-sm text-slate-200 font-normal leading-relaxed mb-6 max-w-md">
-                Discover our new season collection from Al-Touheed Garments. Tailor-crafted with 100% pure European linen, heirloom hand-smocking, and organic cottons.
-              </p>
-
-              {/* Hero Call to Action Buttons */}
-              <div className="flex items-center gap-3">
-                <Link href="/shop">
-                  <Button variant="primary" size="md" className="bg-white text-slate-900 hover:bg-slate-100 font-semibold px-6">
-                    Shop New Arrivals
-                  </Button>
-                </Link>
-                <Link href="/shop/boys">
-                  <Button variant="outline" size="md" className="border-white/50 text-white hover:bg-white/20 hover:border-white font-medium">
-                    Boys Kurta Set
-                  </Button>
-                </Link>
-              </div>
+    <div className="pb-6">
+      {/* Hero */}
+      <section className="relative">
+        <div className="relative w-full aspect-[4/5] sm:aspect-[16/9] lg:aspect-[21/8] max-h-[78vh] overflow-hidden bg-surface">
+          <Image
+            src="/atg_hero_banner.jpg"
+            alt="Children wearing ATG Kids clothing"
+            fill
+            priority
+            sizes="100vw"
+            className="object-cover object-[50%_30%]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
+          <div className="absolute inset-x-0 bottom-0 max-w-7xl mx-auto px-5 sm:px-8 pb-8 sm:pb-12 text-white">
+            <h1 className="text-[30px] sm:text-5xl font-semibold tracking-tight leading-[1.05] max-w-xl">
+              Kidswear for every day, and every occasion.
+            </h1>
+            <p className="mt-3 text-[15px] sm:text-base text-white/85 max-w-md">
+              From Al-Touheed Garments. What you see is in stock at our shop right now.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href="/shop" className="h-12 px-6 rounded-lg bg-white text-ink text-[14px] font-semibold inline-flex items-center gap-2">
+                Shop new arrivals <ArrowRight size={16} />
+              </Link>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 6. SHOP BY CATEGORY */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="flex items-end justify-between mb-5">
-          <div>
-            <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase">
-              CURATED DEPARTMENTS
-            </span>
-            <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
-              Shop by Category
-            </h2>
-          </div>
-          <Link href="/shop" className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1">
-            All Collections <ArrowRight size={13} />
-          </Link>
-        </div>
-
-        {/* 2-Column Mobile, 4-Column Desktop Category Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-          {CATEGORIES.map((cat) => (
-            <Link
-              key={cat.id}
-              href={cat.href}
-              className="group relative rounded-2xl overflow-hidden aspect-[4/5] bg-[#EFECE6] border border-[#EBE6DE] flex flex-col justify-end p-4 text-white shadow-xs hover:shadow-md transition-all"
-            >
-              <Image
-                src={cat.image}
-                alt={cat.title}
-                fill
-                sizes="(max-width: 640px) 50vw, 25vw"
-                className="object-cover object-center group-hover:scale-105 transition-transform duration-500 ease-out"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-              <div className="relative z-10">
-                <span className="text-[9px] tracking-widest uppercase font-semibold text-[#DFD5C6] block mb-0.5">
-                  {cat.tag}
-                </span>
-                <h3 className="text-base sm:text-lg font-serif font-bold leading-tight">
-                  {cat.name}
-                </h3>
-                <span className="text-[11px] font-medium text-slate-200 mt-1 inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">
-                  Shop now →
-                </span>
+      {/* Departments */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-8 mt-10 sm:mt-14" aria-labelledby="dept-heading">
+        <h2 id="dept-heading" className="sr-only">Shop by department</h2>
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-5">
+          {DEPARTMENTS.map((d) => (
+            <Link key={d.href} href={d.href} className="group block">
+              <div className="relative aspect-[3/4] rounded-[var(--radius-card)] overflow-hidden bg-surface">
+                <Image
+                  src={d.image}
+                  alt=""
+                  fill
+                  sizes="(max-width: 640px) 33vw, 30vw"
+                  className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                />
               </div>
+              <p className="mt-2 text-[14px] sm:text-base font-semibold flex items-center gap-1">
+                {d.name}
+                <ArrowRight size={14} className="text-muted transition-transform group-hover:translate-x-0.5" />
+              </p>
             </Link>
           ))}
         </div>
       </section>
 
-      {/* 7. NEW ARRIVALS (Mobile Horizontal Scroll Carousel) */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <ProductCarousel
-          products={newArrivals}
-          title="New Season Arrivals"
-          subtitle="JUST UNPACKED"
-          viewAllHref="/shop"
-        />
-      </section>
-
-      {/* 7b. FEATURED HANDCRAFTED COLLECTION */}
-      {featuredPieces.length > 0 && (
-        <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-          <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-3xl p-5 sm:p-8">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 gap-2">
-              <div>
-                <span className="inline-flex items-center gap-1.5 text-[10px] tracking-[0.25em] font-semibold text-[#B36B4F] uppercase">
-                  <Sparkles size={11} className="text-[#B36B4F]" />
-                  CURATED SELECTION
-                </span>
-                <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-1">
-                  Featured Collection
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Handcrafted favorites tailored with skin-friendly fabrics for effortless everyday elegance.
-                </p>
-              </div>
-              <Link
-                href="/shop"
-                className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1 self-start sm:self-auto"
-              >
-                Explore Full Collection ({allProducts.length}) <ArrowRight size={13} />
-              </Link>
-            </div>
-
-            <ProductGrid products={featuredPieces} />
+      {/* New in */}
+      {newIn.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-8 mt-12 sm:mt-16" aria-labelledby="new-heading">
+          <div className="flex items-baseline justify-between mb-4 sm:mb-6">
+            <h2 id="new-heading" className="text-[20px] sm:text-2xl font-semibold tracking-tight">
+              New in
+            </h2>
+            <Link href="/shop" className="text-[14px] font-medium underline underline-offset-4 py-2">
+              View all{products.length > newIn.length ? ` (${products.length})` : ''}
+            </Link>
           </div>
+          <ProductGrid products={newIn} />
         </section>
       )}
 
-      {/* 8. SHOP BY AGE */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="bg-[#F4EFEA] rounded-3xl p-6 sm:p-8 border border-[#EAE3D8]">
-          <div className="text-center max-w-md mx-auto mb-6">
-            <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase">
-              TAILORED SIZING
-            </span>
-            <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
-              Shop by Child&apos;s Age
-            </h2>
-            <p className="text-xs text-slate-600 mt-1">
-              Select an age bracket to discover clothes with comfort-tested stretch and growth room.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            {AGE_GROUPS.map((age) => (
-              <Link
-                key={age.value}
-                href={`/shop/${age.category}?age=${encodeURIComponent(age.value)}`}
-                className="bg-white rounded-2xl p-4 text-center border border-[#E5DFD4] hover:border-slate-800 hover:shadow-sm transition-all group cursor-pointer"
-              >
-                <div className="w-10 h-10 rounded-full bg-[#FAF8F5] mx-auto flex items-center justify-center text-slate-900 font-bold text-xs mb-2 group-hover:bg-slate-900 group-hover:text-white transition-colors">
-                  {age.value.split('-')[0]}
-                </div>
-                <h4 className="text-xs font-bold text-slate-900">{age.label}</h4>
-                <p className="text-[10px] text-slate-400 mt-0.5">{age.count}</p>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 9. FEATURED COLLECTION SPOTLIGHT */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center bg-white rounded-3xl p-6 sm:p-10 border border-[#EBE6DE]">
-          <div className="relative aspect-[4/5] rounded-2xl overflow-hidden bg-[#F1ECE6]">
-            <Image
-              src="/boy_kurta.jpg"
-              alt="Linen Kurta Capsule"
-              fill
-              sizes="(max-width: 1024px) 100vw, 50vw"
-              className="object-cover"
-            />
-          </div>
-
-          <div className="space-y-5">
-            <span className="text-[10px] tracking-[0.25em] font-semibold text-[#B36B4F] uppercase">
-              CAPSULE HIGHLIGHT
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900 leading-tight">
-              The Festive Heritage Set
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Designed with timeless South Asian heritage silhouettes, our linen kurtas feature zero-itch collar bindings, natural mother-of-pearl buttons, and hand-embroidered neckline motifs.
-            </p>
-
-            <div className="grid grid-cols-2 gap-4 pt-2">
-              <div className="border-l-2 border-[#B36B4F] pl-3">
-                <h5 className="text-xs font-bold text-slate-900">100% Breathable</h5>
-                <p className="text-[11px] text-slate-500">Natural European flax yarn</p>
-              </div>
-              <div className="border-l-2 border-[#B36B4F] pl-3">
-                <h5 className="text-xs font-bold text-slate-900">Hypoallergenic</h5>
-                <p className="text-[11px] text-slate-500">Safe for sensitive child skin</p>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <Link href="/shop/boys">
-                <Button variant="primary" size="md">
-                  Explore Boys Kurta Line
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 10. PROMOTIONAL BANNER */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="relative rounded-3xl bg-slate-900 text-white overflow-hidden p-6 sm:p-12 text-center">
-          <div className="relative z-10 max-w-lg mx-auto space-y-3">
-            <span className="text-[10px] tracking-[0.25em] font-semibold text-[#D9A036] uppercase">
-              LIMITED TIME OFFER
-            </span>
-            <h3 className="text-2xl sm:text-3xl font-serif font-bold">
-              Festive Gifting Capsule
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Receive a complimentary embroidered cotton keepsake bag with every purchase of 2 or more complete suits.
-            </p>
-            <div className="pt-3">
-              <Link href="/shop/sale">
-                <Button variant="secondary" size="md" className="font-semibold bg-white text-slate-900">
-                  Shop Special Offers →
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 11. BEST SELLERS GRID */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="flex items-end justify-between mb-5">
-          <div>
-            <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase">
-              PARENT FAVORITES
-            </span>
-            <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
-              Most Loved Pieces
-            </h2>
-          </div>
-          <Link href="/shop" className="text-xs font-semibold text-slate-700 hover:text-slate-900 flex items-center gap-1">
-            View All <ArrowRight size={13} />
-          </Link>
-        </div>
-
-        <ProductGrid products={bestSellers} />
-      </section>
-
-      {/* 12. BRAND STORY & TRUST PERKS */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-3xl p-6 sm:p-12 text-center">
-          <span className="text-[10px] tracking-[0.25em] font-semibold text-[#B36B4F] uppercase">
-            OUR PROMISE
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900 mt-1 mb-4">
-            Comfort Without Compromise
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-600 max-w-xl mx-auto leading-relaxed mb-8">
-            Every garment at ATG Kids / Al-Touheed Garments is crafted to outlast seasons and be passed down through siblings. We combine traditional embroidery art with baby-soft natural textiles.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 max-w-3xl mx-auto text-left">
-            <div className="p-4 rounded-2xl bg-white border border-[#EBE6DE]">
-              <Leaf className="text-[#388E3C] mb-2" size={24} />
-              <h4 className="text-xs font-bold text-slate-900">100% Organic & Pure</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Chemical-free AZO dyes that prevent infant skin irritation.</p>
-            </div>
-            <div className="p-4 rounded-2xl bg-white border border-[#EBE6DE]">
-              <Shield className="text-[#2C5282] mb-2" size={24} />
-              <h4 className="text-xs font-bold text-slate-900">Live Stock Guarantee</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Directly synchronized with our local store warehouse.</p>
-            </div>
-            <div className="p-4 rounded-2xl bg-white border border-[#EBE6DE]">
-              <HeartHandshake className="text-[#B36B4F] mb-2" size={24} />
-              <h4 className="text-xs font-bold text-slate-900">Lifetime Returns</h4>
-              <p className="text-[11px] text-slate-500 mt-0.5">Need a different size or style? Enjoy our lifetime returns and exchange guarantee.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 14. INSTAGRAM & SOCIAL COMMUNITY */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="text-center max-w-md mx-auto mb-6">
-          <span className="text-[10px] tracking-[0.2em] font-semibold text-[#B36B4F] uppercase flex items-center justify-center gap-1">
-            <InstagramIcon size={13} /> @ATGKIDS.OFFICIAL
-          </span>
-          <h2 className="text-xl sm:text-2xl font-serif font-bold text-slate-900 mt-0.5">
-            Moments in ATG Kids
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">Tag #ATGKids to be featured in our seasonal lookbook.</p>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4">
-          {[
-            '/atg_boys_banner.jpg',
-            '/atg_girls_banner.jpg',
-            '/atg_baby_banner.jpg',
-            '/atg_hero_banner.jpg',
-          ].map((img, i) => (
-            <div key={i} className="relative aspect-square rounded-2xl overflow-hidden bg-[#F3EFE8] group">
-              <Image src={img} alt="ATG Kids Style" fill sizes="25vw" className="object-cover group-hover:scale-105 transition-transform duration-300" />
-              <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                <InstagramIcon size={22} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+      <StorePromises className="mt-14 sm:mt-20" />
     </div>
   );
 }

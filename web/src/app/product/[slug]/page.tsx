@@ -66,7 +66,7 @@ export default async function ProductDetailPage({
         p.id !== product.id &&
         (p.category === product.category || p.gender === product.gender)
     )
-    .slice(0, 4);
+    .slice(0, 8);
 
   // Structured Data (JSON-LD) for SEO Rich Results
   const jsonLd = {
@@ -88,11 +88,10 @@ export default async function ProductDetailPage({
         : 'https://schema.org/OutOfStock',
       itemCondition: 'https://schema.org/NewCondition',
     },
-    aggregateRating: {
-      '@type': 'AggregateRating',
-      ratingValue: product.rating,
-      reviewCount: product.reviewCount,
-    },
+    // Only real reviews may be advertised to search engines
+    ...(product.reviewCount > 0
+      ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: product.rating, reviewCount: product.reviewCount } }
+      : {}),
   };
 
   return (

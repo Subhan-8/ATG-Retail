@@ -2,12 +2,11 @@
 
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
-import { SlidersHorizontal, ArrowUpDown, X, Sparkles, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { SlidersHorizontal, ArrowUpDown, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product, FilterState, SortOption } from '@/types';
 import { ProductCard } from '@/components/product/ProductCard';
 import { FilterDrawer } from '@/components/shop/FilterDrawer';
-import { SortDrawer } from '@/components/shop/SortDrawer';
-import { formatPrice } from '@/lib/utils';
+import { SortDrawer, SORT_OPTIONS } from '@/components/shop/SortDrawer';
 import { matchesSmartSearch } from '@/lib/search';
 import { getSizeWeight } from '@/lib/products';
 
@@ -118,19 +117,16 @@ export function ShopCatalog({
 
   const [filters, setFilters] = useState<FilterState>(() => {
     if (initialCategory && initialCategory !== 'all') {
-      if (initialCategory === 'sale') {
-        return { ...DEFAULT_FILTERS, onSaleOnly: true };
-      }
       return { ...DEFAULT_FILTERS, category: [initialCategory] };
     }
     return DEFAULT_FILTERS;
   });
 
-  const [sortOption, setSortOption] = useState<SortOption>('featured');
+  const [sortOption, setSortOption] = useState<SortOption>('newest');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isSortOpen, setIsSortOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(24);
+  const pageSize = 24;
 
   // Reset to page 1 whenever filters, sorting, or search change
   React.useEffect(() => {
@@ -145,7 +141,6 @@ export function ShopCatalog({
     if (filters.ageRange.length > 0) count += filters.ageRange.length;
     if (filters.size.length > 0) count += filters.size.length;
     if (filters.inStockOnly) count += 1;
-    if (filters.onSaleOnly && initialCategory !== 'sale') count += 1;
     if (filters.maxPrice < 15000) count += 1;
     if (searchQuery.trim()) count += 1;
     return count;
@@ -170,9 +165,7 @@ export function ShopCatalog({
         if (!isSearchMatch) return false;
 
         // Category filter (supports categories from the app like "Boy F/S", "Girl WTR")
-        if (initialCategory === 'sale' || filters.onSaleOnly) {
-          if (!product.compareAtPrice || product.compareAtPrice <= product.price) return false;
-        } else if (filters.category.length > 0) {
+        if (filters.category.length > 0) {
           const catMatch = filters.category.some((c) => {
             const cLower = c.toLowerCase();
             return (
@@ -273,366 +266,166 @@ export function ShopCatalog({
   const handleResetFilters = () => {
     setSearchQuery('');
     if (initialCategory && initialCategory !== 'all') {
-      if (initialCategory === 'sale') {
-        setFilters({ ...DEFAULT_FILTERS, onSaleOnly: true });
-      } else {
-        setFilters({ ...DEFAULT_FILTERS, category: [initialCategory] });
-      }
+      setFilters({ ...DEFAULT_FILTERS, category: [initialCategory] });
     } else {
       setFilters(DEFAULT_FILTERS);
     }
   };
 
-  const getSortLabel = (sort: SortOption) => {
-    switch (sort) {
-      case 'newest':
-        return 'Newest';
-      case 'price-asc':
-        return 'Price: Low';
-      case 'price-desc':
-        return 'Price: High';
-      case 'rating':
-        return 'Top Rated';
-      case 'best-selling':
-        return 'Best Sellers';
-      default:
-        return 'Featured';
-    }
-  };
+  const sortLabel = SORT_OPTIONS.find((o) => o.value === sortOption)?.label || 'Newest';
 
   const categoryChips = [
-    { label: 'All Pieces', href: '/shop', active: !initialCategory || initialCategory === 'all' },
+    { label: 'Shop all', href: '/shop', active: !initialCategory || initialCategory === 'all' },
     { label: 'Boys', href: '/shop/boys', active: initialCategory === 'boys' },
     { label: 'Girls', href: '/shop/girls', active: initialCategory === 'girls' },
-    { label: 'Baby & Newborn', href: '/shop/baby', active: initialCategory === 'baby' },
-    { label: 'Seasonal Sale', href: '/shop/sale', active: initialCategory === 'sale' },
+    { label: 'Baby', href: '/shop/baby', active: initialCategory === 'baby' },
   ];
 
+  const chip = 'inline-flex items-center gap-1 h-8 px-3 rounded-full border border-line text-[13px]';
+
   return (
-    <div className="bg-[#FAF8F5] min-h-screen pb-24 md:pb-16">
-      {/* Category Hero / Header */}
-      <section className="bg-white border-b border-stone-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-6">
-          {/* Breadcrumb */}
-          <nav className="flex items-center gap-1.5 text-xs text-stone-500 mb-3">
-            <Link href="/" className="hover:text-stone-900 transition-colors">
-              Home
+    <div className="pb-10">
+      {/* Heading */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-8 pt-5 sm:pt-8">
+        <h1 className="text-[24px] sm:text-3xl font-semibold tracking-tight">{pageTitle || 'Shop all'}</h1>
+        {pageDescription && <p className="mt-1.5 text-[14px] text-muted max-w-xl">{pageDescription}</p>}
+
+        <nav className="mt-4 -mx-4 px-4 sm:mx-0 sm:px-0 flex gap-2 overflow-x-auto no-scrollbar" aria-label="Categories">
+          {categoryChips.map((c) => (
+            <Link
+              key={c.href}
+              href={c.href}
+              aria-current={c.active ? 'page' : undefined}
+              className={`shrink-0 h-9 px-4 rounded-full text-[14px] inline-flex items-center border transition-colors ${
+                c.active ? 'bg-ink text-white border-ink' : 'border-line text-ink-soft hover:border-line-strong'
+              }`}
+            >
+              {c.label}
             </Link>
-            <span>/</span>
-            <Link href="/shop" className="hover:text-stone-900 transition-colors">
-              Shop
-            </Link>
-            {initialCategory && (
-              <>
-                <span>/</span>
-                <span className="text-stone-900 capitalize font-medium">{initialCategory}</span>
-              </>
-            )}
-          </nav>
-
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-serif text-stone-900 tracking-tight">
-                {pageTitle || 'The Children’s Collection'}
-              </h1>
-              <p className="mt-1.5 text-xs sm:text-sm text-stone-600 max-w-xl leading-relaxed">
-                {pageDescription ||
-                  'Ethically tailored organic cottons, European flax linens, and timeless heirloom silhouettes created for carefree comfort.'}
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 text-xs text-stone-500 font-medium">
-              <div>
-                Showing <span className="font-semibold text-stone-900">{filteredProducts.length > 0 ? startIndex + 1 : 0}–{endIndex}</span> of <span className="font-semibold text-stone-900">{filteredProducts.length}</span> pieces
-              </div>
-              {totalPages > 1 && (
-                <div className="hidden sm:inline-flex items-center gap-1.5 text-stone-600 border-l border-stone-200 pl-3">
-                  Page <span className="font-semibold text-stone-900">{currentPage}</span> of <span className="font-semibold text-stone-900">{totalPages}</span>
-                </div>
-              )}
-              <div className="inline-flex items-center gap-1.5 bg-stone-100 rounded-lg p-0.5 border border-stone-200">
-                <span className="text-[10px] uppercase font-semibold text-stone-500 px-1">Per page:</span>
-                {[24, 48].map((sz) => (
-                  <button
-                    key={sz}
-                    onClick={() => {
-                      setPageSize(sz);
-                      setCurrentPage(1);
-                    }}
-                    className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                      pageSize === sz
-                        ? 'bg-stone-900 text-white shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
-                    }`}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Category Chips (Horizontal Scroll on Mobile) */}
-          <div className="mt-5 -mx-4 px-4 sm:mx-0 sm:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-            {categoryChips.map((chip) => (
-              <Link
-                key={chip.label}
-                href={chip.href}
-                className={`text-xs px-3.5 py-1.5 rounded-full whitespace-nowrap transition-all border ${
-                  chip.active
-                    ? 'bg-stone-900 text-white border-stone-900 font-medium shadow-xs'
-                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100 hover:border-stone-300'
-                }`}
-              >
-                {chip.label}
-              </Link>
-            ))}
-          </div>
-
-          {/* Item Code & Smart Clothing Search Bar */}
-          <div className="mt-4 pt-3 border-t border-stone-100 flex items-center gap-2">
-            <div className="relative flex-1 max-w-md">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search summer clothes, winter clothes, item codes (e.g. 4470)..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 bg-stone-50/70 text-xs sm:text-sm font-medium text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-800 focus:bg-white transition-all shadow-2xs"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-0.5 cursor-pointer"
-                  aria-label="Clear search query"
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            {searchQuery && (
-              <span className="text-[11px] text-stone-500 font-medium whitespace-nowrap">
-                Found {filteredProducts.length} pieces
-              </span>
-            )}
-          </div>
-        </div>
+          ))}
+        </nav>
       </section>
 
-      {/* Sticky Mobile Filter & Sort Bar */}
-      <div className="sticky top-14 sm:top-16 z-20 bg-white/95 backdrop-blur-md border-b border-stone-200 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-          {/* Mobile Filter Button */}
-          <button
-            onClick={() => setIsFilterOpen(true)}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-stone-50 border border-stone-200 text-stone-800 text-xs font-semibold hover:bg-stone-100 transition-colors"
-          >
-            <SlidersHorizontal size={14} className="text-stone-700" />
-            <span>Filters</span>
-            {activeFilterCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-stone-900 text-white text-[10px] flex items-center justify-center font-bold">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-
-          {/* Sort Button */}
-          <button
-            onClick={() => setIsSortOpen(true)}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-stone-50 border border-stone-200 text-stone-800 text-xs font-semibold hover:bg-stone-100 transition-colors"
-          >
-            <ArrowUpDown size={14} className="text-stone-700" />
-            <span>Sort: {getSortLabel(sortOption)}</span>
-          </button>
-
-          {/* Desktop fast clear if filters active */}
-          {activeFilterCount > 0 && (
-            <button
-              onClick={handleResetFilters}
-              className="hidden sm:inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-900 transition-colors"
-            >
-              <X size={13} />
-              <span>Clear filters</span>
+      {/* Sticky toolbar */}
+      <div className="sticky top-14 sm:top-16 z-20 bg-canvas/95 backdrop-blur border-b border-line mt-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-12 flex items-center justify-between gap-3">
+          <p className="text-[13px] text-muted" aria-live="polite">
+            {isLoading ? 'Loading…' : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'item' : 'items'}`}
+          </p>
+          <div className="flex items-center gap-1 -mr-2">
+            <button onClick={() => setIsFilterOpen(true)} className="h-11 px-2.5 flex items-center gap-1.5 text-[14px] font-medium">
+              <SlidersHorizontal size={16} strokeWidth={1.7} /> Filter
+              {activeFilterCount > 0 && (
+                <span className="min-w-5 h-5 px-1 rounded-full bg-ink text-white text-[11px] flex items-center justify-center">{activeFilterCount}</span>
+              )}
             </button>
-          )}
+            <button onClick={() => setIsSortOpen(true)} className="h-11 px-2.5 flex items-center gap-1.5 text-[14px] font-medium">
+              <ArrowUpDown size={16} strokeWidth={1.7} /> <span className="hidden sm:inline">Sort: </span>{sortLabel}
+            </button>
+          </div>
         </div>
 
-        {/* Active Filter Pills Bar */}
         {activeFilterCount > 0 && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-stone-100 bg-stone-50/70">
-            <span className="text-[11px] font-medium text-stone-500 whitespace-nowrap mr-1">Active:</span>
-
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
             {searchQuery.trim() && (
-              <span className="inline-flex items-center gap-1 text-[11px] bg-stone-900 text-white px-2 py-0.5 rounded-full font-medium">
-                Search: &ldquo;{searchQuery}&rdquo;
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="hover:text-amber-200 cursor-pointer"
-                >
-                  <X size={11} />
-                </button>
-              </span>
+              <button onClick={() => setSearchQuery('')} className={chip}>
+                &ldquo;{searchQuery}&rdquo; <X size={13} />
+              </button>
             )}
-
-            {filters.inStockOnly && (
-              <span className="inline-flex items-center gap-1 text-[11px] bg-white border border-stone-200 text-stone-800 px-2 py-0.5 rounded-full">
-                In Stock
-                <button
-                  onClick={() => setFilters({ ...filters, inStockOnly: false })}
-                  className="hover:text-stone-900"
-                >
-                  <X size={11} />
+            {!initialCategory &&
+              filters.category.map((cat) => (
+                <button key={cat} onClick={() => setFilters({ ...filters, category: filters.category.filter((c) => c !== cat) })} className={`${chip} capitalize`}>
+                  {cat.toLowerCase()} <X size={13} />
                 </button>
-              </span>
-            )}
-
-            {filters.category.map((cat) => (
-              <span
-                key={cat}
-                className="inline-flex items-center gap-1 text-[11px] bg-white border border-stone-200 text-stone-800 px-2 py-0.5 rounded-full capitalize"
-              >
-                {cat}
-                <button
-                  onClick={() =>
-                    setFilters({
-                      ...filters,
-                      category: filters.category.filter((c) => c !== cat),
-                    })
-                  }
-                  className="hover:text-stone-900"
-                >
-                  <X size={11} />
-                </button>
-              </span>
+              ))}
+            {filters.gender.map((g) => (
+              <button key={g} onClick={() => setFilters({ ...filters, gender: filters.gender.filter((x) => x !== g) })} className={`${chip} capitalize`}>
+                {g} <X size={13} />
+              </button>
             ))}
-
             {filters.size.map((sz) => (
-              <span
-                key={sz}
-                className="inline-flex items-center gap-1 text-[11px] bg-white border border-stone-200 text-stone-800 px-2 py-0.5 rounded-full"
-              >
-                Size {sz}
-                <button
-                  onClick={() =>
-                    setFilters({
-                      ...filters,
-                      size: filters.size.filter((s) => s !== sz),
-                    })
-                  }
-                  className="hover:text-stone-900"
-                >
-                  <X size={11} />
-                </button>
-              </span>
+              <button key={sz} onClick={() => setFilters({ ...filters, size: filters.size.filter((x) => x !== sz) })} className={chip}>
+                Size {sz} <X size={13} />
+              </button>
             ))}
-
-            {filters.maxPrice < 6000 && (
-              <span className="inline-flex items-center gap-1 text-[11px] bg-white border border-stone-200 text-stone-800 px-2 py-0.5 rounded-full">
-                Under {formatPrice(filters.maxPrice)}
-                <button
-                  onClick={() => setFilters({ ...filters, maxPrice: 6000 })}
-                  className="hover:text-stone-900"
-                >
-                  <X size={11} />
-                </button>
-              </span>
+            {filters.maxPrice < 15000 && (
+              <button onClick={() => setFilters({ ...filters, maxPrice: 15000 })} className={chip}>
+                Under Rs {filters.maxPrice.toLocaleString()} <X size={13} />
+              </button>
             )}
-
-            <button
-              onClick={handleResetFilters}
-              className="text-[11px] text-amber-800 font-semibold whitespace-nowrap ml-2 hover:underline"
-            >
-              Reset all
+            <button onClick={handleResetFilters} className="shrink-0 h-8 px-2 text-[13px] underline underline-offset-4">
+              Clear all
             </button>
           </div>
         )}
       </div>
 
-      {/* Main Catalog Grid */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6" id="catalog-content">
-        {filteredProducts.length > 0 ? (
+      {/* Grid */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-5" id="catalog-content">
+        {isLoading ? (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-7 sm:gap-x-5" aria-hidden="true">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i}>
+                <div className="aspect-[4/5] rounded-[var(--radius-card)] bg-surface animate-pulse" />
+                <div className="h-3 bg-surface rounded mt-3 w-3/4" />
+                <div className="h-3 bg-surface rounded mt-2 w-1/3" />
+              </div>
+            ))}
+          </div>
+        ) : filteredProducts.length > 0 ? (
           <>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5 md:gap-6">
-              {currentPieces.map((product) => (
-                <ProductCard key={product.id} product={product} />
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-7 sm:gap-x-5 sm:gap-y-9">
+              {currentPieces.map((product, idx) => (
+                <ProductCard key={product.id} product={product} priority={idx < 4} />
               ))}
             </div>
 
-            {/* Pagination Controls */}
             {totalPages > 1 && (
-              <div className="mt-12 pt-6 border-t border-stone-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="text-xs text-stone-500 order-2 sm:order-1 text-center sm:text-left">
-                  Showing <span className="font-semibold text-stone-800">{startIndex + 1}–{endIndex}</span> of <span className="font-semibold text-stone-800">{filteredProducts.length}</span> pieces (Page {currentPage} of {totalPages})
-                </div>
-
-                <nav className="flex items-center gap-1 order-1 sm:order-2 flex-wrap justify-center" aria-label="Catalog pagination">
-                  <button
-                    onClick={() => handlePageChange(currentPage - 1)}
-                    disabled={currentPage <= 1}
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 hover:border-stone-400 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer mr-1"
-                    aria-label="Previous page"
-                  >
-                    <ChevronLeft size={15} />
-                    <span className="hidden sm:inline">Previous</span>
-                  </button>
-
-                  {pageNumbers.map((p, idx) => {
-                    if (p === '...') {
-                      return (
-                        <span key={`ellipsis-${idx}`} className="px-2 py-1 text-xs text-stone-400 select-none">
-                          •••
-                        </span>
-                      );
-                    }
-                    const isCurrent = p === currentPage;
-                    return (
-                      <button
-                        key={p}
-                        onClick={() => handlePageChange(Number(p))}
-                        className={`w-9 h-9 text-xs font-bold rounded-xl transition-all flex items-center justify-center cursor-pointer ${
-                          isCurrent
-                            ? 'bg-stone-900 text-white shadow-sm'
-                            : 'bg-white text-stone-700 border border-stone-200 hover:border-stone-400 hover:bg-stone-50'
-                        }`}
-                        aria-current={isCurrent ? 'page' : undefined}
-                      >
-                        {p}
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    onClick={() => handlePageChange(currentPage + 1)}
-                    disabled={currentPage >= totalPages}
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 hover:border-stone-400 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer ml-1"
-                    aria-label="Next page"
-                  >
-                    <span className="hidden sm:inline">Next</span>
-                    <ChevronRight size={15} />
-                  </button>
-                </nav>
-              </div>
+              <nav className="mt-12 flex items-center justify-center gap-1" aria-label="Pagination">
+                <button
+                  onClick={() => handlePageChange(currentPage - 1)}
+                  disabled={currentPage <= 1}
+                  className="w-11 h-11 flex items-center justify-center rounded-lg disabled:opacity-30"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                {pageNumbers.map((p, idx) =>
+                  p === '...' ? (
+                    <span key={`gap-${idx}`} className="w-8 text-center text-muted">…</span>
+                  ) : (
+                    <button
+                      key={p}
+                      onClick={() => handlePageChange(Number(p))}
+                      aria-current={p === currentPage ? 'page' : undefined}
+                      className={`w-11 h-11 rounded-lg text-[14px] ${p === currentPage ? 'bg-ink text-white font-semibold' : 'text-ink-soft hover:bg-surface'}`}
+                    >
+                      {p}
+                    </button>
+                  )
+                )}
+                <button
+                  onClick={() => handlePageChange(currentPage + 1)}
+                  disabled={currentPage >= totalPages}
+                  className="w-11 h-11 flex items-center justify-center rounded-lg disabled:opacity-30"
+                  aria-label="Next page"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </nav>
             )}
           </>
         ) : (
-          <div className="text-center py-20 px-4 bg-white rounded-2xl border border-stone-200 my-8 shadow-xs max-w-lg mx-auto">
-            <div className="w-14 h-14 rounded-full bg-stone-100 flex items-center justify-center mx-auto mb-4 text-stone-400">
-              <SlidersHorizontal size={24} />
-            </div>
-            <h3 className="text-lg font-serif text-stone-900 font-medium">No matching designs</h3>
-            <p className="text-xs sm:text-sm text-stone-500 mt-1 max-w-xs mx-auto leading-relaxed">
-              We couldn't find any pieces matching your chosen criteria. Try adjusting the size or price range.
-            </p>
-            <button
-              onClick={handleResetFilters}
-              className="mt-5 inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors"
-            >
-              Reset Filters
+          <div className="text-center py-20 max-w-sm mx-auto">
+            <h2 className="text-[17px] font-semibold">Nothing matches those filters</h2>
+            <p className="text-[14px] text-muted mt-1.5">Try a different size or category, or clear the filters.</p>
+            <button onClick={handleResetFilters} className="mt-5 h-11 px-5 rounded-lg bg-ink text-white text-[14px] font-semibold">
+              Clear filters
             </button>
           </div>
         )}
-      </main>
+      </div>
 
-      {/* Filter and Sort Drawers */}
       <FilterDrawer
         isOpen={isFilterOpen}
         onClose={() => setIsFilterOpen(false)}
@@ -645,12 +438,7 @@ export function ShopCatalog({
         availableGenders={availableGenders}
       />
 
-      <SortDrawer
-        isOpen={isSortOpen}
-        onClose={() => setIsSortOpen(false)}
-        currentSort={sortOption}
-        onSortChange={setSortOption}
-      />
+      <SortDrawer isOpen={isSortOpen} onClose={() => setIsSortOpen(false)} currentSort={sortOption} onSortChange={setSortOption} />
     </div>
   );
 }

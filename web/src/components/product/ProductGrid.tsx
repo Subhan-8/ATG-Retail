@@ -11,13 +11,13 @@ export function ProductGrid({ products, emptyMessage = 'No products found matchi
   if (products.length === 0) {
     return (
       <div className="py-16 text-center">
-        <p className="text-sm text-slate-500">{emptyMessage}</p>
+        <p className="text-[15px] text-muted">{emptyMessage}</p>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-7 sm:gap-x-5 sm:gap-y-9">
       {products.map((product, idx) => (
         <ProductCard key={product.id} product={product} priority={idx < 4} />
       ))}

@@ -3,103 +3,71 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, LayoutGrid, Search, Heart, ShoppingBag } from 'lucide-react';
-import { useCartStore, useWishlistStore, useSearchStore } from '@/store';
+import { Home, LayoutGrid, Heart, ShoppingBag } from 'lucide-react';
+import { useCartStore, useWishlistStore } from '@/store';
 import { cn } from '@/lib/utils';
+import { useHydrated } from '@/lib/use-hydrated';
+
+// Pages with their own bottom action bar (Add to bag / Checkout / Pay) — two stacked bars
+// would eat a third of a small phone screen.
+const HIDDEN_ON = ['/product/', '/checkout', '/cart'];
+
+function Count({ n }: { n: number }) {
+  if (n <= 0) return null;
+  return (
+    <span className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-ink text-white text-[10px] font-semibold flex items-center justify-center">
+      {n}
+    </span>
+  );
+}
 
 export function MobileBottomNav() {
   const pathname = usePathname();
   const { getItemCount, openCart } = useCartStore();
   const { items: wishlistItems } = useWishlistStore();
-  const { openSearch } = useSearchStore();
+  const hydrated = useHydrated();
 
-  const cartCount = getItemCount();
-  const wishlistCount = wishlistItems.length;
+  if (HIDDEN_ON.some((p) => pathname.startsWith(p))) return null;
 
-  const isHome = pathname === '/';
-  const isShop = pathname.startsWith('/shop');
-  const isWishlist = pathname === '/wishlist';
+  const cartCount = hydrated ? getItemCount() : 0;
+  const wishlistCount = hydrated ? wishlistItems.length : 0;
+
+  const tab = (active: boolean) =>
+    cn('flex flex-col items-center justify-center gap-1 h-full text-[11px]', active ? 'text-ink font-semibold' : 'text-muted');
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/95 backdrop-blur-md border-t border-[#EBE6DE] shadow-lg">
-      <div className="grid grid-cols-5 h-16 items-center px-1 max-w-md mx-auto">
-        {/* Home */}
-        <Link
-          href="/"
-          className={cn(
-            'flex flex-col items-center justify-center h-full space-y-1 transition-colors relative',
-            isHome ? 'text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-          )}
-        >
-          <Home size={20} strokeWidth={isHome ? 2.3 : 1.8} />
-          <span className="text-[10px] tracking-tight">Home</span>
-          {isHome && (
-            <span className="absolute top-1 w-1 h-1 bg-slate-900 rounded-full" />
-          )}
-        </Link>
-
-        {/* Shop / Categories */}
-        <Link
-          href="/shop"
-          className={cn(
-            'flex flex-col items-center justify-center h-full space-y-1 transition-colors relative',
-            isShop ? 'text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-          )}
-        >
-          <LayoutGrid size={20} strokeWidth={isShop ? 2.3 : 1.8} />
-          <span className="text-[10px] tracking-tight">Shop</span>
-          {isShop && (
-            <span className="absolute top-1 w-1 h-1 bg-slate-900 rounded-full" />
-          )}
-        </Link>
-
-        {/* Search */}
-        <button
-          onClick={openSearch}
-          className="flex flex-col items-center justify-center h-full space-y-1 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-        >
-          <Search size={20} strokeWidth={1.8} />
-          <span className="text-[10px] tracking-tight">Search</span>
-        </button>
-
-        {/* Wishlist */}
-        <Link
-          href="/wishlist"
-          className={cn(
-            'flex flex-col items-center justify-center h-full space-y-1 transition-colors relative',
-            isWishlist ? 'text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'
-          )}
-        >
-          <div className="relative">
-            <Heart size={20} strokeWidth={isWishlist ? 2.3 : 1.8} />
-            {wishlistCount > 0 && (
-              <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 bg-[#B36B4F] text-white text-[9px] font-bold rounded-full flex items-center justify-center">
-                {wishlistCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] tracking-tight">Wishlist</span>
-          {isWishlist && (
-            <span className="absolute top-1 w-1 h-1 bg-slate-900 rounded-full" />
-          )}
-        </Link>
-
-        {/* Cart */}
-        <button
-          onClick={openCart}
-          className="flex flex-col items-center justify-center h-full space-y-1 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-        >
-          <div className="relative">
-            <ShoppingBag size={20} strokeWidth={1.8} />
-            {cartCount > 0 && (
-              <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 bg-slate-900 text-white text-[9px] font-bold rounded-full flex items-center justify-center">
-                {cartCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] tracking-tight">Bag</span>
-        </button>
-      </div>
-    </nav>
+    <>
+      {/* Reserves space so the fixed bar never covers page content */}
+      <div className="h-16 lg:hidden pb-safe" aria-hidden="true" />
+      <nav
+        className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-canvas/95 backdrop-blur border-t border-line pb-safe"
+        aria-label="Primary"
+      >
+        <div className="grid grid-cols-4 h-16 max-w-md mx-auto">
+          <Link href="/" className={tab(pathname === '/')}>
+            <Home size={21} strokeWidth={pathname === '/' ? 2 : 1.6} />
+            Home
+          </Link>
+          <Link href="/shop" className={tab(pathname.startsWith('/shop'))}>
+            <LayoutGrid size={21} strokeWidth={pathname.startsWith('/shop') ? 2 : 1.6} />
+            Shop
+          </Link>
+          <Link href="/wishlist" className={tab(pathname === '/wishlist')}>
+            <span className="relative">
+              <Heart size={21} strokeWidth={pathname === '/wishlist' ? 2 : 1.6} />
+              <Count n={wishlistCount} />
+            </span>
+            Wishlist
+          </Link>
+          <button onClick={openCart} className={tab(false)}>
+            <span className="relative">
+              <ShoppingBag size={21} strokeWidth={1.6} />
+              <Count n={cartCount} />
+            </span>
+            Bag
+          </button>
+        </div>
+      </nav>
+    </>
   );
 }

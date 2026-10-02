@@ -1,5 +1,5 @@
-import type { Metadata } from 'next';
-import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
+import type { Metadata, Viewport } from 'next';
+import { Inter } from 'next/font/google';
 import './globals.css';
 import { Suspense } from 'react';
 import { Header } from '@/components/common/Header';
@@ -13,24 +13,24 @@ import { LiveStockSync } from '@/components/common/LiveStockSync';
 
 const inter = Inter({
   subsets: ['latin'],
-  variable: '--font-sans',
+  variable: '--font-inter',
+  display: 'swap',
 });
 
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  variable: '--font-display',
-  weight: ['400', '500', '600', '700'],
-});
+export const viewport: Viewport = {
+  themeColor: '#ffffff',
+  viewportFit: 'cover',
+};
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://atgkids.com'),
-  title: 'ATG Kids | Al-Touheed Garments — Premium Children’s Clothing',
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://atg-brown.vercel.app'),
+  title: 'ATG Kids | Al-Touheed Garments',
   description:
-    'Discover heirloom handcrafted children’s clothing, pure linen kurtas, festive waistcoats, smocked frocks, and organic cotton essentials from Al-Touheed Garments.',
-  keywords: ['ATG kids', 'Al-Touheed Garments', 'kids clothing Pakistan', 'boys kurta', 'girls frocks', 'baby clothes', 'organic cotton kids', 'linen kids clothing'],
+    'Kidswear from Al-Touheed Garments for boys, girls and babies. Online stock is synced with our shop. Delivery across Pakistan.',
+  keywords: ['ATG kids', 'Al-Touheed Garments', 'kids clothing Pakistan', 'boys clothing', 'girls clothing', 'baby clothes'],
   openGraph: {
-    title: 'ATG Kids | Al-Touheed Garments — Little Styles, Big Adventures',
-    description: 'Bespoke European linen kurtas, festive waistcoats, and heirloom dresses for little explorers.',
+    title: 'ATG Kids | Al-Touheed Garments',
+    description: 'Kidswear for every day and every occasion, from Al-Touheed Garments.',
     type: 'website',
   },
 };
@@ -41,16 +41,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${plusJakarta.variable}`}>
-      <body className="min-h-screen flex flex-col font-sans antialiased bg-[#FAF8F5] text-slate-900 selection:bg-[#B36B4F] selection:text-white">
+    <html lang="en" className={inter.variable}>
+      <body className="min-h-screen flex flex-col font-sans bg-canvas text-ink selection:bg-ink selection:text-white">
         <Suspense fallback={null}>
           <NavigationProgressBar />
         </Suspense>
         <Header />
         <TouchFeedbackInit />
         
-        {/* Main Content Area (padded bottom on mobile so bottom bar never obscures content) */}
-        <main className="flex-1 pb-16 lg:pb-0">{children}</main>
+        <main className="flex-1">{children}</main>
 
         <Footer />
         <MobileBottomNav />

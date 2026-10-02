@@ -309,7 +309,7 @@ export const useSearchStore = create<SearchStore>()(
     (set, get) => ({
       isOpen: false,
       query: '',
-      recentSearches: ['Linen Kurta', 'Floral Dress', 'Romper', 'Chino', 'Eid Special'],
+      recentSearches: [],
       openSearch: () => set({ isOpen: true }),
       closeSearch: () => set({ isOpen: false, query: '' }),
       setQuery: (query) => set({ query }),
