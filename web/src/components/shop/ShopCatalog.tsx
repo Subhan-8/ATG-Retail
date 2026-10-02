@@ -9,6 +9,7 @@ import { FilterDrawer } from '@/components/shop/FilterDrawer';
 import { SortDrawer, SORT_OPTIONS } from '@/components/shop/SortDrawer';
 import { matchesSmartSearch } from '@/lib/search';
 import { getSizeWeight } from '@/lib/products';
+import { STYLE_OPTIONS, productStyle } from '@/lib/product-style';
 
 function getPageNumbers(currentPage: number, totalPages: number): (number | '...')[] {
   if (totalPages <= 7) {
@@ -36,6 +37,7 @@ const DEFAULT_FILTERS: FilterState = {
   gender: [],
   ageRange: [],
   size: [],
+  style: [],
   color: [],
   minPrice: 0,
   maxPrice: 15000,
@@ -105,6 +107,11 @@ export function ShopCatalog({
     return Array.from(sizes).sort((a, b) => getSizeWeight(a) - getSizeWeight(b));
   }, [productsList]);
 
+  const availableStyles = useMemo(() => {
+    const present = new Set(productsList.map((p) => productStyle(p.posCategory)).filter(Boolean));
+    return STYLE_OPTIONS.filter((o) => present.has(o.value)).map(({ value, label }) => ({ value, label }));
+  }, [productsList]);
+
   const availableGenders = useMemo(
     () => [
       { label: 'Boys', value: 'boys' },
@@ -139,6 +146,7 @@ export function ShopCatalog({
     if (filters.gender.length > 0) count += filters.gender.length;
     if (filters.ageRange.length > 0) count += filters.ageRange.length;
     if (filters.size.length > 0) count += filters.size.length;
+    if (filters.style.length > 0) count += filters.style.length;
     if (filters.inStockOnly) count += 1;
     if (filters.maxPrice < 15000) count += 1;
     if (searchQuery.trim()) count += 1;
@@ -192,6 +200,12 @@ export function ShopCatalog({
         // Age range
         if (filters.ageRange.length > 0 && !filters.ageRange.includes(product.ageRange)) {
           return false;
+        }
+
+        // Category (Summer / Winter / Full sleeves)
+        if (filters.style.length > 0) {
+          const style = productStyle(product.posCategory);
+          if (!style || !filters.style.includes(style)) return false;
         }
 
         // Size filter (size-wise)
@@ -342,6 +356,11 @@ export function ShopCatalog({
                 {g} <X size={13} />
               </button>
             ))}
+            {filters.style.map((st) => (
+              <button key={st} onClick={() => setFilters({ ...filters, style: filters.style.filter((x) => x !== st) })} className={chip}>
+                {STYLE_OPTIONS.find((o) => o.value === st)?.label || st} <X size={13} />
+              </button>
+            ))}
             {filters.size.map((sz) => (
               <button key={sz} onClick={() => setFilters({ ...filters, size: filters.size.filter((x) => x !== sz) })} className={chip}>
                 Size {sz} <X size={13} />
@@ -434,6 +453,7 @@ export function ShopCatalog({
         totalResults={filteredProducts.length}
         availableCategories={availableCategories}
         availableSizes={availableSizes}
+        availableStyles={availableStyles}
         availableGenders={availableGenders}
       />
 

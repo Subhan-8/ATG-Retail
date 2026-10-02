@@ -89,6 +89,8 @@ export interface FilterState {
   gender: string[];
   ageRange: string[];
   size: string[];
+  /** Summer / Winter / Full sleeves, from the desktop category (see lib/product-style.ts) */
+  style: string[];
   color: string[];
   minPrice: number;
   maxPrice: number;
