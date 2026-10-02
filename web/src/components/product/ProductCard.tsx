@@ -7,14 +7,18 @@ import { Product } from '@/types';
 import { WishlistButton } from '@/components/common/WishlistButton';
 import { formatPrice } from '@/lib/utils';
 import { useLiveProduct } from '@/lib/use-live-product';
+import { useReveal } from '@/lib/use-reveal';
 
 interface ProductCardProps {
   product: Product;
   priority?: boolean;
+  /** Position in the grid, used to stagger the scroll-in animation */
+  index?: number;
 }
 
-export function ProductCard({ product: initialProduct, priority = false }: ProductCardProps) {
+export function ProductCard({ product: initialProduct, priority = false, index = 0 }: ProductCardProps) {
   const product = useLiveProduct(initialProduct);
+  const revealRef = useReveal<HTMLAnchorElement>((index % 4) * 70);
 
   const inStockVariants = product.variants.filter((v) => (v.stock || 0) > 0);
   const totalStock = inStockVariants.reduce((sum, v) => sum + v.stock, 0);
@@ -28,7 +32,7 @@ export function ProductCard({ product: initialProduct, priority = false }: Produ
   const hasRange = prices.length > 1 && Math.max(...prices) > minPrice;
 
   return (
-    <Link href={`/product/${product.slug}`} className="group block" aria-label={`${product.name}, ${formatPrice(minPrice)}`}>
+    <Link ref={revealRef} href={`/product/${product.slug}`} className="group block" aria-label={`${product.name}, ${formatPrice(minPrice)}`}>
       <div className="relative aspect-[4/5] rounded-[var(--radius-card)] overflow-hidden bg-surface">
         <Image
           src={product.images[0] || '/placeholder-clothing.svg'}
@@ -54,13 +58,7 @@ export function ProductCard({ product: initialProduct, priority = false }: Produ
           {hasRange && <span className="font-normal text-muted">From </span>}
           {formatPrice(minPrice)}
         </p>
-        <p className="text-[12px] text-muted truncate">
-          {totalStock <= 3 ? (
-            <span className="text-accent font-medium">Only {totalStock} left</span>
-          ) : (
-            <>Sizes {sizes.join(', ')}</>
-          )}
-        </p>
+        <p className="text-[12px] text-muted truncate">Sizes {sizes.join(', ')}</p>
       </div>
     </Link>
   );

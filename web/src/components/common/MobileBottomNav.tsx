@@ -7,19 +7,12 @@ import { Home, LayoutGrid, Heart, ShoppingBag } from 'lucide-react';
 import { useCartStore, useWishlistStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { useHydrated } from '@/lib/use-hydrated';
+import { CountBadge } from '@/components/common/CountBadge';
 
 // Pages with their own bottom action bar (Add to bag / Checkout / Pay) — two stacked bars
 // would eat a third of a small phone screen.
 const HIDDEN_ON = ['/product/', '/checkout', '/cart'];
 
-function Count({ n }: { n: number }) {
-  if (n <= 0) return null;
-  return (
-    <span className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-ink text-white text-[10px] font-semibold flex items-center justify-center">
-      {n}
-    </span>
-  );
-}
 
 export function MobileBottomNav() {
   const pathname = usePathname();
@@ -55,14 +48,14 @@ export function MobileBottomNav() {
           <Link href="/wishlist" className={tab(pathname === '/wishlist')}>
             <span className="relative">
               <Heart size={21} strokeWidth={pathname === '/wishlist' ? 2 : 1.6} />
-              <Count n={wishlistCount} />
+              <CountBadge n={wishlistCount} ready={hydrated} className="-top-1.5 -right-2.5" />
             </span>
             Wishlist
           </Link>
           <button onClick={openCart} className={tab(false)}>
             <span className="relative">
               <ShoppingBag size={21} strokeWidth={1.6} />
-              <Count n={cartCount} />
+              <CountBadge n={cartCount} ready={hydrated} className="-top-1.5 -right-2.5" />
             </span>
             Bag
           </button>

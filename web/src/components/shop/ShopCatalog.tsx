@@ -109,8 +109,7 @@ export function ShopCatalog({
     () => [
       { label: 'Boys', value: 'boys' },
       { label: 'Girls', value: 'girls' },
-      { label: 'Baby & Newborn', value: 'baby' },
-      { label: 'Unisex', value: 'unisex' },
+      { label: 'Baby', value: 'baby' },
     ],
     []
   );
@@ -376,7 +375,7 @@ export function ShopCatalog({
           <>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-7 sm:gap-x-5 sm:gap-y-9">
               {currentPieces.map((product, idx) => (
-                <ProductCard key={product.id} product={product} priority={idx < 4} />
+                <ProductCard key={product.id} product={product} priority={idx < 4} index={idx} />
               ))}
             </div>
 

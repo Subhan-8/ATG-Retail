@@ -5,6 +5,7 @@ import { ArrowRight } from 'lucide-react';
 import { ProductGrid } from '@/components/product/ProductGrid';
 import { StorePromises } from '@/components/common/StorePromises';
 import { getLiveProducts } from '@/lib/products';
+import { Reveal } from '@/components/common/Reveal';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -53,8 +54,9 @@ export default async function HomePage() {
       <section className="max-w-7xl mx-auto px-4 sm:px-8 mt-10 sm:mt-14" aria-labelledby="dept-heading">
         <h2 id="dept-heading" className="sr-only">Shop by department</h2>
         <div className="grid grid-cols-3 gap-2.5 sm:gap-5">
-          {DEPARTMENTS.map((d) => (
-            <Link key={d.href} href={d.href} className="group block">
+          {DEPARTMENTS.map((d, i) => (
+            <Reveal key={d.href} delay={i * 80}>
+            <Link href={d.href} className="group block">
               <div className="relative aspect-[3/4] rounded-[var(--radius-card)] overflow-hidden bg-surface">
                 <Image
                   src={d.image}
@@ -69,6 +71,7 @@ export default async function HomePage() {
                 <ArrowRight size={14} className="text-muted transition-transform group-hover:translate-x-0.5" />
               </p>
             </Link>
+            </Reveal>
           ))}
         </div>
       </section>
@@ -88,7 +91,9 @@ export default async function HomePage() {
         </section>
       )}
 
-      <StorePromises className="mt-14 sm:mt-20" />
+      <Reveal>
+        <StorePromises className="mt-14 sm:mt-20" />
+      </Reveal>
     </div>
   );
 }

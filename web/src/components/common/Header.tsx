@@ -9,6 +9,7 @@ import { Drawer } from '@/components/ui/Drawer';
 import { formatPrice } from '@/lib/utils';
 import { useStoreSettings, whatsappDigits } from '@/lib/use-store-settings';
 import { useHydrated } from '@/lib/use-hydrated';
+import { CountBadge } from '@/components/common/CountBadge';
 
 export const NAV_CATEGORIES = [
   { name: 'Shop all', href: '/shop' },
@@ -88,19 +89,11 @@ export function Header() {
             </button>
             <Link href="/wishlist" className="hidden sm:flex relative w-11 h-11 items-center justify-center" aria-label="Wishlist">
               <Heart size={20} strokeWidth={1.6} />
-              {wishlistCount > 0 && (
-                <span className="absolute top-2 right-1.5 min-w-4 h-4 px-1 rounded-full bg-ink text-white text-[10px] font-semibold flex items-center justify-center">
-                  {wishlistCount}
-                </span>
-              )}
+              <CountBadge n={wishlistCount} ready={hydrated} className="top-2 right-1.5" />
             </Link>
             <button onClick={openCart} className="relative w-11 h-11 flex items-center justify-center" aria-label={`Bag, ${cartCount} items`}>
               <ShoppingBag size={20} strokeWidth={1.6} />
-              {cartCount > 0 && (
-                <span className="absolute top-2 right-1.5 min-w-4 h-4 px-1 rounded-full bg-ink text-white text-[10px] font-semibold flex items-center justify-center">
-                  {cartCount}
-                </span>
-              )}
+              <CountBadge n={cartCount} ready={hydrated} className="top-2 right-1.5" />
             </button>
           </div>
         </div>
