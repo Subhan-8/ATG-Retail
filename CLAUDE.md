@@ -124,12 +124,12 @@ Set up in `app.whenReady()` in `main.js`:
   - If the function is missing, it falls back to a random `ATG-XXXXXX`.
   - On the desktop, never match order numbers with a bare `LIKE '%ATG-1%'` (it also matches ATG-12, ATG-133158). `processWebOrderToSale`'s duplicate check confirms the match ends at a non-digit.
 - **Order confirmation codes:** `electron/order-code.js`.
-  - When `processWebOrderToSale` creates the invoice, it builds a code from the zero-padded invoice number (6 digits) plus `sales.created_at` (YYYYMMDDHHmm) plus 2 HMAC check digits, permuted by a per-shop secret, giving `XXXX-XXXX-XXXX-XXXX-XXXX`.
+  - When `processWebOrderToSale` creates the invoice, it builds the code from day (2) + the **full** invoice number + month (2), shuffled by a per-shop secret. The shuffle is keyed per length, so the code is 4 + the number of invoice digits long (invoice 53 → 6 digits, invoice 1234 → 8). Codes are unique because invoice numbers are.
   - The code is saved in `sales.order_code` and copied to `web_orders.confirmation_code`.
   - The secret lives in the DB table `app_settings` (`order_code_secret`), so it travels with backups. Never regenerate it, or every code issued so far stops verifying.
   - `main.js` calls `sendOrderConfirmation` (in `settings.js`) to email and WhatsApp the **customer**.
-  - Sales List → **Verify Code** uses the `decode-order-code` IPC.
-  - It's obfuscation plus forgery protection (the check digits), not strong encryption.
+  - Sales List → **Verify Code** uses the `decode-order-code` IPC. It looks up the exact saved `order_code` first, so every code ever issued verifies, then decodes for details.
+  - Codes issued earlier in the 20-digit format (invoice + YYYYMMDDHHmm + 2 check digits) still decode.
 - **Live stock on the storefront:** `web/src/components/common/LiveStockSync.tsx` is mounted in the root layout.
   - It subscribes to Supabase Realtime `product_variants` UPDATEs and polls `/api/stock?codes=` every 20s for items in the cart. Both feed `useLiveStockStore`.
   - `useLiveProduct()` overlays that live stock on server-rendered products.

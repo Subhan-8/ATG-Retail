@@ -161,32 +161,48 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
               value={verifyCode}
               onChange={e => { setVerifyCode(e.target.value); setVerifyResult(null); }}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); runVerify(); } }}
-              placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+              placeholder="Confirmation code"
+              inputMode="numeric"
               className="search-input"
-              style={{ width: '240px', fontFamily: 'Consolas, monospace', letterSpacing: '1px' }}
+              style={{ width: '160px', fontFamily: 'Consolas, monospace', letterSpacing: '2px', fontSize: '1rem' }}
             />
             <button className="btn btn-primary sm" onClick={runVerify}>Check</button>
           </div>
-          {verifyResult && (
-            verifyResult.valid ? (
-              <div style={{ marginTop: '10px', fontSize: '0.85rem', color: verifyResult.matchesSaved ? '#166534' : '#92400e' }}>
-                {verifyResult.matchesSaved ? '✅ Genuine code' : '⚠️ Code decodes correctly but does not match the code saved on this invoice'}
-                {' — '}Invoice <strong>#{verifyResult.invoiceNo}</strong>, {verifyResult.dateTime}
-                {verifyResult.sale && (
-                  <>
-                    {verifyResult.sale.web_order_number && <> · Order <strong>{verifyResult.sale.web_order_number}</strong></>}
-                    {verifyResult.sale.customer_name && <> · {verifyResult.sale.customer_name}</>}
-                    {' · '}Rs. {Math.round(netAmount(verifyResult.sale)).toLocaleString()}
-                    {' '}
-                    <button className="btn btn-secondary sm" onClick={() => handleRowClick(rows.find(r => r.id === verifyResult.sale.id) || verifyResult.sale)}>Open</button>
-                  </>
-                )}
-                {!verifyResult.sale && ' · invoice not found in this database'}
+          {verifyResult && (() => {
+            const r = verifyResult;
+            const sale = r.sale;
+            const when = sale
+              ? new Date(String(sale.created_at || sale.sale_date).replace(' ', 'T')).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+              : '';
+            const details = sale && (
+              <>
+                {' — '}Invoice <strong>#{sale.invoice_no}</strong>{when && <>, {when}</>}
+                {sale.web_order_number && <> · Order <strong>{sale.web_order_number}</strong></>}
+                {sale.customer_name && <> · {sale.customer_name}</>}
+                {' · '}Rs. {Math.round(netAmount(sale)).toLocaleString()}
+                {' '}
+                <button className="btn btn-secondary sm" onClick={() => handleRowClick(rows.find(x => x.id === sale.id) || sale)}>Open</button>
+              </>
+            );
+            if (!r.valid) {
+              return <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#b91c1c' }}>❌ {r.error}</div>;
+            }
+            if (r.matchesSaved) {
+              return <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#166534' }}>✅ Genuine code{details}</div>;
+            }
+            if (r.invoiceNo && sale) {
+              return (
+                <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#92400e' }}>
+                  ⚠️ Code decodes but does not match the code saved on this invoice{details}
+                </div>
+              );
+            }
+            return (
+              <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#b91c1c' }}>
+                ❌ No order has this code. Check the digits and try again.
               </div>
-            ) : (
-              <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#b91c1c' }}>❌ {verifyResult.error}</div>
-            )
-          )}
+            );
+          })()}
         </div>
       )}
 

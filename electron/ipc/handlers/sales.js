@@ -45,15 +45,26 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
   ipcMain.handle('decode-order-code', async (event, code) => {
     try {
       const decoded = decodeOrderCode(db, code);
+      const cols = 'id, invoice_no, sale_date, created_at, customer_name, customer_phone, total_amount, discount, misc_charges, web_order_number, order_code, payment_method';
+      const digits = String(code || '').replace(/\D/g, '');
+
+      // The code saved on the sale is the source of truth (6-digit codes carry no check digits)
+      const byCode = db.prepare(`SELECT ${cols} FROM sales WHERE REPLACE(REPLACE(order_code, '-', ''), ' ', '') = ? ORDER BY id DESC LIMIT 1`);
+      byCode.bind([digits]);
+      let sale = byCode.step() ? byCode.getAsObject() : null;
+      byCode.free();
+      const matchesSaved = !!sale;
+      if (sale) return { ...decoded, valid: true, sale, matchesSaved };
       if (!decoded.valid) return decoded;
 
-      const stmt = db.prepare('SELECT id, invoice_no, sale_date, created_at, customer_name, customer_phone, total_amount, discount, misc_charges, web_order_number, order_code, payment_method FROM sales WHERE TRIM(invoice_no) = ? LIMIT 1');
-      stmt.bind([decoded.invoiceNo]);
-      const sale = stmt.step() ? stmt.getAsObject() : null;
-      stmt.free();
+      // The code decodes to an invoice — show it, flagged, even though its saved code differs
+      if (decoded.invoiceNo) {
+        const byInvoice = db.prepare(`SELECT ${cols} FROM sales WHERE TRIM(invoice_no) = ? LIMIT 1`);
+        byInvoice.bind([decoded.invoiceNo]);
+        sale = byInvoice.step() ? byInvoice.getAsObject() : null;
+        byInvoice.free();
+      }
 
-      const digits = (v) => String(v || '').replace(/\D/g, '');
-      const matchesSaved = !!sale && digits(sale.order_code) === digits(code);
       return { ...decoded, sale, matchesSaved };
     } catch (error) {
       return { valid: false, error: error.message };
