@@ -44,6 +44,9 @@ The handler modules were cut out of the old monolithic `main.js`. Each one must 
   - The defaults in `lib/store-settings.ts` are blank on purpose. With no bank details saved, checkout shows "bank transfer unavailable" rather than a placeholder account.
 - **Hydration:** UI rendered from the persisted bag or wishlist (counts, hearts, cart and checkout pages) must wait for `useHydrated()`, or React hydration fails.
 - **Bottom bars:** `MobileBottomNav` hides on `/product`, `/cart` and `/checkout`, which have their own bottom action bars.
+- **Category filter:** derived from the desktop category in `lib/product-style.ts`. `H/S` means Summer, `WTR` means Winter and `F/S` means Full sleeves. Only categories present in stock are offered.
+- **Variant photos:** `ProductVariant.imageUrl` is the variant's own uploaded photo, or `null`; consumers fall back to `product.images[0]`. Photos owned only by sold-out variants are removed by `visibleImages()` in `lib/product-images.ts`, both server-side (`mapSupabaseToProduct`) and live (`useLiveProduct`).
+- **Stock counts** (e.g. "only N left") must never be shown to customers.
 - **Accounts:** customer accounts don't exist. `/login`, `/signup` and `/forgot-password` show an "accounts coming soon" notice.
 
 `web/AGENTS.md` (imported by `web/CLAUDE.md`) says that Next.js 16 has breaking changes compared with older versions. **Before writing Next.js code, read the relevant guide in `web/node_modules/next/dist/docs/`.**

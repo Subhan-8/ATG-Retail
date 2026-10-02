@@ -3,10 +3,11 @@
 import { useMemo } from 'react';
 import { Product } from '@/types';
 import { stockKey, useLiveStockStore } from '@/store';
+import { visibleImages } from '@/lib/product-images';
 
 /**
  * Overlays live stock (from LiveStockSync) onto a server-rendered product.
- * Sold-out variants are kept with stock 0 so the existing "Sold Out" UI handles them;
+ * Sold-out variants are kept with stock 0 (and their own photos are removed);
  * `inStock` is recomputed so listings can hide products that sold out after render.
  */
 export function useLiveProduct(product: Product): Product {
@@ -21,6 +22,7 @@ export function useLiveProduct(product: Product): Product {
       return { ...v, stock: live };
     });
     if (!changed) return product;
-    return { ...product, variants, inStock: variants.some((v) => v.stock > 0) };
+    // A design that just sold out also loses its photos
+    return { ...product, variants, images: visibleImages(product.images, variants), inStock: variants.some((v) => v.stock > 0) };
   }, [product, stock]);
 }

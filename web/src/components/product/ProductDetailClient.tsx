@@ -14,6 +14,7 @@ import { WishlistButton } from '@/components/common/WishlistButton';
 import { SizeGuideModal } from '@/components/product/SizeGuideModal';
 import { ProductCard } from '@/components/product/ProductCard';
 import { useLiveProduct } from '@/lib/use-live-product';
+import { productStyleLabel } from '@/lib/product-style';
 
 interface ProductDetailClientProps {
   product: Product;
@@ -171,7 +172,7 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
 
             {images.length > 1 && (
               <div className="lg:hidden absolute bottom-3 right-3 bg-ink/70 text-white text-[11px] font-medium px-2 py-0.5 rounded-full">
-                {activeImage + 1} / {images.length}
+                {Math.min(activeImage, images.length - 1) + 1} / {images.length}
               </div>
             )}
           </div>
@@ -286,10 +287,10 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
               <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
                 <dt className="text-muted">Item code</dt>
                 <dd>{selected?.itemCode || product.itemNo}</dd>
-                {product.posCategory && (
+                {productStyleLabel(product.posCategory) && (
                   <>
                     <dt className="text-muted">Category</dt>
-                    <dd className="capitalize">{product.posCategory.toLowerCase()}</dd>
+                    <dd>{productStyleLabel(product.posCategory)}</dd>
                   </>
                 )}
                 <dt className="text-muted">Sizes in stock</dt>

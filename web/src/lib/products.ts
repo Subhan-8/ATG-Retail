@@ -1,5 +1,6 @@
 import { Product, ProductVariant } from '@/types';
 import { getSupabaseAdmin } from '@/lib/supabase';
+import { visibleImages } from '@/lib/product-images';
 
 export interface SupabaseRawProduct {
   id: number;
@@ -100,8 +101,16 @@ export function mapSupabaseToProduct(
     }
   });
 
-  // Only real photos uploaded for this piece — strictly no mock banners or stock photos
-  const images = collectedImages;
+  // A variant's OWN photo (not the main photo it falls back to). Used to hide photos of
+  // designs that have sold out, and to let a gallery swipe select the design it shows.
+  const ownImage = (v: SupabaseRawVariant): string | null => variantImages[v.label] || variantImages[v.size] || null;
+
+  // Only real photos uploaded for this piece — strictly no mock banners or stock photos —
+  // and none that belong only to sold-out designs
+  const images = visibleImages(
+    collectedImages,
+    variants.map((v) => ({ imageUrl: ownImage(v), stock: v.stock_quantity || 0 }))
+  );
 
   // Clean name: If custom item name was typed in Item Entry, use it. Otherwise, display as it currently does.
   const customTitle = (customItemName || raw.item_name || '').trim();
@@ -123,7 +132,6 @@ export function mapSupabaseToProduct(
     const key = `${v.label || ''}-${v.size || ''}-${v.item_code || ''}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
-    const vImg = variantImages[v.label] || variantImages[v.size] || mainImageUrl || null;
     const itemCode = (v.item_code || (raw.item_no ? `${raw.item_no}${v.label || ''}` : '')).trim().toUpperCase();
     mappedVariants.push({
       id: `v-${v.id}`,
@@ -133,7 +141,7 @@ export function mapSupabaseToProduct(
       salePrice: v.sale_rate || raw.sale_rate || 2500,
       sku: itemCode || raw.item_no || '',
       itemCode: itemCode || raw.item_no || '',
-      imageUrl: vImg,
+      imageUrl: ownImage(v),
     });
   }
 

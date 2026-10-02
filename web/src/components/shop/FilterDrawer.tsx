@@ -15,6 +15,8 @@ interface FilterDrawerProps {
   availableCategories?: string[];
   availableSizes?: string[];
   availableGenders?: { label: string; value: string }[];
+  /** Summer / Winter / Full sleeves present in current stock */
+  availableStyles?: { label: string; value: string }[];
 }
 
 const MAX_PRICE = 15000;
@@ -27,13 +29,14 @@ export function FilterDrawer({
   onReset,
   totalResults,
   availableSizes = [],
+  availableStyles = [],
   availableGenders = [
     { label: 'Boys', value: 'boys' },
     { label: 'Girls', value: 'girls' },
     { label: 'Baby', value: 'baby' },
   ],
 }: FilterDrawerProps) {
-  const toggle = (key: 'gender' | 'size', val: string) => {
+  const toggle = (key: 'gender' | 'size' | 'style', val: string) => {
     const current = filters[key] || [];
     onFilterChange({ ...filters, [key]: current.includes(val) ? current.filter((x) => x !== val) : [...current, val] });
   };
@@ -61,6 +64,22 @@ export function FilterDrawer({
               })}
           </div>
         </fieldset>
+
+        {availableStyles.length > 0 && (
+          <fieldset>
+            <legend className="text-[15px] font-semibold mb-3">Category</legend>
+            <div className="flex flex-wrap gap-2">
+              {availableStyles.map((st) => {
+                const active = filters.style.includes(st.value);
+                return (
+                  <button key={st.value} type="button" aria-pressed={active} onClick={() => toggle('style', st.value)} className={chip(active)}>
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
 
         {availableSizes.length > 0 && (
           <fieldset>
