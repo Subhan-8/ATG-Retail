@@ -15,6 +15,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useCartStore, useWishlistStore, useSearchStore } from '@/store';
+import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 import { Drawer } from '@/components/ui/Drawer';
 
 export function Header() {
@@ -44,7 +45,7 @@ export function Header() {
           <span className="opacity-40">•</span>
           <span>Lifetime Returns</span>
           <span className="hidden sm:inline opacity-40">•</span>
-          <span className="hidden sm:inline">Cards & Direct Bank Transfer</span>
+          <span className="hidden sm:inline">{CARD_PAYMENTS_ENABLED ? 'Cards & Direct Bank Transfer' : 'Direct Bank Transfer'}</span>
         </div>
       </div>
 

@@ -22,6 +22,20 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
   });
   const [showAll, setShowAll] = useState(false);
 
+  // Website order confirmation code checker
+  const [showVerify, setShowVerify] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyResult, setVerifyResult] = useState(null);
+
+  const runVerify = async () => {
+    if (!verifyCode.trim()) return;
+    try {
+      setVerifyResult(await ipcRenderer.invoke('decode-order-code', verifyCode));
+    } catch (err) {
+      setVerifyResult({ valid: false, error: err.message });
+    }
+  };
+
   useEffect(() => {
     if (isActive) {
       load();
@@ -132,10 +146,49 @@ function SalesList({ onEditSale, onNewSale, onExit, isActive }) {
           />
           <button className="btn btn-secondary sm" onClick={() => setShowAll(true)}>Retrieve</button>
           <button className="btn btn-secondary sm" onClick={load}>🔄 Refresh</button>
+          <button className="btn btn-secondary sm" onClick={() => { setShowVerify(v => !v); setVerifyResult(null); }}>🔐 Verify Code</button>
           {onNewSale && <button className="btn btn-primary sm" onClick={onNewSale}>+ New Sale</button>}
           {onExit && <button className="btn btn-tertiary sm" onClick={onExit}>Exit</button>}
         </div>
       </div>
+
+      {showVerify && (
+        <div style={{ margin: '0 0 12px', padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.85rem' }}>Order confirmation code:</strong>
+            <input
+              autoFocus
+              value={verifyCode}
+              onChange={e => { setVerifyCode(e.target.value); setVerifyResult(null); }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); runVerify(); } }}
+              placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+              className="search-input"
+              style={{ width: '240px', fontFamily: 'Consolas, monospace', letterSpacing: '1px' }}
+            />
+            <button className="btn btn-primary sm" onClick={runVerify}>Check</button>
+          </div>
+          {verifyResult && (
+            verifyResult.valid ? (
+              <div style={{ marginTop: '10px', fontSize: '0.85rem', color: verifyResult.matchesSaved ? '#166534' : '#92400e' }}>
+                {verifyResult.matchesSaved ? '✅ Genuine code' : '⚠️ Code decodes correctly but does not match the code saved on this invoice'}
+                {' — '}Invoice <strong>#{verifyResult.invoiceNo}</strong>, {verifyResult.dateTime}
+                {verifyResult.sale && (
+                  <>
+                    {verifyResult.sale.web_order_number && <> · Order <strong>{verifyResult.sale.web_order_number}</strong></>}
+                    {verifyResult.sale.customer_name && <> · {verifyResult.sale.customer_name}</>}
+                    {' · '}Rs. {Math.round(netAmount(verifyResult.sale)).toLocaleString()}
+                    {' '}
+                    <button className="btn btn-secondary sm" onClick={() => handleRowClick(rows.find(r => r.id === verifyResult.sale.id) || verifyResult.sale)}>Open</button>
+                  </>
+                )}
+                {!verifyResult.sale && ' · invoice not found in this database'}
+              </div>
+            ) : (
+              <div style={{ marginTop: '10px', fontSize: '0.85rem', color: '#b91c1c' }}>❌ {verifyResult.error}</div>
+            )
+          )}
+        </div>
+      )}
 
       <div className="table-wrapper">
         {loading ? (

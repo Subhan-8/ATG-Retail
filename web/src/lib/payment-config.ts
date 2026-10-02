@@ -36,10 +36,18 @@ export const STORE_BANK_CONFIG: BankAccountConfig = {
     'Transfer the payable amount to our bank account or Raast ID and send the payment transfer screenshot with your Order ID via WhatsApp within 24 hours to confirm your order. If the screenshot is not received within 24 hours, your order will automatically be rejected.',
 };
 
+/**
+ * Card payments (Safepay) on/off switch for the whole storefront: checkout, header,
+ * footer, product page and the /api/payments/safepay/create route all read this.
+ * Off → card is shown as "Coming soon" and only Bank Transfer can be used.
+ * Turn on with NEXT_PUBLIC_CARD_PAYMENTS_ENABLED="true" once the Safepay keys are set.
+ */
+export const CARD_PAYMENTS_ENABLED = process.env.NEXT_PUBLIC_CARD_PAYMENTS_ENABLED === 'true';
+
 export const STORE_CARD_CONFIG: CardGatewayConfig = {
   provider: (process.env.NEXT_PUBLIC_CARD_GATEWAY_PROVIDER as any) || 'safepay',
   environment: (process.env.NEXT_PUBLIC_CARD_GATEWAY_ENV as any) || 'sandbox',
   publicKey: process.env.NEXT_PUBLIC_CARD_PUBLIC_KEY || '',
   merchantId: process.env.NEXT_PUBLIC_CARD_MERCHANT_ID || '',
-  isEnabled: true,
+  isEnabled: CARD_PAYMENTS_ENABLED,
 };

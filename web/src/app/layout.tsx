@@ -9,6 +9,7 @@ import { CartDrawer } from '@/components/common/CartDrawer';
 import { SearchModal } from '@/components/common/SearchModal';
 import { TouchFeedbackInit } from '@/components/common/TouchFeedbackInit';
 import { NavigationProgressBar } from '@/components/common/NavigationProgressBar';
+import { LiveStockSync } from '@/components/common/LiveStockSync';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -55,6 +56,7 @@ export default function RootLayout({
         <MobileBottomNav />
         <CartDrawer />
         <SearchModal />
+        <LiveStockSync />
       </body>
     </html>
   );

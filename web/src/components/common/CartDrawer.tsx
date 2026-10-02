@@ -1,13 +1,14 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Minus, Plus, Trash2, ShoppingBag, ArrowRight } from 'lucide-react';
-import { useCartStore, FREE_SHIPPING_THRESHOLD } from '@/store';
+import { useCartStore } from '@/store';
 import { Drawer } from '@/components/ui/Drawer';
 import { Button } from '@/components/ui/Button';
 import { formatPrice } from '@/lib/utils';
+import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '@/lib/store-settings';
 
 export function CartDrawer() {
   const {
@@ -23,11 +24,18 @@ export function CartDrawer() {
   } = useCartStore();
 
   const subtotal = getSubtotal();
+  const [ss, setSs] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  useEffect(() => {
+    fetch('/api/store-settings').then(r => r.json()).then(d => setSs({ ...DEFAULT_STORE_SETTINGS, ...d })).catch(() => {});
+  }, []);
+
+  const FREE_SHIPPING_THRESHOLD = ss.free_delivery_threshold;
+  const DELIVERY_CHARGE = ss.delivery_charges;
   const total = getTotal();
-  const freeShippingLeft = getFreeShippingRemaining();
+  const freeShippingLeft = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
   const progressPercent = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
 
-  const shippingCost = subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : 250;
+  const shippingCost = subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : DELIVERY_CHARGE;
 
   return (
     <Drawer

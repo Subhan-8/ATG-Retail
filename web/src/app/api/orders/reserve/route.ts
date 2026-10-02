@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
+import { allocateOrderNumber } from '@/lib/order-number';
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const {
-      orderNumber,
+      orderNumber: requestedOrderNumber,
       customerName,
       customerPhone,
       customerEmail,
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
       expiresAt,
     } = body;
 
-    if (!orderNumber || !Array.isArray(items) || items.length === 0) {
+    if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
         { error: 'Missing required reservation fields or empty items' },
         { status: 400 }
@@ -24,6 +25,24 @@ export async function POST(request: Request) {
     }
 
     const supabase = getSupabaseAdmin();
+
+    // Check if this order already has a reservation. Only numbers we issued count: a
+    // number the browser made up is ignored and a fresh one is allocated below.
+    const { data: existingOrder } = requestedOrderNumber
+      ? await supabase
+          .from('web_orders')
+          .select('id, order_status')
+          .eq('order_number', requestedOrderNumber)
+          .maybeSingle()
+      : { data: null };
+
+    const reservationExpiry = expiresAt || new Date(Date.now() + 20 * 60 * 1000).toISOString();
+
+    // Already holding stock for this order (e.g. checkout page reloaded): the stock was
+    // deducted the first time, so do not deduct it again.
+    if (existingOrder?.order_status === 'reserved') {
+      return NextResponse.json({ success: true, orderNumber: requestedOrderNumber, expiresAt: reservationExpiry, alreadyReserved: true });
+    }
 
     // 1. Verify item availability before holding
     for (const item of items) {
@@ -51,14 +70,9 @@ export async function POST(request: Request) {
       }
     }
 
-    // 2. Check if this order already has a reservation
-    const { data: existingOrder } = await supabase
-      .from('web_orders')
-      .select('id, order_status')
-      .eq('order_number', orderNumber)
-      .maybeSingle();
 
-    const reservationExpiry = expiresAt || new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    // Allocated only after the stock check passed, so a refused checkout does not use up a number
+    const orderNumber: string = existingOrder ? requestedOrderNumber : await allocateOrderNumber(supabase);
 
     const orderPayload = {
       order_number: orderNumber,
