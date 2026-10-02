@@ -32,8 +32,6 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
   const available = useMemo(() => product.variants.filter((v) => (v.stock || 0) > 0), [product.variants]);
   const sizes = useMemo(() => Array.from(new Set(available.map((v) => v.size))), [available]);
   const hasDesigns = available.some((v) => v.label);
-  // Photo tiles only help when designs actually have different photos; otherwise use compact chips
-  const designPhotos = new Set(available.map((v) => v.imageUrl).filter(Boolean)).size > 1;
 
   const [selectedId, setSelectedId] = useState<string>(() => (available.length === 1 ? available[0].id : ''));
   // A selection that sells out while the page is open simply stops counting as selected
@@ -55,11 +53,25 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
     setActiveImage(idx);
   }, []);
 
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // A photo that belongs to exactly one size/design selects it, so price and size follow the
+  // swipe. Photos shared by several options (or the main photo) leave the shopper's choice alone.
+  const selectFromImage = (idx: number) => {
+    const owners = available.filter((v) => v.imageUrl && v.imageUrl === images[idx]);
+    if (owners.length !== 1) return;
+    setSelectedId(owners[0].id);
+    setNeedsChoice(false);
+  };
+
   const onTrackScroll = () => {
     const track = trackRef.current;
     if (!track) return;
     const idx = Math.round(track.scrollLeft / track.clientWidth);
     if (idx !== activeImage) setActiveImage(idx);
+    // Act only once the swipe has settled (Safari 15 has no 'scrollend' event)
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    settleTimer.current = setTimeout(() => selectFromImage(idx), 140);
   };
 
   const choose = (v: ProductVariant) => {
@@ -144,6 +156,8 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
                     alt={`${product.name}${i ? ` — image ${i + 1}` : ''}`}
                     fill
                     priority={i === 0}
+                    // Load every photo up front so a quick swipe never lands on a blank slide
+                    loading={i === 0 ? undefined : 'eager'}
                     sizes="(max-width: 1024px) 100vw, 55vw"
                     className="object-contain"
                   />
@@ -175,102 +189,49 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
 
           {/* Size (+ design) picker */}
           {!soldOut && (
-            <div id="option-picker" className="mt-4 scroll-mt-24">
-              <div className="flex items-center justify-between mb-2.5">
-                <p className="text-[13px]">
+            <div id="option-picker" className="mt-5 scroll-mt-24">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-[14px]">
                   <span className="font-semibold">{hasDesigns ? 'Size & design' : 'Size'}</span>
-                  {selectionText && <span className="text-muted"> — {selectionText}</span>}
+                  {selectionText && <span className="font-medium text-ink-soft"> — {selectionText}</span>}
                 </p>
-                <button onClick={() => setSizeGuideOpen(true)} className="flex items-center gap-1 text-[13px] text-ink-soft underline underline-offset-4 py-2">
-                  <Ruler size={14} strokeWidth={1.6} /> Size guide
+                <button onClick={() => setSizeGuideOpen(true)} className="flex items-center gap-1 text-[13px] font-medium text-ink-soft underline underline-offset-4 py-2">
+                  <Ruler size={14} strokeWidth={1.8} /> Size guide
                 </button>
               </div>
 
-              {hasDesigns ? (
-                <div className={designPhotos ? 'space-y-3' : 'space-y-2.5'}>
-                  {sizes.map((size) => (
-                    <div key={size} className={designPhotos ? '' : 'flex items-center gap-3'}>
-                      <p className={designPhotos ? 'text-[12px] text-muted mb-1.5' : 'text-[13px] text-muted w-14 shrink-0'}>Size {size}</p>
-                      <div
-                        className={
-                          designPhotos
-                            ? 'flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 lg:mx-0 lg:px-0 lg:flex-wrap'
-                            : 'flex flex-wrap gap-2'
-                        }
-                      >
-                        {available
-                          .filter((v) => v.size === size)
-                          .map((v) => {
-                            const isSel = v.id === selectedId;
-                            const label = `Size ${v.size}, ${variantName(v) || 'standard'}${v.stock <= 3 ? `, only ${v.stock} left` : ''}`;
-                            if (!designPhotos) {
-                              return (
-                                <button
-                                  key={v.id}
-                                  onClick={() => choose(v)}
-                                  aria-pressed={isSel}
-                                  aria-label={label}
-                                  className={`shrink-0 min-w-12 h-11 px-3.5 rounded-lg border text-[14px] font-medium transition-colors ${
-                                    isSel ? 'bg-ink text-white border-ink' : 'border-line hover:border-line-strong'
-                                  }`}
-                                >
-                                  {v.label || v.size}
-                                </button>
-                              );
-                            }
-                            return (
-                              <button
-                                key={v.id}
-                                onClick={() => choose(v)}
-                                aria-pressed={isSel}
-                                aria-label={label}
-                                className={`shrink-0 w-[76px] rounded-lg p-1 text-center border transition-colors ${
-                                  isSel ? 'border-ink ring-1 ring-ink' : 'border-line hover:border-line-strong'
-                                }`}
-                              >
-                                <span className="relative block aspect-[4/5] rounded-md overflow-hidden bg-surface">
-                                  {v.imageUrl ? (
-                                    <Image src={v.imageUrl} alt="" fill sizes="76px" className="object-cover" />
-                                  ) : (
-                                    <span className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold">{v.size}</span>
-                                  )}
-                                </span>
-                                <span className="block text-[12px] font-medium mt-1 leading-tight">{v.label || v.size}</span>
-                                {v.stock <= 3 && <span className="block text-[10px] text-accent leading-tight">{v.stock} left</span>}
-                              </button>
-                            );
-                          })}
-                      </div>
+              <div className={hasDesigns ? 'space-y-2.5' : ''}>
+                {(hasDesigns ? sizes : ['']).map((size) => (
+                  <div key={size || 'all'} className={hasDesigns ? 'flex items-center gap-3' : ''}>
+                    {hasDesigns && <p className="text-[14px] font-semibold w-16 shrink-0">Size {size}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      {available
+                        .filter((v) => !hasDesigns || v.size === size)
+                        .map((v) => {
+                          const isSel = v.id === selectedId;
+                          return (
+                            <button
+                              key={v.id}
+                              onClick={() => choose(v)}
+                              aria-pressed={isSel}
+                              aria-label={`Size ${v.size}${v.label ? `, ${variantName(v)}` : ''}`}
+                              className={`min-w-12 h-11 px-4 rounded-lg border text-[15px] font-semibold transition-[background-color,border-color,color] duration-200 ${
+                                isSel ? 'bg-ink text-white border-ink' : 'border-line-strong text-ink hover:border-ink'
+                              }`}
+                            >
+                              {hasDesigns ? v.label || v.size : v.size}
+                            </button>
+                          );
+                        })}
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {available.map((v) => {
-                    const isSel = v.id === selectedId;
-                    return (
-                      <button
-                        key={v.id}
-                        onClick={() => choose(v)}
-                        aria-pressed={isSel}
-                        className={`min-w-14 h-11 px-4 rounded-lg border text-[14px] font-medium transition-colors ${
-                          isSel ? 'bg-ink text-white border-ink' : 'border-line hover:border-line-strong'
-                        }`}
-                      >
-                        {v.size}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                  </div>
+                ))}
+              </div>
 
               {needsChoice && (
-                <p className="mt-2.5 text-[13px] text-danger" role="alert">
+                <p className="mt-3 text-[13px] font-medium text-danger" role="alert">
                   Please choose {hasDesigns ? 'a size and design' : 'a size'} first.
                 </p>
-              )}
-              {selected && selected.stock <= 3 && (
-                <p className="mt-2.5 text-[13px] text-accent">Only {selected.stock} left in this option</p>
               )}
             </div>
           )}
@@ -343,8 +304,8 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
         <section className="max-w-7xl mx-auto px-4 lg:px-8 mt-12 lg:mt-20">
           <h2 className="text-[17px] sm:text-xl font-semibold tracking-tight mb-4">You may also like</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-5">
-            {relatedProducts.slice(0, 8).map((p) => (
-              <ProductCard key={p.id} product={p} />
+            {relatedProducts.slice(0, 8).map((p, i) => (
+              <ProductCard key={p.id} product={p} index={i} />
             ))}
           </div>
         </section>

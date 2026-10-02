@@ -78,7 +78,7 @@ export async function POST(request: Request) {
       }
       if ((v.stock_quantity || 0) < qty) {
         return NextResponse.json(
-          { error: `${item.name || code} only has ${v.stock_quantity || 0} left in stock.` },
+          { error: `${item.name || 'An item in your bag'} is no longer available in the quantity you chose. Please update your bag.` },
           { status: 409 }
         );
       }

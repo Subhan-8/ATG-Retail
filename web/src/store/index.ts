@@ -106,7 +106,7 @@ export const useCartStore = create<CartStore>()(
             notices.push({ id: `${item.id}-${Date.now()}`, message: `${label} was just sold and has been removed from your bag.` });
           } else if (item.quantity > available) {
             changed = true;
-            notices.push({ id: `${item.id}-${Date.now()}`, message: `Only ${available} left of ${label} — your bag has been updated.` });
+            notices.push({ id: `${item.id}-${Date.now()}`, message: `We've updated the quantity of ${label} to what's available.` });
             next.push({ ...item, quantity: available, maxStock: available });
           } else if (item.maxStock !== available) {
             changed = true;
