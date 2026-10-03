@@ -45,7 +45,7 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
   ipcMain.handle('decode-order-code', async (event, code) => {
     try {
       const decoded = decodeOrderCode(db, code);
-      const cols = 'id, invoice_no, sale_date, created_at, customer_name, customer_phone, total_amount, discount, misc_charges, web_order_number, order_code, payment_method';
+      const cols = 'id, invoice_no, sale_date, created_at, customer_name, customer_phone, total_amount, discount, misc_charges, web_order_number, order_code, payment_method, web_status';
       const digits = String(code || '').replace(/\D/g, '');
 
       // The code saved on the sale is the source of truth (6-digit codes carry no check digits)
@@ -57,10 +57,12 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
       if (sale) return { ...decoded, valid: true, sale, matchesSaved };
       if (!decoded.valid) return decoded;
 
-      // The code decodes to an invoice — show it, flagged, even though its saved code differs
+      // The code decodes to an order — show it, flagged, even though its saved code differs.
+      // Web orders are numbered ATG-12 (older ones carried a numeric sale invoice instead).
       if (decoded.invoiceNo) {
-        const byInvoice = db.prepare(`SELECT ${cols} FROM sales WHERE TRIM(invoice_no) = ? LIMIT 1`);
-        byInvoice.bind([decoded.invoiceNo]);
+        const byInvoice = db.prepare(`SELECT ${cols} FROM sales WHERE web_order_number = ? OR TRIM(invoice_no) = ? ORDER BY (web_order_number = ?) DESC LIMIT 1`);
+        const webNo = `ATG-${decoded.invoiceNo}`;
+        byInvoice.bind([webNo, decoded.invoiceNo, webNo]);
         sale = byInvoice.step() ? byInvoice.getAsObject() : null;
         byInvoice.free();
       }
@@ -699,6 +701,7 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
           COALESCE(u.username, s.created_by_name, CASE WHEN s.web_order_number IS NOT NULL OR s.notes LIKE '%Online%' THEN (s.customer_name || ' Online') ELSE NULL END) AS created_by 
         FROM sales s 
         LEFT JOIN users u ON s.user_id = u.id 
+        WHERE s.web_order_number IS NULL -- website orders live on the Web Orders page
         ORDER BY s.sale_date DESC, s.id DESC
       `);
         if (result.length === 0) return [];

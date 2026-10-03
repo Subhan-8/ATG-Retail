@@ -11,6 +11,7 @@ const AVAILABLE_PERMISSIONS = [
     { id: 'view_purchases', label: 'View Purchases' },
     { id: 'manage_purchases', label: 'Manage Purchases (Add/Edit)' },
     { id: 'view_sales', label: 'View Sales History' },
+    { id: 'manage_web_orders', label: 'Web Orders (Confirm / Cancel)' },
     { id: 'create_sale', label: 'Create New Sale' },
     { id: 'modify_sale_rate', label: 'Modify Sale Rate' },
     { id: 'view_purchase_rate', label: 'View Purchase Rate' },

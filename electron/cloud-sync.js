@@ -166,6 +166,28 @@ function parseRows(sqlResult) {
 // compared with UTC now — datetime('now', 'localtime') would make every hold look expired in PKT.
 const ACTIVE_RESERVATION_WHERE = "status = 'active' AND datetime(expires_at) > datetime('now')";
 
+/**
+ * Delivery pin the customer confirmed on the checkout map.
+ * Stored in web_orders.delivery_lat/lng, or — before supabase/migrations/delivery_location.sql
+ * was run — appended to shipping_address as " | Location: <maps link>".
+ * @returns {{ address: string, locationUrl: string }}
+ */
+function webOrderLocation(order) {
+  let address = String(order.shipping_address || '');
+  let locationUrl = '';
+  const inAddress = address.match(/\s*\|\s*Location:\s*(\S+)/i);
+  if (inAddress) {
+    locationUrl = inAddress[1];
+    address = address.replace(inAddress[0], '').trim();
+  }
+  const lat = Number(order.delivery_lat);
+  const lng = Number(order.delivery_lng);
+  if (order.delivery_lat != null && order.delivery_lng != null && Number.isFinite(lat) && Number.isFinite(lng)) {
+    locationUrl = `https://maps.google.com/?q=${lat},${lng}`;
+  }
+  return { address, locationUrl };
+}
+
 function getLiveStockMap(db) {
   const fetchAggregate = (query) => {
     try {
@@ -688,7 +710,8 @@ async function sendCheckoutReservationEmail(order, expiresAt) {
               <div><strong>Name:</strong> ${order.customer_name}</div>
               <div><strong>Phone:</strong> <a href="tel:${order.customer_phone}" style="color: #0284c7; text-decoration: none;">${order.customer_phone}</a></div>
               ${order.customer_email ? `<div><strong>Email:</strong> ${order.customer_email}</div>` : ''}
-              <div><strong>Delivery Address:</strong> ${order.shipping_address || '—'}, ${order.city || 'Pakistan'}</div>
+              <div><strong>Delivery Address:</strong> ${webOrderLocation(order).address || '—'}, ${order.city || 'Pakistan'}</div>
+              ${webOrderLocation(order).locationUrl ? `<div><strong>Location Pin:</strong> <a href="${webOrderLocation(order).locationUrl}" style="color: #0284c7;">Open in Google Maps</a></div>` : ''}
               <div><strong>Order Number:</strong> <span style="font-family: monospace; font-weight: bold;">${order.order_number}</span></div>
             </div>
           </div>
@@ -936,10 +959,12 @@ async function checkExpiredReservations(db) {
 }
 
 /**
- * Converts an incoming web order into a completed Sales record and deducts stock in SQLite:
- * - Creates invoice with user = `${customer_name} Online`
- * - Sets payment method in format readable by NewSale page
- * - Inserts items into `sale_items` which automatically deducts inventory across POS & stock reports
+ * Records an incoming web order on the desktop as a PENDING web order (sales row with
+ * web_status = 'pending', shown on the Web Orders page, not in Sales History or reports):
+ * - Numbered by its website order number (ATG-12), so it never uses up a sale invoice number
+ * - Payment method in the format readable by the reports parsers
+ * - Items go into `sale_items`, which holds their stock until the shop confirms or cancels
+ *   (cancel removes them → stock returns; see ipc/handlers/web-orders.js)
  */
 function processWebOrderToSale(db, order) {
   if (!order || !order.order_number) return null;
@@ -982,19 +1007,9 @@ function processWebOrderToSale(db, order) {
     // Continue
   }
 
-  // 2. Allocate next sequential invoice number
-  const maxRes = db.exec("SELECT MAX(CAST(invoice_no AS INTEGER)) FROM sales WHERE invoice_no GLOB '[0-9]*'");
-  let nextInv = (maxRes.length && maxRes[0].values[0][0]) ? maxRes[0].values[0][0] + 1 : 1;
-  const invoiceTakenStmt = db.prepare('SELECT 1 FROM sales WHERE TRIM(invoice_no) = ? LIMIT 1');
-  while (true) {
-    invoiceTakenStmt.bind([String(nextInv)]);
-    const isTaken = invoiceTakenStmt.step();
-    invoiceTakenStmt.reset();
-    if (!isTaken) break;
-    nextInv++;
-  }
-  invoiceTakenStmt.free();
-  const invoiceNo = String(nextInv);
+  // 2. Web orders keep their own numbering (ATG-12). Sale invoice numbers are only taken by
+  // in-store sales; get-next-sale-invoice ignores non-numeric invoice_no values.
+  const invoiceNo = String(order.order_number).trim();
 
   // 3. Customer name & user column representation (e.g. "Muhammad Ali Online")
   const customerName = (order.customer_name || 'Online Customer').trim();
@@ -1047,16 +1062,28 @@ function processWebOrderToSale(db, order) {
   const localDate = new Date(todayDate.getTime() - (offset * 60 * 1000));
   const saleDate = localDate.toISOString().slice(0, 10);
   const receiptSuffix = receiptUrl ? ` | Receipt: ${receiptUrl}` : '';
-  const notes = `Online Web Order #${order.order_number} | Delivery: ${order.shipping_address || ''}, ${order.city || 'Pakistan'}${order.customer_email ? ` | Email: ${order.customer_email}` : ''}${order.payment_status ? ` | Payment Status: ${order.payment_status}` : ''}${receiptSuffix}`;
+  const { address: deliveryAddress, locationUrl } = webOrderLocation(order);
+  const locationSuffix = locationUrl ? ` | Location: ${locationUrl}` : '';
+  const notes = `Online Web Order #${order.order_number} | Delivery: ${deliveryAddress}, ${order.city || 'Pakistan'}${locationSuffix}${order.customer_email ? ` | Email: ${order.customer_email}` : ''}${order.payment_status ? ` | Payment Status: ${order.payment_status}` : ''}${receiptSuffix}`;
+  const webDetails = {
+    address: deliveryAddress,
+    city: order.city || '',
+    locationUrl: locationUrl || '',
+    email: (order.customer_email || '').trim(),
+    paymentMethod: order.payment_method || '',
+    paymentStatus: order.payment_status || '',
+    receiptUrl: receiptUrl || '',
+    placedAt: order.created_at || '',
+  };
 
   // 6. Insert Sale into SQLite
   db.run(`
     INSERT INTO sales (
       sale_date, invoice_no, customer_name, customer_phone, total_amount, 
       total_quantity, payment_method, notes, discount, misc_charges, 
-      user_id, created_by_name, web_order_number, receipt_url, created_at
+      user_id, created_by_name, web_order_number, receipt_url, web_status, web_details, created_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, datetime('now', 'localtime'))
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 'pending', ?, datetime('now', 'localtime'))
   `, [
     saleDate,
     invoiceNo,
@@ -1070,19 +1097,21 @@ function processWebOrderToSale(db, order) {
     miscCharges,
     createdByName,
     order.order_number,
-    receiptUrl || null
+    receiptUrl || null,
+    JSON.stringify(webDetails)
   ]);
 
   const idRes = db.exec('SELECT last_insert_rowid() as id');
   const saleId = idRes[0].values[0][0];
 
-  // Confirmation code: exact invoice no. + invoice date/time, digits scrambled with the shop secret.
-  // Saved on the sale; a failure here must never block importing the order.
+  // Confirmation code: day + the order's number (ATG-12 → 12) + month, digits scrambled with the
+  // shop secret. Saved now, sent to the customer only when the shop confirms the order.
+  // A failure here must never block importing the order.
   let orderCode = null;
   let invoiceDateTime = null;
   try {
     invoiceDateTime = db.exec(`SELECT created_at FROM sales WHERE id = ${parseInt(saleId, 10)}`)[0].values[0][0];
-    orderCode = generateOrderCode(db, invoiceNo, invoiceDateTime);
+    orderCode = generateOrderCode(db, invoiceNo.replace(/\D/g, ''), invoiceDateTime);
     db.run('UPDATE sales SET order_code = ? WHERE id = ?', [orderCode, saleId]);
     // Keep a copy on the cloud order too (needs supabase/migrations/order_confirmation_code.sql)
     supabase.from('web_orders').update({ confirmation_code: orderCode }).eq('order_number', order.order_number)
@@ -1200,7 +1229,7 @@ function processWebOrderToSale(db, order) {
   }
   insertItem.free();
 
-  console.log(`[CLOUD-SYNC] ✅ Web order ${order.order_number} converted to Sale Invoice #${invoiceNo} (User: "${createdByName}", Payment: "${formattedPaymentMethod}", Stock deducted for ${items.length} items)`);
+  console.log(`[CLOUD-SYNC] ✅ Web order ${order.order_number} received — pending confirmation (Payment: "${formattedPaymentMethod}", stock held for ${items.length} items)`);
 
   return {
     saleId,
@@ -1217,6 +1246,26 @@ function processWebOrderToSale(db, order) {
     totalQuantity,
     affectedProductIds: Array.from(affectedProductIds)
   };
+}
+
+/**
+ * Mirrors the shop's decision on the website order (Web Orders page → Confirm / Cancel).
+ * order_status 'confirmed' | 'cancelled'. Never throws: the local change is what counts.
+ */
+async function updateCloudOrderStatus(orderNumber, fields) {
+  try {
+    const client = getSupabaseClient();
+    if (!client || !orderNumber) return false;
+    const { error } = await client.from('web_orders').update(fields).eq('order_number', orderNumber);
+    if (error) {
+      console.warn(`[CLOUD-SYNC] Could not update web order ${orderNumber} online:`, error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`[CLOUD-SYNC] Could not update web order ${orderNumber} online:`, err.message);
+    return false;
+  }
 }
 
 /**
@@ -1437,6 +1486,8 @@ module.exports = {
   startRealtimeOrderListener,
   processWebOrderToSale,
   syncPendingWebOrders,
+  updateCloudOrderStatus,
+  webOrderLocation,
   fetchWebOrderReceipt,
   handleStockReservation,
   handleStockReservationExpiry,

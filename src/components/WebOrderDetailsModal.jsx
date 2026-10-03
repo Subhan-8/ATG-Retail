@@ -3,7 +3,14 @@ import './WebOrderDetailsModal.css';
 
 const { ipcRenderer, shell } = window.require('electron');
 
-export default function WebOrderDetailsModal({ order, onClose }) {
+const WEB_STATUS = {
+  pending: { label: '⏳ Awaiting confirmation', cls: 'pending' },
+  confirmed: { label: '✅ Confirmed', cls: 'paid' },
+  cancelled: { label: '✕ Cancelled', cls: 'cancelled' },
+};
+
+// onConfirm / onCancelOrder are passed by the Web Orders page when the user may act on the order
+export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCancelOrder, busy = false }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showScreenshotModal, setShowScreenshotModal] = useState(false);
@@ -20,6 +27,14 @@ export default function WebOrderDetailsModal({ order, onClose }) {
 
   useEffect(() => {
     if (!order) return;
+    // A cancelled order's lines were removed (that is what returned the stock); show the snapshot
+    if (order.web_status === 'cancelled') {
+      let snapshot = [];
+      try { snapshot = JSON.parse(order.cancelled_items || '[]'); } catch (_) { snapshot = []; }
+      setItems(snapshot);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     ipcRenderer.invoke('get-sale-items', order.id).then((loaded) => {
       setItems(loaded || []);
@@ -28,7 +43,7 @@ export default function WebOrderDetailsModal({ order, onClose }) {
       console.error('Failed to load web order items:', err);
       setLoading(false);
     });
-  }, [order?.id]);
+  }, [order?.id, order?.web_status]);
 
   // Fetch live receipt screenshot from Supabase if not cached in order
   useEffect(() => {
@@ -78,6 +93,8 @@ export default function WebOrderDetailsModal({ order, onClose }) {
     if (!order) return {};
     const notesStr = order.notes || '';
     const deliveryMatch = notesStr.match(/Delivery:\s*([^|]+)/i);
+    // Pin the customer confirmed on the checkout map (see webOrderLocation in cloud-sync.js)
+    const locationMatch = notesStr.match(/Location:\s*([^\s|]+)/i);
     const emailMatch = notesStr.match(/Email:\s*([^|]+)/i);
     const paymentStatusMatch = notesStr.match(/Payment Status:\s*([^|]+)/i);
     const orderMatch = notesStr.match(/#(ATG-[0-9A-Z]+)/i) || notesStr.match(/#([A-Za-z0-9\-_]+)/i);
@@ -100,6 +117,7 @@ export default function WebOrderDetailsModal({ order, onClose }) {
     return {
       orderNumber,
       deliveryAddress: deliveryMatch ? deliveryMatch[1].trim() : '',
+      locationUrl: locationMatch ? locationMatch[1].trim() : '',
       email: emailMatch ? emailMatch[1].trim() : '',
       paymentStatus: paymentStatusMatch ? paymentStatusMatch[1].trim() : (isPaid ? 'Paid' : 'Pending Verification'),
       isPaid,
@@ -134,6 +152,23 @@ export default function WebOrderDetailsModal({ order, onClose }) {
     });
   };
 
+  const handleOpenMap = () => {
+    if (!meta.locationUrl) return;
+    try {
+      shell.openExternal(meta.locationUrl);
+    } catch (_) {
+      window.open(meta.locationUrl, '_blank');
+    }
+  };
+
+  const handleCopyMapLink = () => {
+    if (!meta.locationUrl) return;
+    navigator.clipboard.writeText(meta.locationUrl).then(() => {
+      setCopiedMsg('Map Link Copied!');
+      setTimeout(() => setCopiedMsg(''), 2500);
+    });
+  };
+
   const handleOpenWhatsApp = (customText) => {
     const rawPhone = (order.customer_phone || '').replace(/\D/g, '');
     if (!rawPhone) return;
@@ -159,6 +194,12 @@ export default function WebOrderDetailsModal({ order, onClose }) {
     try {
       const receiptSettings = (await ipcRenderer.invoke('get-receipt-settings')) || {};
       const printDate = new Date(order.created_at || order.sale_date);
+      // QR of the delivery pin so the rider can scan it into their maps app
+      let locationQr = '';
+      if (meta.locationUrl) {
+        const qr = await ipcRenderer.invoke('generate-qr-code', meta.locationUrl, { width: 140, margin: 1 });
+        if (qr && qr.success) locationQr = qr.dataUrl;
+      }
 
       const receiptHTML = `
         <!DOCTYPE html>
@@ -202,11 +243,17 @@ export default function WebOrderDetailsModal({ order, onClose }) {
           <div class="center" style="margin-top: 4px; font-weight: bold; font-size: 13px;">ONLINE WEB ORDER / PACKING SLIP</div>
           <div class="line"></div>
           <div class="row" style="justify-content: flex-start; gap: 8px;"><span>Order #:</span><span style="font-size: 18px;" class="bold">${meta.orderNumber}</span></div>
-          <div class="row" style="justify-content: flex-start; gap: 8px;"><span>Invoice:</span><span class="bold">${order.invoice_no || `INV-${order.id}`}</span></div>
+          ${order.invoice_no && order.invoice_no !== meta.orderNumber ? `<div class="row" style="justify-content: flex-start; gap: 8px;"><span>Invoice:</span><span class="bold">${order.invoice_no}</span></div>` : ''}
           <div class="row" style="justify-content: flex-start; gap: 8px;"><span>Date:</span><span>${printDate.toLocaleString('en-GB')}</span></div>
           <div class="row" style="justify-content: flex-start; gap: 8px;"><span>Customer:</span><span class="bold">${order.customer_name || 'Customer'}</span></div>
           ${order.customer_phone ? `<div class="row" style="justify-content: flex-start; gap: 8px;"><span>Phone:</span><span>${order.customer_phone}</span></div>` : ''}
           ${meta.deliveryAddress ? `<div style="margin: 4px 0; font-size: 13px;"><strong>Delivery Address:</strong><br/>${meta.deliveryAddress}</div>` : ''}
+          ${locationQr ? `
+            <div class="center" style="margin: 6px 0 2px;">
+              <div style="font-size: 12px; font-weight: 800; margin-bottom: 3px;">SCAN FOR DELIVERY LOCATION</div>
+              <img src="${locationQr}" style="width: 110px; height: 110px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="Location QR" />
+            </div>
+          ` : ''}
           <div class="line-solid"></div>
           <div class="row bold" style="border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 4px;">
             <span style="flex: 1;">Item</span>
@@ -258,14 +305,23 @@ export default function WebOrderDetailsModal({ order, onClose }) {
             <div className="web-order-header-info">
               <h3>
                 Web Order #{meta.orderNumber}
-                <span className={`web-order-status-pill ${meta.isPaid ? 'paid' : 'pending'}`}>
-                  {meta.isPaid ? '✓ Paid' : `⏳ ${meta.paymentStatus}`}
-                </span>
+                {WEB_STATUS[order.web_status] ? (
+                  <span className={`web-order-status-pill ${WEB_STATUS[order.web_status].cls}`}>
+                    {WEB_STATUS[order.web_status].label}
+                  </span>
+                ) : (
+                  <span className={`web-order-status-pill ${meta.isPaid ? 'paid' : 'pending'}`}>
+                    {meta.isPaid ? '✓ Paid' : `⏳ ${meta.paymentStatus}`}
+                  </span>
+                )}
               </h3>
               <div className="web-order-header-meta">
                 <span>🕒 {displayDate}</span>
                 <span>•</span>
-                <span>Invoice: {order.invoice_no || `INV-${order.id}`}</span>
+                {order.invoice_no && order.invoice_no !== meta.orderNumber && <span>Invoice: {order.invoice_no}</span>}
+                {order.web_status && order.web_status !== 'pending' && order.web_status_at && (
+                  <span>{order.web_status === 'cancelled' ? 'Cancelled' : 'Confirmed'} {new Date(String(order.web_status_at).replace(' ', 'T')).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })}{order.web_status_by ? ` by ${order.web_status_by}` : ''}</span>
+                )}
               </div>
             </div>
           </div>
@@ -350,6 +406,18 @@ export default function WebOrderDetailsModal({ order, onClose }) {
                 <div className="web-order-address-box">
                   <span>{meta.deliveryAddress || 'No delivery address provided in order.'}</span>
                 </div>
+                {meta.locationUrl ? (
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                    <button type="button" className="btn-web primary xs" onClick={handleOpenMap} title="Open the customer's pinned location in Google Maps">
+                      🗺️ Open in Maps
+                    </button>
+                    <button type="button" className="btn-web secondary xs" onClick={handleCopyMapLink} title="Copy the map link to send to the rider">
+                      🔗 Copy Map Link
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: '6px', fontSize: '0.75rem', color: '#94a3b8' }}>No location pin on this order.</div>
+                )}
               </div>
             </div>
 
@@ -375,9 +443,18 @@ export default function WebOrderDetailsModal({ order, onClose }) {
                 </span>
               </div>
 
+              {order.web_status === 'cancelled' && order.web_cancel_reason && (
+                <div className="web-order-detail-row">
+                  <span className="web-order-detail-label">Cancel Reason</span>
+                  <span className="web-order-detail-val">{order.web_cancel_reason}</span>
+                </div>
+              )}
+
               {order.order_code && (
                 <div className="web-order-detail-row">
-                  <span className="web-order-detail-label">Confirmation Code</span>
+                  <span className="web-order-detail-label">
+                    Confirmation Code{order.web_status === 'pending' ? ' (sent on confirm)' : ''}
+                  </span>
                   <span className="web-order-detail-val">
                     <strong style={{ fontFamily: 'Consolas, monospace', letterSpacing: '1px' }}>{order.order_code}</strong>
                   </span>
@@ -593,6 +670,16 @@ export default function WebOrderDetailsModal({ order, onClose }) {
             </span>
           </div>
           <div className="web-footer-right">
+            {onCancelOrder && (
+              <button type="button" className="btn-web danger" onClick={onCancelOrder} disabled={busy}>
+                ✕ Cancel Order
+              </button>
+            )}
+            {onConfirm && (
+              <button type="button" className="btn-web success" onClick={onConfirm} disabled={busy}>
+                {busy ? 'Working…' : '✓ Confirm Order'}
+              </button>
+            )}
             <button
               type="button"
               className="btn-web primary"

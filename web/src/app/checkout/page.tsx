@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -26,6 +27,8 @@ import {
   Camera,
   Upload,
   X,
+  MapPin,
+  Loader2,
 } from 'lucide-react';
 import { useCartStore, stockKey } from '@/store';
 import { formatPrice } from '@/lib/utils';
@@ -35,6 +38,8 @@ import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 import { useHydrated } from '@/lib/use-hydrated';
 import { cartItemOptionText } from '@/lib/cart-display';
 import { whatsappDigits } from '@/lib/use-store-settings';
+import { mapsLink, type DeliveryLocation } from '@/lib/delivery-location';
+import type { LocationPickerProps } from '@/components/checkout/LocationPicker';
 
 const checkoutSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
@@ -52,6 +57,37 @@ const checkoutSchema = z.object({
 });
 
 type Step = 'information' | 'delivery' | 'payment' | 'review';
+
+// Shown if the map code itself can't be downloaded: the order must never be blocked by the map
+function MapUnavailable({ onSkip, onClose }: LocationPickerProps) {
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 px-6" role="dialog" aria-modal="true">
+      <div className="w-full max-w-sm rounded-2xl bg-canvas p-6 text-center shadow-float">
+        <p className="text-[15px] font-semibold text-ink">The map couldn’t load</p>
+        <p className="mt-1.5 text-[13px] text-muted">You can continue — we’ll deliver to the address you typed.</p>
+        <button type="button" onClick={onSkip} className="mt-4 w-full rounded-lg bg-ink py-3 text-[14px] font-semibold text-white">
+          Continue without pin
+        </button>
+        <button type="button" onClick={onClose} className="mt-2 w-full py-2 text-[13px] text-muted">
+          Go back
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Leaflet needs `window`, so the map is only loaded in the browser, when the customer reaches it
+const LocationPicker = dynamic<LocationPickerProps>(
+  () => import('@/components/checkout/LocationPicker').catch(() => ({ default: MapUnavailable })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40" aria-busy="true">
+        <Loader2 size={28} className="animate-spin text-white" />
+      </div>
+    ),
+  }
+);
 
 // Card payments go through Safepay hosted checkout (/api/payments/safepay/*) and are
 // switched on in lib/payment-config.ts. While off, card shows as "Coming soon".
@@ -110,6 +146,11 @@ export default function CheckoutPage() {
   const [isReservationExpired, setIsReservationExpired] = useState<boolean>(false);
   const [isReservingStock, setIsReservingStock] = useState<boolean>(false);
   const [reservationError, setReservationError] = useState<string | null>(null);
+
+  // Delivery pin (LocationPicker). Tied to the address it was placed for: editing the
+  // address asks for the pin again. loc === null means the map failed and was skipped.
+  const [deliveryPin, setDeliveryPin] = useState<{ loc: DeliveryLocation | null; key: string } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Card (Safepay) payment state
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -216,6 +257,10 @@ export default function CheckoutPage() {
 
   const formValues = watch();
 
+  const addressKey = [formValues.address, formValues.apartment, formValues.city].map((v) => (v || '').trim().toLowerCase()).join('|');
+  const pinIsCurrent = deliveryPin?.key === addressKey;
+  const deliveryLocation = pinIsCurrent ? deliveryPin.loc : null;
+
   const subtotal = getSubtotal();
   const shippingFee =
     formValues.deliveryMethod === 'express'
@@ -265,6 +310,7 @@ export default function CheckoutPage() {
           customerEmail: formValues.email || null,
           shippingAddress: formValues.apartment ? `${formValues.address}, ${formValues.apartment}` : (formValues.address || ''),
           city: formValues.city || 'Lahore',
+          deliveryLocation,
           items: items.map(item => ({
             id: item.productId,
             name: item.name,
@@ -301,7 +347,7 @@ export default function CheckoutPage() {
       reservationInFlight.current = false;
       setIsReservingStock(false);
     }
-  }, [items, orderRefId, formValues, orderTotal, reservationExpiresAt, isReservationExpired, setReservation]);
+  }, [items, orderRefId, formValues, deliveryLocation, orderTotal, reservationExpiresAt, isReservationExpired, setReservation]);
 
   // Live 20-minute countdown timer effect
   useEffect(() => {
@@ -344,12 +390,24 @@ export default function CheckoutPage() {
     }
   };
 
+  const goToPayment = () => {
+    setCurrentStep('payment');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Address first, then the customer confirms the exact spot on a map, then payment
   const handleNextFromDelivery = async () => {
     const isValid = await trigger(['address', 'city', 'postalCode']);
-    if (isValid) {
-      setCurrentStep('payment');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    if (!isValid) return;
+    if (pinIsCurrent) goToPayment();
+    else setPickerOpen(true);
+  };
+
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  const finishPicker = (loc: DeliveryLocation | null) => {
+    setDeliveryPin({ loc, key: addressKey });
+    setPickerOpen(false);
+    goToPayment();
   };
 
   const handleNextFromPayment = async () => {
@@ -401,6 +459,7 @@ export default function CheckoutPage() {
           shippingAddress: data.apartment ? `${data.address}, ${data.apartment}` : data.address,
           city: data.city,
           deliveryMethod: data.deliveryMethod,
+          deliveryLocation,
           clientTotal: orderTotal,
           // A bank-transfer hold from earlier in this checkout would block our own stock check
           releaseHoldOrderNumber: previousHold && previousHold.expiresAt > Date.now() && previousHold.orderNumber.startsWith('ATG-') ? previousHold.orderNumber : null,
@@ -464,6 +523,7 @@ export default function CheckoutPage() {
           customerEmail: data.email,
           shippingAddress: data.apartment ? `${data.address}, ${data.apartment}` : data.address,
           city: data.city,
+          deliveryLocation,
           items: items.map((item) => ({
             id: item.productId,
             name: item.name,
@@ -936,6 +996,28 @@ export default function CheckoutPage() {
                       </div>
                     </div>
 
+                    {/* Delivery pin: placed on the map after the address is typed */}
+                    {pinIsCurrent && deliveryPin?.loc ? (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
+                        <span className="flex items-center gap-2 text-xs font-semibold text-ink">
+                          <MapPin size={15} className="text-success" />
+                          Location pinned on map
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPickerOpen(true)}
+                          className="text-xs font-semibold text-ink underline underline-offset-2"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="flex items-start gap-2 text-[11.5px] leading-snug text-muted">
+                        <MapPin size={14} className="mt-px shrink-0" />
+                        Next, you’ll confirm your exact location on a map so our rider can find you easily.
+                      </p>
+                    )}
+
                     {/* Delivery Method Choice */}
                     <div className="pt-2">
                       <label className="block text-xs font-semibold text-neutral-700 mb-2">
@@ -1006,10 +1088,21 @@ export default function CheckoutPage() {
                       onClick={handleNextFromDelivery}
                       className="py-3.5 px-6 rounded-lg bg-ink text-white text-[14px] font-semibold flex items-center gap-2 hover:bg-neutral-800 transition-colors cursor-pointer"
                     >
-                      <span>Continue to Payment</span>
+                      <span>{pinIsCurrent ? 'Continue to Payment' : 'Pin Location'}</span>
                       <ArrowRight size={15} />
                     </button>
                   </div>
+
+                  {pickerOpen && (
+                    <LocationPicker
+                      address={formValues.apartment ? `${formValues.address}, ${formValues.apartment}` : formValues.address}
+                      city={formValues.city}
+                      initial={pinIsCurrent ? deliveryPin?.loc ?? null : null}
+                      onConfirm={finishPicker}
+                      onSkip={() => finishPicker(null)}
+                      onClose={closePicker}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1454,6 +1547,16 @@ export default function CheckoutPage() {
                         </p>
                         <p className="text-neutral-600">{formValues.address}</p>
                         <p className="text-neutral-600">{formValues.city}, Pakistan</p>
+                        {deliveryLocation && (
+                          <a
+                            href={mapsLink(deliveryLocation)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-ink font-semibold underline underline-offset-2 mt-0.5"
+                          >
+                            <MapPin size={12} className="text-success" /> Pinned location
+                          </a>
+                        )}
                         <p className="text-neutral-600">{formValues.phone}</p>
                       </div>
                       <button

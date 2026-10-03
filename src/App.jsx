@@ -1,5 +1,5 @@
 import React, { useState, useMemo, memo, useEffect } from 'react';
-import { DataProvider } from './context/DataContext';
+import { DataProvider, useDataVersion } from './context/DataContext';
 import NewItemForm from './components/NewItemForm';
 import ProductList from './components/ProductList';
 import ProductDetails from './components/ProductDetails';
@@ -12,6 +12,7 @@ import StockList from './components/StockList';
 import LoginPage from './components/LoginPage';
 import NewSale from './components/NewSale';
 import SalesList from './components/SalesList';
+import WebOrders from './components/WebOrders';
 import SalesReturn from './components/SalesReturn';
 import SalesReturnList from './components/SalesReturnList';
 import EmailSettings from './components/EmailSettings';
@@ -163,6 +164,16 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
       />
     );
   }
+  if (tabKey === 'web-orders') {
+    return (
+      <WebOrders
+        currentUser={currentUser}
+        isActive={isActive}
+        canManage={hasPermission('manage_web_orders')}
+        onExit={closeTopWindow}
+      />
+    );
+  }
   if (tabKey === 'sales-return-list') {
     return <SalesReturnList onEditReturn={handleEditSalesReturn} currentUser={currentUser} />;
   }
@@ -202,6 +213,22 @@ function App() {
   // Tab overlay visibility (Universal)
   const [showLayoutTabs, setShowLayoutTabs] = useState(false);
   const [showWindowsMenu, setShowWindowsMenu] = useState(true);
+
+  // Website orders waiting for Confirm/Cancel (sidebar badge); refreshed whenever sales change
+  const salesVersion = useDataVersion('sales');
+  const [pendingWebOrders, setPendingWebOrders] = useState(0);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const { ipcRenderer } = window.require('electron');
+    ipcRenderer.invoke('get-web-order-counts')
+      .then((c) => setPendingWebOrders(c?.pending || 0))
+      .catch(() => { /* badge is optional */ });
+  }, [isAuthenticated, salesVersion]);
+  useEffect(() => {
+    const onPending = (e) => setPendingWebOrders(Number(e.detail) || 0);
+    window.addEventListener('web-orders-pending', onPending);
+    return () => window.removeEventListener('web-orders-pending', onPending);
+  }, []);
 
   // Helper to check permissions
   const hasPermission = (perm) => {
@@ -628,6 +655,18 @@ function App() {
               onClick={() => openWindow('sales-list')}
             >
               <span className="icon">📈</span> Sales History
+            </button>
+          )}
+
+          {(hasPermission('manage_web_orders') || hasPermission('view_sales')) && (
+            <button
+              className={`nav-item ${activeTab === 'web-orders' ? 'active' : ''}`}
+              onClick={() => openWindow('web-orders')}
+            >
+              <span className="icon">🌐</span> Web Orders
+              {pendingWebOrders > 0 && (
+                <span className="nav-badge" title={`${pendingWebOrders} awaiting confirmation`}>{pendingWebOrders}</span>
+              )}
             </button>
           )}
 

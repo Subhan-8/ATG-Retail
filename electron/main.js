@@ -326,6 +326,8 @@ const WRITE_EVENTS = {
   'save-sale': ['sales', 'stock'],
   'update-sale': ['sales'],
   'delete-sale': ['sales', 'stock'],
+  'confirm-web-order': ['sales'],
+  'cancel-web-order': ['sales', 'stock'],
   'save-purchase': ['purchases', 'stock'],
   'save-purchase-return': ['purchases', 'stock'],
   'delete-purchase-return': ['purchases', 'stock'],
@@ -381,7 +383,7 @@ ipcMain.handle('show-confirm-dialog', async (event, options) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showMessageBox(win, {
     type: 'question',
-    buttons: ['Cancel', 'Exit Without Saving'],
+    buttons: [options.cancelLabel || 'Cancel', options.confirmLabel || 'Exit Without Saving'],
     defaultId: 0,
     cancelId: 0,
     title: options.title || 'Unsaved Changes',
@@ -651,9 +653,10 @@ app.whenReady().then(async () => {
 
   // ── Cloud Sync: Realtime listener & catchup for incoming web orders ────────
   let webOrderHandler = null; // reused by save-cloud-settings to restart the listener
-  // Emails/WhatsApps the customer their order confirmation code; assigned once the settings
-  // handlers are registered below (always before any import promise resolves).
-  let notifyOrderConfirmed = () => {};
+  // Emails the shop the full details of a newly arrived order (awaiting confirmation on the Web
+  // Orders page); assigned once the handlers are registered below (always before any import
+  // promise resolves). The customer gets their code only when the shop confirms.
+  let notifyNewWebOrder = () => {};
   if (isServerMode) {
     // 1. Initial catch-up: process any pending web orders placed while app was offline
     syncPendingWebOrders(db).then((imported) => {
@@ -663,7 +666,7 @@ app.whenReady().then(async () => {
         broadcastChange('stock');
         broadcastChange('products');
         imported.forEach(res => {
-          if (res.orderCode) notifyOrderConfirmed(res);
+          notifyNewWebOrder(res);
           if (res.affectedProductIds && res.affectedProductIds.length) {
             syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
           }
@@ -709,7 +712,7 @@ app.whenReady().then(async () => {
 
       const result = processWebOrderToSale(db, newOrder);
       if (result) {
-        if (result.orderCode) notifyOrderConfirmed(result);
+        notifyNewWebOrder(result);
         saveDatabase();
         broadcastChange('sales');
         broadcastChange('stock');
@@ -734,8 +737,8 @@ app.whenReady().then(async () => {
           const { Notification } = require('electron');
           if (Notification.isSupported()) {
             new Notification({
-              title: `Online Order #${newOrder.order_number}`,
-              body: `${result.customerName} - PKR ${result.totalAmount.toLocaleString()} (${newOrder.payment_method || 'Online'})`
+              title: `New web order ${newOrder.order_number} — please confirm`,
+              body: `${result.customerName} - PKR ${result.totalAmount.toLocaleString()} (${newOrder.payment_method || 'Online'}). Open Web Orders to confirm or cancel.`
             }).show();
           }
         } catch { }
@@ -767,7 +770,7 @@ app.whenReady().then(async () => {
           broadcastChange('stock');
           broadcastChange('products');
           imported.forEach(res => {
-            if (res.orderCode) notifyOrderConfirmed(res);
+            notifyNewWebOrder(res);
             if (res.affectedProductIds && res.affectedProductIds.length) {
               syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
             }
@@ -813,10 +816,16 @@ app.whenReady().then(async () => {
   require('./ipc/handlers/printers')(ipcMain);
   require('./ipc/handlers/stock')(ipcMain, dbProxy, saveDatabase, syncStockInstant);
   const invoiceSenders = require('./ipc/handlers/settings')(ipcMain, store, reloadCloudSettings, dbProxy, saveDatabase, () => webOrderHandler);
-  notifyOrderConfirmed = (order) => {
-    invoiceSenders.sendOrderConfirmation(order).catch((err) => console.error('[ORDER-CONFIRM] Failed:', err.message));
-  };
   require('./ipc/handlers/sales')(ipcMain, dbProxy, saveDatabase, syncStockInstant, invoiceSenders);
+  const webOrders = require('./ipc/handlers/web-orders')(ipcMain, dbProxy, saveDatabase, syncStockInstant, invoiceSenders);
+  notifyNewWebOrder = (imported) => {
+    try {
+      const order = imported && imported.saleId ? webOrders.loadWebOrder(imported.saleId) : null;
+      if (order) invoiceSenders.sendShopOrderEmail(order, 'new').catch(() => {});
+    } catch (err) {
+      console.error('[WEB-ORDERS] New order email failed:', err.message);
+    }
+  };
   require('./ipc/handlers/reports')(ipcMain, dbProxy);
 
   // Backup handlers — need loadDatabaseFromFile and state accessors

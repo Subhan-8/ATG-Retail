@@ -1,4 +1,8 @@
 module.exports = function registerReportsHandlers(ipcMain, db) {
+// Website orders count only once the shop confirms them (Web Orders page); pending and
+// cancelled ones are left out. In-store sales have web_status NULL.
+const COUNTED = "COALESCE(web_status, 'confirmed') = 'confirmed'";
+const COUNTED_S = "COALESCE(s.web_status, 'confirmed') = 'confirmed'";
 // Helper for identifying digital payments
 const isDigitalPaymentMethod = (pm) => {
   const normalized = (pm || '').toLowerCase();
@@ -25,7 +29,7 @@ const isDigitalPaymentMethod = (pm) => {
         const salesStmt = db.prepare(`
         SELECT id, invoice_no, sale_date, created_at, customer_name, total_amount, total_quantity, payment_method, discount, misc_charges
         FROM sales
-        WHERE date(sale_date) BETWEEN ? AND ?${timeClause}
+        WHERE date(sale_date) BETWEEN ? AND ?${timeClause} AND ${COUNTED}
         ORDER BY sale_date ASC, created_at ASC
       `);
         salesStmt.bind(hasTimeFilter ? [start, end, timeStart, timeEnd] : [start, end]);
@@ -180,7 +184,7 @@ const isDigitalPaymentMethod = (pm) => {
               SUM(discount) as total_discount,
               SUM(misc_charges) as total_misc_charges
           FROM sales 
-          WHERE date(sale_date) BETWEEN ? AND ?
+          WHERE date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
       `);
         tStmt.bind([start, end]);
         let totals = {};
@@ -192,7 +196,7 @@ const isDigitalPaymentMethod = (pm) => {
           SELECT SUM(profit) as total_profit
           FROM sale_items si
           JOIN sales s ON si.sale_id = s.id
-          WHERE date(s.sale_date) BETWEEN ? AND ?
+          WHERE date(s.sale_date) BETWEEN ? AND ? AND ${COUNTED_S}
       `);
         pStmt.bind([start, end]);
         let profitRes = {};
@@ -208,7 +212,7 @@ const isDigitalPaymentMethod = (pm) => {
               SUM(discount) as discount,
               SUM(misc_charges) as misc_charges
           FROM sales
-          WHERE date(sale_date) BETWEEN ? AND ?
+          WHERE date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
           GROUP BY sale_date
           ORDER BY sale_date DESC
       `);
@@ -353,7 +357,7 @@ const isDigitalPaymentMethod = (pm) => {
                   SUM(total_quantity) as item_count,
                   SUM(total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as total_sales
               FROM sales
-              WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
+              WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
           `);
           sStmt.bind([user.id, start, end]);
           let salesStats = {};
@@ -385,7 +389,7 @@ const isDigitalPaymentMethod = (pm) => {
                   misc_charges,
                   payment_method
               FROM sales 
-              WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ?
+              WHERE user_id = ? AND date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
               ORDER BY created_at DESC
           `);
           iStmt.bind([user.id, start, end]);
@@ -473,7 +477,7 @@ const isDigitalPaymentMethod = (pm) => {
                SUM(total_quantity) as total_items,
                GROUP_CONCAT(payment_method || ':' || (total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0))) as payment_breakdown
         FROM sales
-        WHERE date(sale_date) BETWEEN ? AND ?
+        WHERE date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
         GROUP BY date(sale_date)
         ORDER BY day ASC
       `);
@@ -532,7 +536,7 @@ const isDigitalPaymentMethod = (pm) => {
         const detailedSalesStmt = db.prepare(`
         SELECT date(sale_date) as day, payment_method, (total_amount + COALESCE(misc_charges,0) - COALESCE(discount,0)) as bill_amt
         FROM sales
-        WHERE date(sale_date) BETWEEN ? AND ?
+        WHERE date(sale_date) BETWEEN ? AND ? AND ${COUNTED}
       `);
         detailedSalesStmt.bind([startDate, endDate]);
         while (detailedSalesStmt.step()) {

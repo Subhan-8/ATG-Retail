@@ -521,3 +521,16 @@ body {
 .btn-logout:active {
   transform: translateY(0);
 }
+/* Count of website orders awaiting confirmation (sidebar → Web Orders) */
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+}

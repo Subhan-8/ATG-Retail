@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { allocateOrderNumber } from '@/lib/order-number';
+import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
 
 export async function POST(request: Request) {
   try {
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
       transactionRef,
       receiptUrl,
     } = body;
+    const deliveryLocation = parseDeliveryLocation(body.deliveryLocation);
 
     if (!customerName || !customerPhone || !shippingAddress || !totalAmount) {
       return NextResponse.json(
@@ -82,12 +84,9 @@ export async function POST(request: Request) {
 
     let data;
     if (isExistingReservation) {
-      const { data: updated, error } = await supabase
-        .from('web_orders')
-        .update(orderData)
-        .eq('id', existingReserved.id)
-        .select()
-        .single();
+      const { data: updated, error } = await writeWithLocation(orderData, deliveryLocation, (row) =>
+        supabase.from('web_orders').update(row).eq('id', existingReserved.id).select().single()
+      );
 
       if (error) {
         console.error('[SUPABASE] Error updating reserved web_order:', error);
@@ -95,11 +94,9 @@ export async function POST(request: Request) {
       }
       data = updated;
     } else {
-      const { data: inserted, error } = await supabase
-        .from('web_orders')
-        .insert(orderData)
-        .select()
-        .single();
+      const { data: inserted, error } = await writeWithLocation(orderData, deliveryLocation, (row) =>
+        supabase.from('web_orders').insert(row).select().single()
+      );
 
       if (error) {
         console.error('[SUPABASE] Error inserting web_order:', error);
