@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '@/lib/supabase';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/store-settings';
 import { adjustCloudStock, expireReservedOrder, type OrderLineItem } from '@/lib/order-holds';
 import { allocateOrderNumber } from '@/lib/order-number';
+import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
 import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 import { buildSafepayCheckoutUrl, createSafepayTracker, getSafepayConfig } from '@/lib/safepay';
 
@@ -18,6 +19,7 @@ interface CreateBody {
   shippingAddress?: string;
   city?: string;
   deliveryMethod?: 'standard' | 'express';
+  deliveryLocation?: { lat: number; lng: number } | null;
   items?: OrderLineItem[];
   clientTotal?: number;
   /** A bank-transfer hold this checkout placed earlier; released so it doesn't block our own stock check */
@@ -112,7 +114,7 @@ export async function POST(request: Request) {
     const orderNumber = await allocateOrderNumber(supabase);
 
     // 4. Record the order as a hold (desktop POS reserves the stock on this event)
-    const { error: insertErr } = await supabase.from('web_orders').insert({
+    const { error: insertErr } = await writeWithLocation({
       order_number: orderNumber,
       customer_name: body.customerName,
       customer_phone: body.customerPhone,
@@ -127,7 +129,7 @@ export async function POST(request: Request) {
       stripe_payment_id: null,
       payment_tracker: tracker,
       created_at: new Date().toISOString(),
-    });
+    }, parseDeliveryLocation(body.deliveryLocation), (row) => supabase.from('web_orders').insert(row));
     if (insertErr) {
       console.error('[SAFEPAY/CREATE] Insert error:', insertErr);
       return NextResponse.json({ error: insertErr.message }, { status: 500 });

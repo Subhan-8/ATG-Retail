@@ -703,7 +703,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
 
   // ==================== WEBSITE ORDER CONFIRMATION (to the customer) ====================
-  // Sent automatically when a website order is imported as an invoice (see main.js).
+  // Sent when the shop confirms a website order on the Web Orders page (web-orders.js).
   // Goes to the CUSTOMER's email/phone — unlike sendInvoiceEmail (shop's recipientEmail)
   // and sendInvoiceWhatsapp (alwaysSendTo override). The "enabled" toggles in Email/WhatsApp
   // settings only control those shop invoice copies; this needs the channel to be set up.
@@ -724,10 +724,12 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     const shopName = (store.get('receiptSettings') || {}).businessName || 'Al-Touheed Garments';
     const when = formatInvoiceDateTime(order.invoiceDateTime);
     const amount = `Rs. ${Math.round(Number(order.totalAmount) || 0).toLocaleString()}`;
+    // Web orders are numbered ATG-12 themselves; only older ones also had a separate invoice no.
+    const separateInvoice = order.invoiceNo && String(order.invoiceNo) !== String(order.orderNumber);
     const text =
       `Assalam-o-Alaikum ${order.customerName || ''}!\n\n` +
       `Your order #${order.orderNumber} at ${shopName} is confirmed.\n\n` +
-      `Invoice No: ${order.invoiceNo}\nDate & Time: ${when}\nAmount: ${amount}\n\n` +
+      `${separateInvoice ? `Invoice No: ${order.invoiceNo}\n` : ''}Date & Time: ${when}\nAmount: ${amount}\n\n` +
       `Confirmation Code: ${order.orderCode}\n\n` +
       'Please keep this code. You may be asked for it when you receive your parcel or contact us about this order.';
 
@@ -756,7 +758,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
               <p>Assalam-o-Alaikum ${escapeHtml(order.customerName)},</p>
               <p>Thank you for shopping with ${escapeHtml(shopName)}. Your order <strong>#${escapeHtml(order.orderNumber)}</strong> is confirmed.</p>
               <table style="border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-                <tr><td style="padding: 4px 16px 4px 0; color: #78716c;">Invoice No</td><td><strong>${escapeHtml(order.invoiceNo)}</strong></td></tr>
+                ${separateInvoice ? `<tr><td style="padding: 4px 16px 4px 0; color: #78716c;">Invoice No</td><td><strong>${escapeHtml(order.invoiceNo)}</strong></td></tr>` : ''}
                 <tr><td style="padding: 4px 16px 4px 0; color: #78716c;">Date &amp; Time</td><td>${escapeHtml(when)}</td></tr>
                 <tr><td style="padding: 4px 16px 4px 0; color: #78716c;">Amount</td><td>${escapeHtml(amount)}</td></tr>
               </table>
@@ -804,5 +806,101 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     return status;
   }
 
-  return { sendInvoiceEmail, sendInvoiceWhatsapp, sendOrderConfirmation };
+  // ==================== WEBSITE ORDER DETAILS (to the shop) ====================
+  // Full order sheet for the shop's own inbox (Email Settings → recipient, else the SMTP account):
+  // stage 'new' when the order arrives (awaiting confirmation), 'confirmed' when the shop confirms.
+  // `order` is the object built by loadWebOrder() in ipc/handlers/web-orders.js.
+
+  async function sendShopOrderEmail(order, stage = 'new') {
+    const email = store.get('emailSettings') || {};
+    if (!order) return 'no order';
+    if (!email.smtpHost || !email.smtpUser || !email.smtpPass) return 'SMTP not configured';
+
+    const shopName = (store.get('receiptSettings') || {}).businessName || 'Al-Touheed Garments';
+    const recipient = email.recipientEmail || email.smtpUser;
+    const rs = (n) => `Rs. ${Math.round(Number(n) || 0).toLocaleString()}`;
+    const confirmed = stage === 'confirmed';
+    const row = (label, value) => value
+      ? `<tr><td style="padding: 5px 14px 5px 0; color: #64748b; vertical-align: top; white-space: nowrap;">${label}</td><td style="padding: 5px 0; color: #0f172a;">${value}</td></tr>`
+      : '';
+
+    const itemRows = order.items.map((it) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 8px; font-family: Consolas, monospace; font-weight: bold;">${escapeHtml(it.itemCode || '—')}</td>
+        <td style="padding: 8px;">${escapeHtml(it.description || 'Item')}</td>
+        <td style="padding: 8px; text-align: center; font-weight: bold;">${it.quantity}</td>
+        <td style="padding: 8px; text-align: right;">${rs(it.rate)}</td>
+        <td style="padding: 8px; text-align: right; font-weight: bold;">${rs(it.amount)}</td>
+      </tr>`).join('');
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 22px; border: 1px solid #e2e8f0; border-radius: 12px; color: #0f172a; font-size: 14px;">
+        <h2 style="margin: 0 0 4px; font-size: 20px;">${confirmed ? '✅ Web order confirmed' : '🛒 New web order — please confirm'}: ${escapeHtml(order.orderNumber)}</h2>
+        <div style="color: #64748b; font-size: 13px; margin-bottom: 16px;">
+          ${confirmed
+            ? `Confirmed${order.statusBy ? ` by ${escapeHtml(order.statusBy)}` : ''}. The confirmation code has been sent to the customer and the amount is now in your reports.`
+            : 'Check the payment, then Confirm or Cancel it on the Web Orders page of the desktop app. Its stock is held until then.'}
+        </div>
+
+        <table style="border-collapse: collapse; margin-bottom: 14px;">
+          ${row('Order No', `<strong>${escapeHtml(order.orderNumber)}</strong>`)}
+          ${row('Confirmation Code', order.orderCode ? `<strong style="font-family: Consolas, monospace; font-size: 17px; letter-spacing: 2px;">${escapeHtml(order.orderCode)}</strong>` : '')}
+          ${row('Placed', escapeHtml(formatInvoiceDateTime(order.placedAt)))}
+          ${row('Payment', `${escapeHtml(order.paymentMethod || '—')}${order.paymentStatus ? ` (${escapeHtml(order.paymentStatus)})` : ''}`)}
+          ${row('Payment Screenshot', order.receiptUrl ? `<a href="${escapeHtml(order.receiptUrl)}">View screenshot</a>` : '')}
+        </table>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;">
+          <div style="font-size: 12px; font-weight: bold; text-transform: uppercase; color: #64748b; margin-bottom: 6px;">Customer &amp; Delivery</div>
+          <table style="border-collapse: collapse;">
+            ${row('Name', `<strong>${escapeHtml(order.customerName)}</strong>`)}
+            ${row('Phone', order.customerPhone ? `<a href="tel:${escapeHtml(order.customerPhone)}">${escapeHtml(order.customerPhone)}</a>` : '')}
+            ${row('Email', escapeHtml(order.email))}
+            ${row('Address', escapeHtml([order.address, order.city].filter(Boolean).join(', ')))}
+            ${row('Location Pin', order.locationUrl ? `<a href="${escapeHtml(order.locationUrl)}" style="font-weight: bold;">📍 Open in Google Maps</a>` : '<span style="color: #94a3b8;">Not pinned</span>')}
+          </table>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <thead>
+            <tr style="background: #f1f5f9; text-align: left; color: #475569;">
+              <th style="padding: 8px;">Code</th><th style="padding: 8px;">Item</th>
+              <th style="padding: 8px; text-align: center;">Qty</th><th style="padding: 8px; text-align: right;">Rate</th><th style="padding: 8px; text-align: right;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${itemRows}</tbody>
+        </table>
+
+        <table style="margin: 12px 0 0 auto; border-collapse: collapse; font-size: 14px;">
+          ${row('Items', rs(order.subtotal))}
+          ${order.delivery ? row('Delivery', rs(order.delivery)) : ''}
+          ${order.discount ? row('Discount', `− ${rs(order.discount)}`) : ''}
+          <tr><td style="padding: 8px 14px 0 0; font-weight: bold;">Total</td><td style="padding: 8px 0 0; font-size: 18px; font-weight: bold;">${rs(order.total)}</td></tr>
+        </table>
+      </div>`;
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host: email.smtpHost,
+        port: parseInt(email.smtpPort || '587', 10),
+        secure: Boolean(email.smtpSecure),
+        auth: { user: email.smtpUser, pass: email.smtpPass },
+      });
+      await transporter.sendMail({
+        from: `"${email.senderName || shopName}" <${email.smtpUser}>`,
+        to: recipient,
+        subject: confirmed
+          ? `✅ Confirmed: Web order ${order.orderNumber} — ${rs(order.total)}`
+          : `🛒 New web order ${order.orderNumber} — ${order.customerName} — ${rs(order.total)} (awaiting confirmation)`,
+        html,
+      });
+      console.log(`[WEB-ORDERS] 📧 ${stage} order email for ${order.orderNumber} sent to ${recipient}`);
+      return 'sent';
+    } catch (err) {
+      console.error(`[WEB-ORDERS] ${stage} order email for ${order.orderNumber} failed:`, err.message);
+      return `failed: ${err.message}`;
+    }
+  }
+
+  return { sendInvoiceEmail, sendInvoiceWhatsapp, sendOrderConfirmation, sendShopOrderEmail };
 };

@@ -66,7 +66,7 @@ The handler modules were cut out of the old monolithic `main.js`. Each one must 
 | Cloud sync | `electron/cloud-sync.js` | Supabase: pushes products/stock, imports web orders as sales, handles stock reservations, sends emails |
 | WhatsApp | `electron/whatsapp-bridge.js` | `whatsapp-web.js` client; registers its own `whatsapp-web-*` handlers |
 | Renderer | `src/App.jsx`, `src/components/`, `src/context/DataContext.jsx` | All UI |
-| Storefront | `web/` | Next.js 16 / React 19 / Tailwind 4 / zustand. API routes live in `web/src/app/api/` (orders, orders/reserve, orders/expire, products, store-settings, upload-receipt) |
+| Storefront | `web/` | Next.js 16 / React 19 / Tailwind 4 / zustand. API routes live in `web/src/app/api/` (orders, orders/reserve, orders/expire, products, stock, store-settings, upload-receipt, geocode, payments/safepay/*) |
 | Supabase SQL | `supabase/migrations/*.sql` | Run manually in the Supabase SQL editor. There is no migration runner. |
 
 **Dead code warning:** `electron/database/index.js`, `electron/ipc/registry.js` and `electron/server/channels.js` are extracted copies that **nothing `require`s**. `main.js` still defines its own `loadDatabaseFromFile`, `syncDatabaseFromDisk`, `saveDatabase`, `LOCAL_CHANNELS`, `WRITE_EVENTS`, `broadcastChange` and the IPC patch. Edit the copies in `main.js`, or finish the migration properly. Do not edit only the unused files.
@@ -107,7 +107,15 @@ Separately, multiple RDP sessions on one machine share the same DB file. `syncDa
 
 Set up in `app.whenReady()` in `main.js`:
 - On startup it runs `syncPendingWebOrders`. After that, `startRealtimeOrderListener` (Supabase realtime) and a 30s `setInterval` (`checkExpiredReservations` and `syncPendingWebOrders`) keep running.
-- A confirmed web order is converted into a local `sales` row by `processWebOrderToSale`. The sale carries `web_order_number` and `receipt_url`. The renderer is notified via `mainWindow.webContents.send('new-web-order', …)`.
+- **Web orders on the desktop (Web Orders page, `src/components/WebOrders.jsx` + `electron/ipc/handlers/web-orders.js`):**
+  - A placed order is imported by `processWebOrderToSale` as a `sales` row with `web_order_number`, `invoice_no` = the order number (`ATG-12`; it never takes a sale invoice number, because `get-next-sale-invoice` only reads numeric invoice_no values), `web_status = 'pending'` and `web_details` (JSON: address, city, locationUrl, email, payment info).
+  - **Pending:** its `sale_items` hold the stock. It is not in Sales History (`get-all-sales` excludes `web_order_number IS NOT NULL`) or reports. The shop gets a full-details email (`sendShopOrderEmail(order, 'new')` in `settings.js`, via `notifyNewWebOrder` in `main.js`).
+  - **Confirm** (`confirm-web-order`): `web_status = 'confirmed'`, `sale_date` = today (so it counts in today's reports), the customer gets the code (`sendOrderConfirmation`), the shop gets a "confirmed" email, and Supabase `order_status` becomes `'confirmed'`.
+  - **Cancel** (`cancel-web-order`): `sale_items` are moved into `cancelled_items` (JSON) and deleted, which is what returns the stock. Website stock is then pushed, and Supabase `order_status` becomes `'cancelled'`. Cancelling is refused while a sales return exists for the order. The customer is not messaged.
+  - **Reports:** every sales query in `reports.js` filters `COALESCE(web_status, 'confirmed') = 'confirmed'` (in-store sales have NULL). Any new report query on `sales` must do the same.
+  - Never delete a web order's `sales` row. It is what stops the 30s `syncPendingWebOrders` from importing the order again.
+  - The migration backfills older web orders: `web_order_number` is taken from their notes, and they are marked `'confirmed'`, since they were already counted. Those keep their old numeric invoice numbers.
+  - Permission: `manage_web_orders` (Confirm/Cancel). `view_sales` alone can only view.
 - During bank-transfer checkout (`order_status === 'reserved'` / `payment_status === 'checkout_initiated'`), the app writes a **20-minute hold** to the `stock_reservations` table. The status changes `active` → `confirmed` or `expired`.
 - Stock changes are pushed back to Supabase with `syncStockInstant(db, { itemCodes, productIds })` and `syncSingleProduct`. Handlers for purchases, stock and products receive these functions as injected dependencies.
 - Supabase config comes from `store.cloudSettings`, with `DEFAULT_CLOUD_SETTINGS` in `cloud-sync.js` as the fallback. Products are published to the web only when `products.is_live = 1`. The web price is stored in `web_price` on products and variants.
@@ -124,17 +132,23 @@ Set up in `app.whenReady()` in `main.js`:
   - If the function is missing, it falls back to a random `ATG-XXXXXX`.
   - On the desktop, never match order numbers with a bare `LIKE '%ATG-1%'` (it also matches ATG-12, ATG-133158). `processWebOrderToSale`'s duplicate check confirms the match ends at a non-digit.
 - **Order confirmation codes:** `electron/order-code.js`.
-  - When `processWebOrderToSale` creates the invoice, it builds the code from day (2) + the **full** invoice number + month (2), shuffled by a per-shop secret. The shuffle is keyed per length, so the code is 4 + the number of invoice digits long (invoice 53 → 6 digits, invoice 1234 → 8). Codes are unique because invoice numbers are.
+  - When `processWebOrderToSale` imports the order, it builds the code from day (2) + the digits of the **order number** (ATG-53 → 53) + month (2), shuffled by a per-shop secret. Older orders used their numeric invoice number instead. The shuffle is keyed per length, so the code is 4 + the number of digits long (53 → 6 digits, 1234 → 8). It is saved at import but only sent to the customer when the shop confirms.
   - The code is saved in `sales.order_code` and copied to `web_orders.confirmation_code`.
   - The secret lives in the DB table `app_settings` (`order_code_secret`), so it travels with backups. Never regenerate it, or every code issued so far stops verifying.
-  - `main.js` calls `sendOrderConfirmation` (in `settings.js`) to email and WhatsApp the **customer**.
-  - Sales List → **Verify Code** uses the `decode-order-code` IPC. It looks up the exact saved `order_code` first, so every code ever issued verifies, then decodes for details.
+  - `confirm-web-order` calls `sendOrderConfirmation` (in `settings.js`) to email and WhatsApp the **customer**.
+  - Web Orders → **Verify Code** uses the `decode-order-code` IPC. It looks up the exact saved `order_code` first, so every code ever issued verifies. Otherwise it decodes the code and matches `ATG-<n>` or invoice `<n>`.
   - Codes issued earlier in the 20-digit format (invoice + YYYYMMDDHHmm + 2 check digits) still decode.
 - **Live stock on the storefront:** `web/src/components/common/LiveStockSync.tsx` is mounted in the root layout.
   - It subscribes to Supabase Realtime `product_variants` UPDATEs and polls `/api/stock?codes=` every 20s for items in the cart. Both feed `useLiveStockStore`.
   - `useLiveProduct()` overlays that live stock on server-rendered products.
   - `useCartStore.reconcileStock()` drops or clamps cart lines and raises notices. It adds back the shopper's own `reservation` quantities so their own hold isn't mistaken for a sale.
   - Realtime needs `supabase/migrations/live_stock_realtime.sql` to have been applied.
+- **Delivery location pin:** after typing the address, "Pin Location" opens `web/src/components/checkout/LocationPicker.tsx`, and the customer must confirm the spot before reaching payment.
+  - It runs Leaflet with OpenStreetMap tiles. The pin is fixed in the centre and the map moves under it. Leaflet needs `window`, so the checkout loads it with `next/dynamic` (`ssr: false`), and a failed chunk load falls back to "Continue without pin". Confirm stays disabled below zoom 15.
+  - The starting spot comes from `/api/geocode` (Nominatim, free). Its policy allows at most 1 request/second, requires an identifying User-Agent and forbids search-as-you-type, so the route spaces calls and caches results. Never call Nominatim from the browser or per keystroke.
+  - The pin is tied to the address it was placed for: editing the address asks for it again.
+  - It is sent as `deliveryLocation` to reserve, orders and Safepay-create, and saved in `web_orders.delivery_lat/lng` via `writeWithLocation()` (`lib/delivery-location.ts`). Until `supabase/migrations/delivery_location.sql` is run, that helper retries without the columns and appends ` | Location: <maps link>` to `shipping_address`.
+  - On the desktop, `webOrderLocation()` in `cloud-sync.js` reads either form and adds `| Location: <link>` to the sale notes. `WebOrderDetailsModal` parses it for "Open in Maps" / "Copy Map Link" and prints a QR on the packing slip.
 - The storefront reads `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. The root `.env` is shipped inside the installer via `extraFiles`.
 
 ### Renderer security model

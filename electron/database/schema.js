@@ -359,6 +359,34 @@ function runMigrations(db) {
   // Website order confirmation code (electron/order-code.js)
   if (!sHasCol('order_code'))       db.run('ALTER TABLE sales ADD COLUMN order_code TEXT;');
 
+  // Website orders workflow (Web Orders page): 'pending' → 'confirmed' | 'cancelled'.
+  // NULL = in-store sale. Only in-store and confirmed web orders count in reports; a pending
+  // order keeps its sale_items so its stock stays held, and cancelling removes them (snapshot
+  // kept in cancelled_items) so the stock returns.
+  if (!sHasCol('web_status'))        db.run('ALTER TABLE sales ADD COLUMN web_status TEXT;');
+  if (!sHasCol('web_status_at'))     db.run('ALTER TABLE sales ADD COLUMN web_status_at TEXT;');
+  if (!sHasCol('web_status_by'))     db.run('ALTER TABLE sales ADD COLUMN web_status_by TEXT;');
+  if (!sHasCol('web_cancel_reason')) db.run('ALTER TABLE sales ADD COLUMN web_cancel_reason TEXT;');
+  if (!sHasCol('cancelled_items'))   db.run('ALTER TABLE sales ADD COLUMN cancelled_items TEXT;');
+  // Delivery details as received from the website (JSON: address, city, locationUrl, email, …)
+  if (!sHasCol('web_details'))       db.run('ALTER TABLE sales ADD COLUMN web_details TEXT;');
+
+  // Backfill: older web orders only carried their number inside notes ("Online Web Order #ATG-12 | …")
+  try {
+    const legacy = db.exec("SELECT id, notes FROM sales WHERE web_order_number IS NULL AND notes LIKE 'Online Web Order #%'");
+    if (legacy.length) {
+      for (const [id, notes] of legacy[0].values) {
+        const m = String(notes || '').match(/^Online Web Order #([A-Za-z0-9_-]+)/);
+        if (m) db.run('UPDATE sales SET web_order_number = ? WHERE id = ?', [m[1], id]);
+      }
+      console.log(`[MIGRATION] Linked ${legacy[0].values.length} older web orders to their order numbers`);
+    }
+  } catch (e) { console.error('[MIGRATION] web_order_number backfill failed:', e.message); }
+  // Web orders imported before the confirm/cancel workflow were already counted as sales
+  try {
+    db.run("UPDATE sales SET web_status = 'confirmed' WHERE web_order_number IS NOT NULL AND web_status IS NULL");
+  } catch (e) { console.error('[MIGRATION] web_status backfill failed:', e.message); }
+
   // Key/value app settings that must travel with the DB (e.g. order code secret)
   db.run(`
     CREATE TABLE IF NOT EXISTS app_settings (

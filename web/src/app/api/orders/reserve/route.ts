@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { allocateOrderNumber } from '@/lib/order-number';
+import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
 
 export async function POST(request: Request) {
   try {
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
       totalAmount,
       expiresAt,
     } = body;
+    const deliveryLocation = parseDeliveryLocation(body.deliveryLocation);
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -92,10 +94,9 @@ export async function POST(request: Request) {
 
     if (existingOrder) {
       // Update existing reservation
-      const { error: updateErr } = await supabase
-        .from('web_orders')
-        .update(orderPayload)
-        .eq('id', existingOrder.id);
+      const { error: updateErr } = await writeWithLocation(orderPayload, deliveryLocation, (row) =>
+        supabase.from('web_orders').update(row).eq('id', existingOrder.id)
+      );
 
       if (updateErr) {
         console.error('[API/RESERVE] Update error:', updateErr);
@@ -103,9 +104,9 @@ export async function POST(request: Request) {
       }
     } else {
       // Insert new reservation (Triggers Supabase Realtime to Desktop POS!)
-      const { error: insertErr } = await supabase
-        .from('web_orders')
-        .insert(orderPayload);
+      const { error: insertErr } = await writeWithLocation(orderPayload, deliveryLocation, (row) =>
+        supabase.from('web_orders').insert(row)
+      );
 
       if (insertErr) {
         console.error('[API/RESERVE] Insert error:', insertErr);
