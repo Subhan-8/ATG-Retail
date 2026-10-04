@@ -39,6 +39,7 @@ import { useHydrated } from '@/lib/use-hydrated';
 import { cartItemOptionText } from '@/lib/cart-display';
 import { whatsappDigits } from '@/lib/use-store-settings';
 import { mapsLink, type DeliveryLocation } from '@/lib/delivery-location';
+import { CHECKOUT_CITIES, EXPRESS_DELIVERY_FEE, OTHER_CITY, quoteDelivery } from '@/lib/delivery';
 import type { LocationPickerProps } from '@/components/checkout/LocationPicker';
 
 const checkoutSchema = z.object({
@@ -48,8 +49,8 @@ const checkoutSchema = z.object({
   lastName: z.string().min(2, 'Last name is required'),
   address: z.string().min(5, 'Full street address is required'),
   apartment: z.string().optional(),
-  city: z.string().min(2, 'City is required'),
-  postalCode: z.string().min(3, 'Postal code is required'),
+  city: z.string().min(2, 'Please select your city'),
+  postalCode: z.string().optional(),
   deliveryMethod: z.enum(['standard', 'express']),
   paymentMethod: z.enum(['card', 'bank_transfer']),
   transactionRef: z.string().optional(),
@@ -112,9 +113,6 @@ export default function CheckoutPage() {
       .finally(() => setStoreSettingsLoaded(true));
   }, []);
 
-  // Derived delivery values from live settings
-  const FREE_SHIPPING_THRESHOLD = storeSettings.free_delivery_threshold;
-  const DELIVERY_CHARGE = storeSettings.delivery_charges;
   const STORE_BANK_CONFIG = {
     bankName: storeSettings.bank_name,
     accountTitle: storeSettings.account_title,
@@ -245,8 +243,8 @@ export default function CheckoutPage() {
       lastName: '',
       address: '',
       apartment: '',
-      city: 'Lahore',
-      postalCode: '54000',
+      city: '', // no default: a city's delivery offer must only show once that city is chosen
+      postalCode: '',
       deliveryMethod: 'standard',
       paymentMethod: CARD_PAYMENTS_ENABLED ? 'card' : 'bank_transfer',
       transactionRef: '',
@@ -261,14 +259,17 @@ export default function CheckoutPage() {
   const pinIsCurrent = deliveryPin?.key === addressKey;
   const deliveryLocation = pinIsCurrent ? deliveryPin.loc : null;
 
+  // Delivery + city offers from desktop Store Settings (lib/delivery.ts). The city has no default,
+  // so a city's offer only shows once the customer selects that city.
   const subtotal = getSubtotal();
-  const shippingFee =
-    formValues.deliveryMethod === 'express'
-      ? 450
-      : subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0
-        ? 0
-        : DELIVERY_CHARGE;
-  const orderTotal = subtotal + shippingFee;
+  const selectedCity = formValues.city || '';
+  const quote = quoteDelivery(storeSettings, selectedCity, subtotal, formValues.deliveryMethod);
+  const standardQuote = quoteDelivery(storeSettings, selectedCity, subtotal, 'standard');
+  const shippingFee = quote.delivery;
+  const orderDiscount = quote.orderDiscount;
+  const orderTotal = quote.total;
+  const cityRule = standardQuote.rule;
+  const cityLabel = selectedCity === OTHER_CITY ? 'your city' : selectedCity;
 
   // Every state update here re-renders and re-creates this callback, which re-runs the
   // effect that calls it. Without these guards one checkout fired dozens of reserve
@@ -311,6 +312,9 @@ export default function CheckoutPage() {
           shippingAddress: formValues.apartment ? `${formValues.address}, ${formValues.apartment}` : (formValues.address || ''),
           city: formValues.city || 'Lahore',
           deliveryLocation,
+          deliveryMethod: formValues.deliveryMethod,
+          deliveryFee: shippingFee,
+          discountAmount: orderDiscount,
           items: items.map(item => ({
             id: item.productId,
             name: item.name,
@@ -347,7 +351,7 @@ export default function CheckoutPage() {
       reservationInFlight.current = false;
       setIsReservingStock(false);
     }
-  }, [items, orderRefId, formValues, deliveryLocation, orderTotal, reservationExpiresAt, isReservationExpired, setReservation]);
+  }, [items, orderRefId, formValues, deliveryLocation, shippingFee, orderDiscount, orderTotal, reservationExpiresAt, isReservationExpired, setReservation]);
 
   // Live 20-minute countdown timer effect
   useEffect(() => {
@@ -524,6 +528,9 @@ export default function CheckoutPage() {
           shippingAddress: data.apartment ? `${data.address}, ${data.apartment}` : data.address,
           city: data.city,
           deliveryLocation,
+          deliveryMethod: data.deliveryMethod,
+          deliveryFee: shippingFee,
+          discountAmount: orderDiscount,
           items: items.map((item) => ({
             id: item.productId,
             name: item.name,
@@ -969,23 +976,20 @@ export default function CheckoutPage() {
                           {...register('city')}
                           className="w-full text-xs px-3 py-3 rounded-xl border border-neutral-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-neutral-900"
                         >
-                          <option value="Lahore">Lahore</option>
-                          <option value="Karachi">Karachi</option>
-                          <option value="Islamabad">Islamabad</option>
-                          <option value="Rawalpindi">Rawalpindi</option>
-                          <option value="Faisalabad">Faisalabad</option>
-                          <option value="Multan">Multan</option>
-                          <option value="Peshawar">Peshawar</option>
-                          <option value="Sialkot">Sialkot</option>
-                          <option value="Gujranwala">Gujranwala</option>
-                          <option value="Quetta">Quetta</option>
-                          <option value="Other">Other City</option>
+                          <option value="" disabled>Select your city</option>
+                          {CHECKOUT_CITIES.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                          <option value={OTHER_CITY}>Other City</option>
                         </select>
+                        {errors.city && (
+                          <p className="text-[11px] text-rose-600 mt-1">{errors.city.message}</p>
+                        )}
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                          Postal / Zip Code *
+                          Postal Code (optional)
                         </label>
                         <input
                           {...register('postalCode')}
@@ -995,6 +999,23 @@ export default function CheckoutPage() {
                         />
                       </div>
                     </div>
+
+                    {/* The selected city's offer, if the shop set one (desktop → Store Settings → Delivery) */}
+                    {cityRule && (
+                      <div className="rounded-xl border border-line bg-surface px-3.5 py-3 text-xs text-ink animate-fade-in">
+                        <p className="font-semibold">Delivery in {cityLabel}</p>
+                        <ul className="mt-1 space-y-0.5 text-ink-soft">
+                          {cityRule.free && <li>Free standard delivery</li>}
+                          {!cityRule.free && standardQuote.freeAbove != null && (
+                            <li>Free standard delivery on orders over {formatPrice(standardQuote.freeAbove)}</li>
+                          )}
+                          {cityRule.discountType === 'delivery_rs' && (cityRule.discountValue || 0) > 0 && !cityRule.free && (
+                            <li>{formatPrice(cityRule.discountValue || 0)} off the delivery charge</li>
+                          )}
+                          {standardQuote.orderDiscountLabel && <li>{standardQuote.orderDiscountLabel.replace(/ in .*$/, '')} your order</li>}
+                        </ul>
+                      </div>
+                    )}
 
                     {/* Delivery pin: placed on the map after the address is typed */}
                     {pinIsCurrent && deliveryPin?.loc ? (
@@ -1040,14 +1061,27 @@ export default function CheckoutPage() {
                             <div>
                               <p className="text-xs text-neutral-900 font-medium">Standard Delivery (2–4 Days)</p>
                               <p className="text-[11px] text-neutral-500">
-                                {subtotal >= FREE_SHIPPING_THRESHOLD
-                                  ? 'Free Delivery unlocked (Orders over Rs. 3,000)'
-                                  : 'TCS / Trax Courier (Free on orders over Rs. 3,000)'}
+                                {standardQuote.freeReason === 'city'
+                                  ? `Free delivery in ${cityLabel}`
+                                  : standardQuote.freeReason === 'threshold'
+                                    ? `Free delivery unlocked (orders over ${formatPrice(standardQuote.freeAbove || 0)})`
+                                    : standardQuote.freeAbove
+                                      ? `Free on orders over ${formatPrice(standardQuote.freeAbove)}`
+                                      : 'Courier delivery'}
                               </p>
                             </div>
                           </div>
-                          <span className="text-xs text-neutral-900">
-                            {subtotal >= FREE_SHIPPING_THRESHOLD ? 'FREE' : 'Rs. 250'}
+                          <span className="text-xs text-neutral-900 text-right">
+                            {standardQuote.delivery === 0 ? (
+                              'FREE'
+                            ) : (
+                              <>
+                                {standardQuote.deliveryDiscount > 0 && (
+                                  <span className="block text-[10px] text-muted line-through font-normal">{formatPrice(standardQuote.baseDelivery)}</span>
+                                )}
+                                {formatPrice(standardQuote.delivery)}
+                              </>
+                            )}
                           </span>
                         </label>
 
@@ -1069,7 +1103,7 @@ export default function CheckoutPage() {
                               <p className="text-[11px] text-neutral-500">Available in major metro hubs</p>
                             </div>
                           </div>
-                          <span className="text-xs text-neutral-900">Rs. 450</span>
+                          <span className="text-xs text-neutral-900">{formatPrice(EXPRESS_DELIVERY_FEE)}</span>
                         </label>
                       </div>
                     </div>
@@ -1715,8 +1749,14 @@ export default function CheckoutPage() {
                 <span>Subtotal</span>
                 <span className="font-semibold text-neutral-900">{formatPrice(subtotal)}</span>
               </div>
+              {orderDiscount > 0 && (
+                <div className="flex justify-between text-success">
+                  <span>Discount ({quote.orderDiscountLabel})</span>
+                  <span className="font-semibold">−{formatPrice(orderDiscount)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span>Shipping</span>
+                <span>Shipping{!selectedCity ? ' (select your city)' : ''}</span>
                 <span className="font-semibold text-neutral-900">
                   {shippingFee === 0 ? 'FREE' : formatPrice(shippingFee)}
                 </span>

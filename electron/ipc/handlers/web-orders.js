@@ -11,7 +11,7 @@ const { updateCloudOrderStatus } = require('../../cloud-sync');
  *   cancelled → sale_items removed (snapshot in cancelled_items) so the stock returns
  * Reports count a sale only when COALESCE(web_status, 'confirmed') = 'confirmed'.
  */
-module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, syncStockInstant, { sendOrderConfirmation, sendShopOrderEmail }) {
+module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, syncStockInstant, { sendOrderConfirmation, notifyShopOrder }) {
   const getSale = (saleId) => {
     const stmt = db.prepare('SELECT * FROM sales WHERE id = ? LIMIT 1');
     stmt.bind([parseInt(saleId, 10)]);
@@ -57,7 +57,7 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
     if (s.web_status === 'cancelled') {
       try { items = JSON.parse(s.cancelled_items || '[]'); } catch (_) { items = []; }
     } else {
-      const stmt = db.prepare('SELECT item_code, item_description, quantity, sale_rate, amount FROM sale_items WHERE sale_id = ? ORDER BY id');
+      const stmt = db.prepare('SELECT item_code, item_description, quantity, sale_rate, amount, photo_path FROM sale_items WHERE sale_id = ? ORDER BY id');
       stmt.bind([s.id]);
       while (stmt.step()) items.push(stmt.getAsObject());
       stmt.free();
@@ -82,6 +82,7 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
         quantity: it.quantity,
         rate: it.sale_rate,
         amount: it.amount ?? (it.quantity * it.sale_rate),
+        photo: it.photo_path || null, // the variant photo the customer saw (web URL)
       })),
       subtotal: s.total_amount || 0,
       delivery: s.misc_charges || 0,
@@ -189,7 +190,7 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
           totalAmount: order.total,
         }).catch((err) => console.error('[WEB-ORDERS] Customer confirmation failed:', err.message));
       }
-      sendShopOrderEmail(order, 'confirmed').catch(() => {});
+      notifyShopOrder(order, 'confirmed').catch(() => {});
 
       return { success: true, orderCode, orderNumber: s.web_order_number };
     } catch (err) {

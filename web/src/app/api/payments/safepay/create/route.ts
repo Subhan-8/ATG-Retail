@@ -1,16 +1,17 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
+import { alertChannels, alertOrderFromRow, getNotifySettings, sendShopAlert, webAlertsColumn } from '@/lib/shop-alerts';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/store-settings';
+import { quoteDelivery } from '@/lib/delivery';
 import { adjustCloudStock, expireReservedOrder, type OrderLineItem } from '@/lib/order-holds';
 import { allocateOrderNumber } from '@/lib/order-number';
-import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
+import { locationColumns, parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
 import { CARD_PAYMENTS_ENABLED } from '@/lib/payment-config';
 import { buildSafepayCheckoutUrl, createSafepayTracker, getSafepayConfig } from '@/lib/safepay';
 
 export const dynamic = 'force-dynamic';
 
 const HOLD_MINUTES = 20;
-const EXPRESS_DELIVERY_FEE = 450; // must match the checkout page
 
 interface CreateBody {
   customerName?: string;
@@ -89,16 +90,16 @@ export async function POST(request: Request) {
       pricedItems.push({ ...item, item_code: v.item_code || code, price, quantity: qty });
     }
 
-    const { data: settings } = await supabase
-      .from('store_settings')
-      .select('delivery_charges, free_delivery_threshold')
-      .eq('id', 1)
-      .maybeSingle();
-    const deliveryCharges = Number(settings?.delivery_charges ?? DEFAULT_STORE_SETTINGS.delivery_charges);
-    const freeThreshold = Number(settings?.free_delivery_threshold ?? DEFAULT_STORE_SETTINGS.free_delivery_threshold);
-    const shipping =
-      body.deliveryMethod === 'express' ? EXPRESS_DELIVERY_FEE : subtotal >= freeThreshold ? 0 : deliveryCharges;
-    const total = subtotal + shipping;
+    // Same delivery + city-offer rules as the checkout page (lib/delivery.ts); select('*') so a
+    // missing city_delivery_rules column (migration not run) just means no city offers
+    const { data: settings } = await supabase.from('store_settings').select('*').eq('id', 1).maybeSingle();
+    const quote = quoteDelivery(
+      { ...DEFAULT_STORE_SETTINGS, ...(settings || {}) },
+      body.city || '',
+      subtotal,
+      body.deliveryMethod === 'express' ? 'express' : 'standard'
+    );
+    const total = quote.total;
 
     if (typeof body.clientTotal === 'number' && Math.round(body.clientTotal) !== total) {
       return NextResponse.json(
@@ -113,8 +114,11 @@ export async function POST(request: Request) {
     // 3. Next sequential order number (ATG-1, ATG-2, …)
     const orderNumber = await allocateOrderNumber(supabase);
 
-    // 4. Record the order as a hold (desktop POS reserves the stock on this event)
-    const { error: insertErr } = await writeWithLocation({
+    // 4. Record the order as a hold (desktop POS reserves the stock on this event). Shop alerts are
+    // sent from here; the desktop skips the channels recorded in web_alerts.
+    const alerts = alertChannels(await getNotifySettings(supabase));
+    const deliveryLocation = parseDeliveryLocation(body.deliveryLocation);
+    const holdRow = {
       order_number: orderNumber,
       customer_name: body.customerName,
       customer_phone: body.customerPhone,
@@ -129,7 +133,12 @@ export async function POST(request: Request) {
       stripe_payment_id: null,
       payment_tracker: tracker,
       created_at: new Date().toISOString(),
-    }, parseDeliveryLocation(body.deliveryLocation), (row) => supabase.from('web_orders').insert(row));
+    };
+    const charges = { delivery_fee: quote.delivery, discount_amount: quote.orderDiscount };
+    const { error: insertErr } = await writeWithLocation(holdRow, deliveryLocation, (row) => supabase.from('web_orders').insert(row), {
+      ...charges,
+      ...webAlertsColumn(alerts),
+    });
     if (insertErr) {
       console.error('[SAFEPAY/CREATE] Insert error:', insertErr);
       return NextResponse.json({ error: insertErr.message }, { status: 500 });
@@ -147,12 +156,18 @@ export async function POST(request: Request) {
 
     console.log(`[SAFEPAY/CREATE] Order #${orderNumber} Rs.${total} → tracker ${tracker} (${config.env})`);
 
+    const expiresAt = new Date(Date.now() + HOLD_MINUTES * 60 * 1000).toISOString();
+    if (alerts.length) {
+      const alertRow = { ...holdRow, ...charges, ...locationColumns(deliveryLocation), payment_method: 'Card (paying now)' };
+      after(() => sendShopAlert(supabase, 'hold', alertOrderFromRow(alertRow, { expiresAt }), origin));
+    }
+
     return NextResponse.json({
       success: true,
       url,
       orderNumber,
       total,
-      expiresAt: new Date(Date.now() + HOLD_MINUTES * 60 * 1000).toISOString(),
+      expiresAt,
     });
   } catch (err) {
     console.error('[SAFEPAY/CREATE] Error:', err);

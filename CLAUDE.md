@@ -41,10 +41,21 @@ The handler modules were cut out of the old monolithic `main.js`. Each one must 
   - No invented content: discounts or "was" prices, ratings, review counts, fabric or certification claims, promo codes, or offers.
   - The only confirmed promise is lifetime returns.
   - Delivery charges, bank details and contact details come only from desktop Store Settings via `useStoreSettings()`.
+  - **Delivery pricing is `quoteDelivery()` in `lib/delivery.ts` everywhere:** checkout, and server-side Safepay pricing.
+    - Inputs: a default rule (`delivery_charges`, `free_delivery_threshold`) plus `city_delivery_rules` (jsonb, `supabase/migrations/city_delivery.sql`). Each rule can set always-free delivery, its own charge or free-delivery amount, and a discount of type `delivery_rs`, `order_pct` or `order_rs`.
+    - A city's offer appears only once that city is chosen. The checkout city has no default (it used to default to Lahore).
+    - The bag and product page say delivery is "at checkout" whenever city offers exist.
+    - Express is a flat `EXPRESS_DELIVERY_FEE` and ignores offers.
+    - The city list exists in both `CHECKOUT_CITIES` and the desktop `StoreSettings.jsx`; keep them in sync.
+    - Orders carry `delivery_fee` and `discount_amount`. `processWebOrderToSale` uses them as `misc_charges` and `discount` when they add up to the total.
   - The defaults in `lib/store-settings.ts` are blank on purpose. With no bank details saved, checkout shows "bank transfer unavailable" rather than a placeholder account.
 - **Hydration:** UI rendered from the persisted bag or wishlist (counts, hearts, cart and checkout pages) must wait for `useHydrated()`, or React hydration fails.
 - **Bottom bars:** `MobileBottomNav` hides on `/product`, `/cart` and `/checkout`, which have their own bottom action bars.
 - **Category filter:** derived from the desktop category in `lib/product-style.ts`. `H/S` means Summer, `WTR` means Winter and `F/S` means Full sleeves. Only categories present in stock are offered.
+- **Only variants with their own photo are sold online**, and only live products are shown.
+  - Desktop: `syncSingleProduct` pushes only those variants, and marks a live product with none `is_live: false` in its `image_url` JSON. "Sync all" runs `syncSingleProduct` for live products. It used to re-send every product without photos, which wiped them on the website.
+  - Website: `mapSupabaseToProduct` drops variants without an own image, and `getLiveProducts`/`getLiveProductBySlug` require `isLive`.
+  - `/api/orders/reserve` refuses items whose variant isn't on the website.
 - **Variant photos:** `ProductVariant.imageUrl` is the variant's own uploaded photo, or `null`; consumers fall back to `product.images[0]`. Photos owned only by sold-out variants are removed by `visibleImages()` in `lib/product-images.ts`, both server-side (`mapSupabaseToProduct`) and live (`useLiveProduct`).
 - **Stock counts** (e.g. "only N left") must never be shown to customers.
 - **Accounts:** customer accounts don't exist. `/login`, `/signup` and `/forgot-password` show an "accounts coming soon" notice.
@@ -116,6 +127,14 @@ Set up in `app.whenReady()` in `main.js`:
   - Never delete a web order's `sales` row. It is what stops the 30s `syncPendingWebOrders` from importing the order again.
   - The migration backfills older web orders: `web_order_number` is taken from their notes, and they are marked `'confirmed'`, since they were already counted. Those keep their old numeric invoice numbers.
   - Permission: `manage_web_orders` (Confirm/Cancel). `view_sales` alone can only view.
+  - **Website-sent alerts (work with the desktop off):**
+    - The reserve, orders and Safepay-create routes, plus `markCardOrderPaid`, call `sendShopAlert()` in `web/src/lib/shop-alerts.ts` inside `after()`. It sends 'hold' and 'order' alerts as an SMTP email with the variant photos and screenshot as pictures, plus a CallMeBot WhatsApp (text, photos as links).
+    - Credentials live in the private table `shop_notify_settings` (RLS on, no policies; `supabase/migrations/shop_notifications.sql`). They are pushed by `pushShopNotifySettings()` in `settings.js` on Email/WhatsApp settings save and at server-mode startup.
+    - The routes write `web_orders.web_alerts`. The desktop then skips those channels: the hold alert in `handleStockReservation`, and the new-order alert via `notifyShopOrder(..., { skip })`.
+    - "Confirmed" and "checkout ended" alerts stay desktop-only.
+    - The CallMeBot free WhatsApp API is "personal use" only and sometimes full (no new sign-ups).
+  - **Shop alerts:** every shop email (checkout started, checkout ended without an order, new order, confirmed) has a WhatsApp twin from `sendShopWhatsapp()` in `electron/shop-alerts.js`. It goes to WhatsApp Settings → "Web Order Alerts To" (`whatsappSettings.orderAlertNumbers`), independent of the invoice `enabled` toggle. "Checkout ended" fires once, on the local active → expired change: either `handleStockReservationExpiry` (`getRowsModified() > 0`) or `checkExpiredReservations`.
+  - `handleStockReservation` won't re-create a hold that already ended unless the cloud order's `created_at` is newer (a genuine retry). Without that check, the 30s re-sync racing the expiry check re-held released stock and re-sent the alerts.
 - During bank-transfer checkout (`order_status === 'reserved'` / `payment_status === 'checkout_initiated'`), the app writes a **20-minute hold** to the `stock_reservations` table. The status changes `active` → `confirmed` or `expired`.
 - Stock changes are pushed back to Supabase with `syncStockInstant(db, { itemCodes, productIds })` and `syncSingleProduct`. Handlers for purchases, stock and products receive these functions as injected dependencies.
 - Supabase config comes from `store.cloudSettings`, with `DEFAULT_CLOUD_SETTINGS` in `cloud-sync.js` as the fallback. Products are published to the web only when `products.is_live = 1`. The web price is stored in `web_price` on products and variants.

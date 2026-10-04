@@ -228,8 +228,9 @@ module.exports = function registerProductHandlers(ipcMain, db, saveDatabase, sha
   
       db.run("UPDATE products SET is_live = ?, updated_at = datetime('now') WHERE id = ?", [isLiveVal, productId]);
       saveDatabase();
-      await syncSingleProduct(db, productId);
-      return { success: true, isLive: Boolean(isLiveVal) };
+      // web: { published, photoVariants, variants } — live items show only variants with their own photo
+      const web = await syncSingleProduct(db, productId);
+      return { success: true, isLive: Boolean(isLiveVal), web: web || null };
     } catch (err) {
       console.error('Error making product live:', err);
       return { success: false, error: err.message };

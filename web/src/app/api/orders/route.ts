@@ -1,7 +1,8 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { allocateOrderNumber } from '@/lib/order-number';
-import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
+import { chargeColumns, parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
+import { alertChannels, alertOrderFromRow, getNotifySettings, sendShopAlert, siteOrigin, webAlertsColumn } from '@/lib/shop-alerts';
 
 export async function POST(request: Request) {
   try {
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
       receiptUrl,
     } = body;
     const deliveryLocation = parseDeliveryLocation(body.deliveryLocation);
+    const charges = chargeColumns(body); // delivery_fee / discount_amount (city offers)
 
     if (!customerName || !customerPhone || !shippingAddress || !totalAmount) {
       return NextResponse.json(
@@ -82,10 +84,16 @@ export async function POST(request: Request) {
       created_at: new Date().toISOString(),
     };
 
+    // Alerts to the shop are sent from here (works with the desktop app off); the desktop skips
+    // the channels recorded in web_alerts
+    const alerts = alertChannels(await getNotifySettings(supabase));
+    const extraColumns = { ...charges, ...webAlertsColumn(alerts) };
+
     let data;
     if (isExistingReservation) {
       const { data: updated, error } = await writeWithLocation(orderData, deliveryLocation, (row) =>
-        supabase.from('web_orders').update(row).eq('id', existingReserved.id).select().single()
+        supabase.from('web_orders').update(row).eq('id', existingReserved.id).select().single(),
+        extraColumns
       );
 
       if (error) {
@@ -95,7 +103,8 @@ export async function POST(request: Request) {
       data = updated;
     } else {
       const { data: inserted, error } = await writeWithLocation(orderData, deliveryLocation, (row) =>
-        supabase.from('web_orders').insert(row).select().single()
+        supabase.from('web_orders').insert(row).select().single(),
+        extraColumns
       );
 
       if (error) {
@@ -170,6 +179,11 @@ export async function POST(request: Request) {
           }
         }
       }
+    }
+
+    if (alerts.length && data) {
+      const origin = siteOrigin(request);
+      after(() => sendShopAlert(supabase, 'order', alertOrderFromRow(data), origin));
     }
 
     return NextResponse.json({

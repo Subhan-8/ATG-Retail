@@ -33,8 +33,14 @@ function EmailSettings({ onBack }) {
   const handleSave = async () => {
     const result = await ipcRenderer.invoke('save-email-settings', settings);
     if (result.success) {
-      setMessage('Email settings saved successfully!');
-      setTimeout(() => setMessage(''), 3000);
+      // The website emails new-order alerts with these settings too (works when this PC is off)
+      const web = result.website;
+      setMessage(
+        web?.pushed
+          ? (web.email ? 'Email settings saved — the website will also email you order alerts when this PC is off.' : 'Email settings saved successfully!')
+          : `Email settings saved on this PC. Website alerts not on yet: ${web?.reason || 'unknown reason'}`
+      );
+      setTimeout(() => setMessage(''), web?.pushed ? 4000 : 9000);
     } else {
       setMessage('Error: ' + (result.error || 'Failed to save'));
     }

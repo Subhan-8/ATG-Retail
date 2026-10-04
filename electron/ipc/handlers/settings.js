@@ -6,9 +6,52 @@ const PDFDocument = require('pdfkit');
 const FormData = require('form-data');
 const { sendPDFDirect, sendMessageDirect } = require('../../whatsapp-bridge');
 const nodeFetch = require('node-fetch');
-const { getCloudConfig, DEFAULT_CLOUD_SETTINGS, testCloudConnection, fetchWebOrderReceipt } = require('../../cloud-sync');
+const { URLSearchParams } = require('url');
+const { getCloudConfig, DEFAULT_CLOUD_SETTINGS, testCloudConnection, fetchWebOrderReceipt, supabase: cloudSupabase } = require('../../cloud-sync');
+const { sendShopWhatsapp, rs: rsShort } = require('../../shop-alerts');
 
 module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSettings, db, saveDatabase, getWebOrderHandler = () => null) {
+    /**
+     * Copies Email Settings + WhatsApp Settings → "Website alerts (CallMeBot)" to the private
+     * Supabase table shop_notify_settings (supabase/migrations/shop_notifications.sql), so the
+     * website can alert the shop about holds and new orders while this PC is off
+     * (web/src/lib/shop-alerts.ts). Only the server PC calls this (save handlers run there).
+     */
+    async function pushShopNotifySettings() {
+      try {
+        const cloud = getCloudConfig();
+        if (!cloud.supabaseUrl || !cloud.supabaseServiceKey) return { pushed: false, reason: 'Cloud settings missing' };
+        const email = store.get('emailSettings') || {};
+        const wa = store.get('whatsappSettings') || {};
+        const row = {
+          id: 1,
+          smtp_host: email.smtpHost || null,
+          smtp_port: parseInt(email.smtpPort || '587', 10) || 587,
+          smtp_secure: Boolean(email.smtpSecure),
+          smtp_user: email.smtpUser || null,
+          smtp_pass: email.smtpPass || null,
+          sender_name: email.senderName || null,
+          recipient_email: email.recipientEmail || null,
+          callmebot_phone: (wa.callmebotPhone || '').trim() || null,
+          callmebot_apikey: (wa.callmebotApiKey || '').trim() || null,
+          shop_name: (store.get('receiptSettings') || {}).businessName || null,
+          updated_at: new Date().toISOString(),
+        };
+        const { error } = await cloudSupabase.from('shop_notify_settings').upsert(row, { onConflict: 'id' });
+        if (error) {
+          const missing = /shop_notify_settings/i.test(error.message || '') || ['42P01', 'PGRST205'].includes(error.code);
+          const reason = missing ? 'Run supabase/migrations/shop_notifications.sql in Supabase to turn on website alerts.' : error.message;
+          console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', reason);
+          return { pushed: false, reason };
+        }
+        console.log('[SHOP-ALERT] Alert settings copied to the website');
+        return { pushed: true, email: Boolean(row.smtp_host && row.smtp_user && row.smtp_pass), whatsapp: Boolean(row.callmebot_phone && row.callmebot_apikey) };
+      } catch (err) {
+        console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', err.message);
+        return { pushed: false, reason: err.message };
+      }
+    }
+
     // ==================== PAYMENT ACCOUNTS HANDLERS ====================
     // Stored in the server's electron-store so all PCs share the same saved
     // JazzCash/EasyPaisa account numbers and per-method defaults.
@@ -170,7 +213,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     ipcMain.handle('save-email-settings', async (event, settings) => {
       try {
         store.set('emailSettings', settings);
-        return { success: true };
+        // The website sends order alerts with these too (works when this PC is off)
+        const website = await pushShopNotifySettings();
+        return { success: true, website };
       } catch (error) {
         console.error('Error saving email settings:', error);
         return { success: false, error: error.message };
@@ -221,10 +266,36 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       }
     });
   
+    // WhatsApp Settings → "Website alerts (CallMeBot)" → Send Test (form values, not yet saved)
+    ipcMain.handle('test-callmebot', async (event, { phone, apiKey } = {}) => {
+      try {
+        let to = String(phone || '').replace(/[^\d+]/g, '');
+        if (to.startsWith('0')) to = `+92${to.slice(1)}`;
+        if (!to.startsWith('+')) to = `+${to}`;
+        if (to.replace(/\D/g, '').length < 10 || !apiKey) return { success: false, error: 'Enter your WhatsApp number and the CallMeBot API key first.' };
+        const url = `https://api.callmebot.com/whatsapp.php?${new URLSearchParams({ phone: to, text: '✅ Test from ATG — website order alerts will arrive here, even when the shop PC is off.', apikey: String(apiKey).trim() })}`;
+        const res = await nodeFetch(url, { timeout: 15000 });
+        const body = await res.text();
+        if (!res.ok || /APIKey is invalid|not allowed|ERROR:/i.test(body.slice(0, 600))) {
+          return { success: false, error: body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || `HTTP ${res.status}` };
+        }
+        return { success: true };
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    });
+
+    // WhatsApp Settings → "Web Order Alerts To" → Send Test (uses the form's unsaved values)
+    ipcMain.handle('test-shop-whatsapp', async (event, settings) => {
+      const formStore = { get: (key) => (key === 'whatsappSettings' ? { ...(store.get('whatsappSettings') || {}), ...(settings || {}) } : store.get(key)) };
+      return sendShopWhatsapp(formStore, '✅ Test alert from ATG — web order alerts will arrive on this number.', 'test');
+    });
+
     ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
       try {
         store.set('whatsappSettings', settings);
-        return { success: true };
+        const website = await pushShopNotifySettings();
+        return { success: true, website };
       } catch (error) {
         console.error('Error saving whatsapp settings:', error);
         return { success: false, error: error.message };
@@ -617,16 +688,20 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     // Stored in electron-store AND synced to Supabase `store_settings` table so the
     // web store can read them dynamically (no hardcoded values in the web frontend).
 
+    // Bank/WhatsApp defaults are blank on purpose: saving the form must never publish an
+    // example account number that isn't the shop's (the website shows these to customers).
     const STORE_SETTINGS_DEFAULTS = {
       deliveryCharges: 250,
       freeDeliveryThreshold: 3000,
-      bankName: 'Meezan Bank Limited',
+      // Per-city delivery offers (website: web/src/lib/delivery.ts). Lahore: free delivery.
+      cityDeliveryRules: [{ city: 'Lahore', free: true, charge: '', freeAbove: '', discountType: 'none', discountValue: '' }],
+      bankName: '',
       accountTitle: 'Al-Touheed Garments',
-      accountNumber: '02010108923451',
-      iban: 'PK64MEZN0002010108923451',
+      accountNumber: '',
+      iban: '',
       raastId: '',
       branchName: '',
-      whatsappNumber: '923001234567',
+      whatsappNumber: '',
       paymentInstructions: 'Transfer the payable amount to our bank account and send the payment screenshot with your Order ID via WhatsApp to confirm your order.',
       storeName: 'Al-Touheed Garments',
       storeAddress: '',
@@ -636,12 +711,35 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       storeFacebook: '',
     };
 
+    // Same shape the website reads (web/src/lib/delivery.ts → normalizeCityRules)
+    const normalizeCityRules = (rules) => {
+      const num = (v) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Math.round(Number(v)));
+      const seen = new Set();
+      return (Array.isArray(rules) ? rules : [])
+        .filter((r) => r && String(r.city || '').trim())
+        .filter((r) => { const k = String(r.city).trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+        .map((r) => {
+          const type = ['delivery_rs', 'order_pct', 'order_rs'].includes(r.discountType) ? r.discountType : 'none';
+          let value = num(r.discountValue) || 0;
+          if (type === 'order_pct') value = Math.min(100, value);
+          return {
+            city: String(r.city).trim(),
+            free: Boolean(r.free),
+            charge: num(r.charge),
+            freeAbove: num(r.freeAbove),
+            discountType: type,
+            discountValue: type === 'none' ? 0 : value,
+          };
+        });
+    };
+
     ipcMain.handle('get-store-settings', async () => {
       const saved = store.get('storeSettings', {});
       return { ...STORE_SETTINGS_DEFAULTS, ...saved };
     });
 
     ipcMain.handle('save-store-settings', async (event, settings) => {
+      let cloudWarning = null;
       try {
         // Persist locally
         store.set('storeSettings', settings);
@@ -661,8 +759,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
           const payload = {
             id: 1, // single-row config
-            delivery_charges: Number(settings.deliveryCharges) || 250,
-            free_delivery_threshold: Number(settings.freeDeliveryThreshold) || 3000,
+            // 0 is a real value here (free delivery / free on every order), so no `|| default`
+            delivery_charges: settings.deliveryCharges === '' || !Number.isFinite(Number(settings.deliveryCharges)) ? 250 : Math.max(0, Number(settings.deliveryCharges)),
+            free_delivery_threshold: settings.freeDeliveryThreshold === '' || !Number.isFinite(Number(settings.freeDeliveryThreshold)) ? 3000 : Math.max(0, Number(settings.freeDeliveryThreshold)),
             bank_name: settings.bankName || '',
             account_title: settings.accountTitle || '',
             account_number: settings.accountNumber || '',
@@ -677,24 +776,36 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
             store_email: settings.storeEmail || '',
             store_instagram: settings.storeInstagram || '',
             store_facebook: settings.storeFacebook || '',
+            city_delivery_rules: normalizeCityRules(settings.cityDeliveryRules),
             updated_at: new Date().toISOString(),
           };
 
-          const { error } = await supabase
+          let { error } = await supabase
             .from('store_settings')
             .upsert(payload, { onConflict: 'id' });
+
+          // city_delivery_rules needs supabase/migrations/city_delivery.sql — save the rest anyway
+          if (error && (error.code === 'PGRST204' || /city_delivery_rules/i.test(error.message || ''))) {
+            const { city_delivery_rules, ...withoutCities } = payload;
+            ({ error } = await supabase.from('store_settings').upsert(withoutCities, { onConflict: 'id' }));
+            if (!error && city_delivery_rules.length) {
+              cloudWarning = 'Saved, but city offers are not on the website yet: run supabase/migrations/city_delivery.sql in the Supabase SQL Editor, then save again.';
+            }
+          }
 
           if (error) {
             console.warn('[STORE-SETTINGS] Supabase sync warning:', error.message);
             // Don't fail the save if cloud sync fails — local save is the source of truth
+            cloudWarning = `Saved on this PC, but the website could not be updated: ${error.message}`;
           } else {
             console.log('[STORE-SETTINGS] Synced to Supabase successfully');
           }
         } catch (cloudErr) {
           console.warn('[STORE-SETTINGS] Could not sync to cloud:', cloudErr.message);
+          cloudWarning = `Saved on this PC, but the website could not be updated: ${cloudErr.message}`;
         }
 
-        return { success: true };
+        return { success: true, warning: cloudWarning };
       } catch (error) {
         console.error('Error saving store settings:', error);
         return { success: false, error: error.message };
@@ -824,8 +935,10 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       ? `<tr><td style="padding: 5px 14px 5px 0; color: #64748b; vertical-align: top; white-space: nowrap;">${label}</td><td style="padding: 5px 0; color: #0f172a;">${value}</td></tr>`
       : '';
 
+    const isUrl = (u) => typeof u === 'string' && /^https?:\/\//.test(u);
     const itemRows = order.items.map((it) => `
       <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 8px; width: 60px;">${isUrl(it.photo) ? `<a href="${escapeHtml(it.photo)}"><img src="${escapeHtml(it.photo)}" width="52" height="64" alt="" style="display: block; width: 52px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0;"></a>` : ''}</td>
         <td style="padding: 8px; font-family: Consolas, monospace; font-weight: bold;">${escapeHtml(it.itemCode || '—')}</td>
         <td style="padding: 8px;">${escapeHtml(it.description || 'Item')}</td>
         <td style="padding: 8px; text-align: center; font-weight: bold;">${it.quantity}</td>
@@ -864,7 +977,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
         <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
           <thead>
             <tr style="background: #f1f5f9; text-align: left; color: #475569;">
-              <th style="padding: 8px;">Code</th><th style="padding: 8px;">Item</th>
+              <th style="padding: 8px;"></th><th style="padding: 8px;">Code</th><th style="padding: 8px;">Item</th>
               <th style="padding: 8px; text-align: center;">Qty</th><th style="padding: 8px; text-align: right;">Rate</th><th style="padding: 8px; text-align: right;">Amount</th>
             </tr>
           </thead>
@@ -877,6 +990,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
           ${order.discount ? row('Discount', `− ${rs(order.discount)}`) : ''}
           <tr><td style="padding: 8px 14px 0 0; font-weight: bold;">Total</td><td style="padding: 8px 0 0; font-size: 18px; font-weight: bold;">${rs(order.total)}</td></tr>
         </table>
+        ${isUrl(order.receiptUrl) ? `
+        <div style="margin: 18px 0 8px; font-weight: bold;">Payment screenshot</div>
+        <a href="${escapeHtml(order.receiptUrl)}"><img src="${escapeHtml(order.receiptUrl)}" alt="Payment screenshot" style="display: block; max-width: 320px; width: 100%; border: 1px solid #e2e8f0; border-radius: 8px;"></a>` : ''}
       </div>`;
 
     try {
@@ -902,5 +1018,47 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     }
   }
 
-  return { sendInvoiceEmail, sendInvoiceWhatsapp, sendOrderConfirmation, sendShopOrderEmail };
+  /** WhatsApp version of the shop order email (same moments, same details) */
+  function shopOrderText(order, stage) {
+    const lines = order.items.map((it) => `• ${it.itemCode || ''} ${it.description || 'Item'} × ${it.quantity} = ${rsShort(it.amount)}`);
+    if (stage === 'confirmed') {
+      return `✅ *Confirmed — ${order.orderNumber}*\n` +
+        `${order.customerName} · ${rsShort(order.total)}${order.statusBy ? ` · by ${order.statusBy}` : ''}\n` +
+        `${order.orderCode ? `Code ${order.orderCode} sent to the customer. ` : ''}Now counted in reports.`;
+    }
+    // null = leave the line out; '' = a deliberate blank line
+    return [
+      `🛒 *NEW WEB ORDER — ${order.orderNumber}*`,
+      'Waiting for your confirmation on the Web Orders page.',
+      '',
+      order.orderCode ? `Code: ${order.orderCode}` : null,
+      `${order.customerName}${order.customerPhone ? ` · ${order.customerPhone}` : ''}`,
+      order.email || null,
+      `📍 ${[order.address, order.city].filter(Boolean).join(', ') || '—'}`,
+      order.locationUrl ? `Map: ${order.locationUrl}` : 'No map pin',
+      '',
+      ...lines,
+      order.delivery ? `Delivery: ${rsShort(order.delivery)}` : null,
+      order.discount ? `Discount: −${rsShort(order.discount)}` : null,
+      `*Total: ${rsShort(order.total)}*`,
+      '',
+      `Payment: ${order.paymentMethod || '—'}${order.paymentStatus ? ` (${order.paymentStatus})` : ''}`,
+      order.receiptUrl ? `Screenshot: ${order.receiptUrl}` : null,
+    ].filter((l) => l !== null).join('\n');
+  }
+
+  /**
+   * Email + WhatsApp to the shop for a web order ('new' on arrival, 'confirmed' on confirm).
+   * `skip`: channels the website already alerted for this order (web_orders.web_alerts).
+   */
+  async function notifyShopOrder(order, stage = 'new', { skip = [] } = {}) {
+    if (!order) return { email: 'no order', whatsapp: 'no order' };
+    const [email, whatsapp] = await Promise.all([
+      skip.includes('email') ? 'sent by website' : sendShopOrderEmail(order, stage),
+      skip.includes('whatsapp') ? 'sent by website' : sendShopWhatsapp(store, shopOrderText(order, stage), `${stage} order ${order.orderNumber}`),
+    ]);
+    return { email, whatsapp };
+  }
+
+  return { sendInvoiceEmail, sendInvoiceWhatsapp, sendOrderConfirmation, sendShopOrderEmail, notifyShopOrder, shopOrderText, pushShopNotifySettings };
 };

@@ -3,16 +3,29 @@ import './StoreSettings.css';
 
 const { ipcRenderer } = window.require('electron');
 
+// Must match the website's checkout cities (web/src/lib/delivery.ts → CHECKOUT_CITIES)
+const CITIES = ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan', 'Peshawar', 'Sialkot', 'Gujranwala', 'Quetta'];
+const OTHER_CITY = 'Other';
+const DISCOUNT_TYPES = [
+  { id: 'none', label: 'No discount' },
+  { id: 'delivery_rs', label: 'PKR off delivery' },
+  { id: 'order_pct', label: '% off the order' },
+  { id: 'order_rs', label: 'PKR off the order' },
+];
+const newCityRule = (city) => ({ city, free: false, charge: '', freeAbove: '', discountType: 'none', discountValue: '' });
+
+// Bank/WhatsApp defaults are blank on purpose: saving must never publish an example account
 const DEFAULTS = {
   deliveryCharges: 250,
   freeDeliveryThreshold: 3000,
-  bankName: 'Meezan Bank Limited',
+  cityDeliveryRules: [{ ...newCityRule('Lahore'), free: true }],
+  bankName: '',
   accountTitle: 'Al-Touheed Garments',
-  accountNumber: '02010108923451',
-  iban: 'PK64MEZN0002010108923451',
+  accountNumber: '',
+  iban: '',
   raastId: '',
   branchName: '',
-  whatsappNumber: '923001234567',
+  whatsappNumber: '',
   paymentInstructions: 'Transfer the payable amount to our bank account and send the payment screenshot with your Order ID via WhatsApp to confirm your order.',
   storeName: 'Al-Touheed Garments',
   storeAddress: '',
@@ -47,11 +60,45 @@ export default function StoreSettings({ onBack }) {
 
   const handleChange = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
 
+  // ── City offers ──
+  const rules = Array.isArray(form.cityDeliveryRules) ? form.cityDeliveryRules : [];
+  const usedCities = new Set(rules.map(r => r.city));
+  const freeCities = [...CITIES, OTHER_CITY].filter(c => !usedCities.has(c));
+  const setRule = (idx, key, value) => setForm(prev => ({
+    ...prev,
+    cityDeliveryRules: prev.cityDeliveryRules.map((r, i) => (i === idx ? { ...r, [key]: value } : r)),
+  }));
+  const addRule = () => {
+    if (!freeCities.length) return;
+    setForm(prev => ({ ...prev, cityDeliveryRules: [...(prev.cityDeliveryRules || []), newCityRule(freeCities[0])] }));
+  };
+  const removeRule = (idx) => setForm(prev => ({ ...prev, cityDeliveryRules: prev.cityDeliveryRules.filter((_, i) => i !== idx) }));
+  const pkr = (n) => `PKR ${Math.round(Number(n) || 0).toLocaleString()}`;
+  const cityName = (c) => (c === OTHER_CITY ? 'Other cities (not listed)' : c);
+  // One-line summary of what customers in that city get (mirrors the website's lib/delivery.ts)
+  const describeRule = (r) => {
+    const parts = [];
+    const charge = r.charge === '' || r.charge == null ? form.deliveryCharges : r.charge;
+    const freeAbove = r.freeAbove === '' || r.freeAbove == null ? form.freeDeliveryThreshold : r.freeAbove;
+    const value = Number(r.discountValue) || 0;
+    if (r.free) {
+      parts.push('🎉 Free delivery on every order');
+    } else {
+      const off = r.discountType === 'delivery_rs' ? Math.min(value, Number(charge) || 0) : 0;
+      parts.push(off > 0 ? `${pkr(Number(charge) - off)} delivery (${pkr(charge)} − ${pkr(off)})` : `${pkr(charge)} delivery`);
+      parts.push(`free over ${pkr(freeAbove)}`);
+    }
+    if (r.discountType === 'order_pct' && value > 0) parts.push(`${Math.min(100, value)}% off the order`);
+    if (r.discountType === 'order_rs' && value > 0) parts.push(`${pkr(value)} off the order`);
+    return parts.join(' · ');
+  };
+
   const handleSave = async () => {
     setSaving(true); setAlert(null);
     try {
       const result = await ipcRenderer.invoke('save-store-settings', form);
-      if (result?.success) showAlert('Store settings saved and synced to your web store!', 'success');
+      if (result?.success && result.warning) showAlert(result.warning, 'error');
+      else if (result?.success) showAlert('Store settings saved and synced to your web store!', 'success');
       else showAlert('Failed to save: ' + (result?.error || 'Unknown error'), 'error');
     } catch (err) { showAlert('Error: ' + err.message, 'error'); }
     finally { setSaving(false); }
@@ -102,7 +149,7 @@ export default function StoreSettings({ onBack }) {
         <div className="ss-content">
           {activeSection === 'delivery' && (
             <div className="ss-section">
-              <div className="ss-section-head"><span>🚚</span><div><h3>Delivery Charges</h3><p>Set delivery fee and free delivery threshold. Changes sync to web checkout immediately after saving.</p></div></div>
+              <div className="ss-section-head"><span>🚚</span><div><h3>Delivery Charges</h3><p>The standard charge and free-delivery amount apply to every city without its own offer below. Changes sync to web checkout immediately after saving.</p></div></div>
               <div className="ss-fields">
                 <div className="ss-row">
                   <div className="ss-field">
@@ -121,6 +168,52 @@ export default function StoreSettings({ onBack }) {
                   <div className="ss-preview-row"><span>Order below PKR {Number(form.freeDeliveryThreshold).toLocaleString()}</span><span className="ss-charge">+ PKR {Number(form.deliveryCharges).toLocaleString()} delivery</span></div>
                   <div className="ss-preview-row free"><span>Order PKR {Number(form.freeDeliveryThreshold).toLocaleString()} or above</span><span className="ss-charge free">🎉 FREE Delivery</span></div>
                 </div>
+
+                <hr className="ss-divider" />
+                <div>
+                  <h4 className="ss-subhead">City offers</h4>
+                  <p className="ss-hint">A city's offer replaces the settings above and is shown on the website only when the customer selects that city at checkout. Leave a PKR box empty to use the standard value. Express delivery is not affected.</p>
+                </div>
+
+                {rules.length === 0 && <p className="ss-hint">No city offers — every city uses the standard delivery above.</p>}
+
+                {rules.map((r, idx) => (
+                  <div key={idx} className="ss-city-card">
+                    <div className="ss-city-top">
+                      <select className="ss-input ss-city-select" value={r.city} onChange={e => setRule(idx, 'city', e.target.value)}>
+                        {[...CITIES, OTHER_CITY].filter(c => c === r.city || !usedCities.has(c)).map(c => <option key={c} value={c}>{cityName(c)}</option>)}
+                      </select>
+                      <label className="ss-check">
+                        <input type="checkbox" checked={Boolean(r.free)} onChange={e => setRule(idx, 'free', e.target.checked)} />
+                        <span>Free delivery</span>
+                      </label>
+                      <button type="button" className="ss-city-remove" onClick={() => removeRule(idx)} title="Remove this city offer">✕</button>
+                    </div>
+                    <div className="ss-city-grid">
+                      <div className="ss-field">
+                        <label>Delivery charge</label>
+                        <div className="ss-input-wrap"><span className="ss-prefix">PKR</span><input type="number" min="0" step="10" disabled={r.free} value={r.charge ?? ''} onChange={e => setRule(idx, 'charge', e.target.value)} className="ss-input pfix" placeholder={String(form.deliveryCharges)} /></div>
+                      </div>
+                      <div className="ss-field">
+                        <label>Free delivery over</label>
+                        <div className="ss-input-wrap"><span className="ss-prefix">PKR</span><input type="number" min="0" step="100" disabled={r.free} value={r.freeAbove ?? ''} onChange={e => setRule(idx, 'freeAbove', e.target.value)} className="ss-input pfix" placeholder={String(form.freeDeliveryThreshold)} /></div>
+                      </div>
+                      <div className="ss-field">
+                        <label>Discount</label>
+                        <select className="ss-input" value={r.discountType || 'none'} onChange={e => setRule(idx, 'discountType', e.target.value)}>
+                          {DISCOUNT_TYPES.filter(t => !(r.free && t.id === 'delivery_rs')).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                        </select>
+                      </div>
+                      <div className="ss-field">
+                        <label>{r.discountType === 'order_pct' ? 'Percent' : 'Amount'}</label>
+                        <div className="ss-input-wrap"><span className="ss-prefix">{r.discountType === 'order_pct' ? '%' : 'PKR'}</span><input type="number" min="0" max={r.discountType === 'order_pct' ? 100 : undefined} step={r.discountType === 'order_pct' ? 1 : 10} disabled={!r.discountType || r.discountType === 'none'} value={r.discountValue ?? ''} onChange={e => setRule(idx, 'discountValue', e.target.value)} className="ss-input pfix" placeholder="0" /></div>
+                      </div>
+                    </div>
+                    <div className="ss-city-preview">{cityName(r.city)}: {describeRule(r)}</div>
+                  </div>
+                ))}
+
+                <button type="button" className="ss-add-city" onClick={addRule} disabled={freeCities.length === 0}>+ Add city offer</button>
               </div>
             </div>
           )}
