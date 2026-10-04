@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { after } from 'next/server';
+import { alertOrderFromRow, sendShopAlert } from '@/lib/shop-alerts';
 
 /** Line item as stored in web_orders.items */
 export interface OrderLineItem {
@@ -115,7 +117,7 @@ export async function markCardOrderPaid(
 ): Promise<{ orderNumber: string; alreadyPaid: boolean } | null> {
   const { data: order } = await supabase
     .from('web_orders')
-    .select('id, order_number, order_status, payment_status, items')
+    .select('*')
     .eq('payment_tracker', tracker)
     .maybeSingle();
 
@@ -139,6 +141,16 @@ export async function markCardOrderPaid(
 
   if (updated && updated.length > 0 && holdWasReleased) {
     await adjustCloudStock(supabase, parseOrderItems(order.items), -1);
+  }
+
+  // Only the call that actually marked it paid alerts the shop (redirect and webhook both land here)
+  if (updated && updated.length > 0) {
+    const paidRow = {
+      ...order,
+      payment_method: reference ? `Card (Safepay Ref: ${reference}) — paid` : 'Card (Safepay) — paid',
+    };
+    const origin = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '') || '';
+    after(() => sendShopAlert(supabase, 'order', alertOrderFromRow(paidRow), origin));
   }
 
   return { orderNumber: order.order_number, alreadyPaid: false };

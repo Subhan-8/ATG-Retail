@@ -1,7 +1,8 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { allocateOrderNumber } from '@/lib/order-number';
-import { parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
+import { chargeColumns, locationColumns, parseDeliveryLocation, writeWithLocation } from '@/lib/delivery-location';
+import { alertChannels, alertOrderFromRow, getNotifySettings, sendShopAlert, siteOrigin, webAlertsColumn } from '@/lib/shop-alerts';
 
 export async function POST(request: Request) {
   try {
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
       expiresAt,
     } = body;
     const deliveryLocation = parseDeliveryLocation(body.deliveryLocation);
+    const charges = chargeColumns(body); // delivery_fee / discount_amount (city offers)
 
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -63,7 +65,8 @@ export async function POST(request: Request) {
           .ilike('item_code', itemCode)
           .maybeSingle();
 
-        if (v && v.stock_quantity !== undefined && (v.stock_quantity || 0) < qty) {
+        // Missing = taken off the website (e.g. a variant without its own photo): not for sale online
+        if (!v || (v.stock_quantity || 0) < qty) {
           return NextResponse.json(
             { error: `${item.name || 'An item in your bag'} is no longer available in the quantity you chose. Please update your bag.` },
             { status: 409 }
@@ -75,6 +78,11 @@ export async function POST(request: Request) {
 
     // Allocated only after the stock check passed, so a refused checkout does not use up a number
     const orderNumber: string = existingOrder ? requestedOrderNumber : await allocateOrderNumber(supabase);
+
+    // Alerts to the shop are sent from here (works with the desktop app off); the desktop skips
+    // the channels recorded in web_alerts
+    const alerts = alertChannels(await getNotifySettings(supabase));
+    const extraColumns = { ...charges, ...webAlertsColumn(alerts) };
 
     const orderPayload = {
       order_number: orderNumber,
@@ -95,7 +103,8 @@ export async function POST(request: Request) {
     if (existingOrder) {
       // Update existing reservation
       const { error: updateErr } = await writeWithLocation(orderPayload, deliveryLocation, (row) =>
-        supabase.from('web_orders').update(row).eq('id', existingOrder.id)
+        supabase.from('web_orders').update(row).eq('id', existingOrder.id),
+        extraColumns
       );
 
       if (updateErr) {
@@ -105,7 +114,8 @@ export async function POST(request: Request) {
     } else {
       // Insert new reservation (Triggers Supabase Realtime to Desktop POS!)
       const { error: insertErr } = await writeWithLocation(orderPayload, deliveryLocation, (row) =>
-        supabase.from('web_orders').insert(row)
+        supabase.from('web_orders').insert(row),
+        extraColumns
       );
 
       if (insertErr) {
@@ -149,6 +159,12 @@ export async function POST(request: Request) {
     }
 
     console.log(`[API/RESERVE] ✅ Reserved stock for Order #${orderNumber} for 20 minutes.`);
+
+    if (alerts.length) {
+      const alertRow = { ...orderPayload, ...charges, ...locationColumns(deliveryLocation), payment_method: 'Bank transfer (not paid yet)' };
+      const origin = siteOrigin(request);
+      after(() => sendShopAlert(supabase, 'hold', alertOrderFromRow(alertRow, { expiresAt: reservationExpiry }), origin));
+    }
 
     return NextResponse.json({
       success: true,

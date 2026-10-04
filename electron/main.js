@@ -821,11 +821,13 @@ app.whenReady().then(async () => {
   notifyNewWebOrder = (imported) => {
     try {
       const order = imported && imported.saleId ? webOrders.loadWebOrder(imported.saleId) : null;
-      if (order) invoiceSenders.sendShopOrderEmail(order, 'new').catch(() => {});
+      if (order) invoiceSenders.notifyShopOrder(order, 'new', { skip: imported.webAlerts || [] }).catch(() => {});
     } catch (err) {
       console.error('[WEB-ORDERS] New order email failed:', err.message);
     }
   };
+  // Keep the website's copy of the alert settings current (it alerts the shop while this PC is off)
+  if (isServerMode) invoiceSenders.pushShopNotifySettings().catch(() => {});
   require('./ipc/handlers/reports')(ipcMain, dbProxy);
 
   // Backup handlers — need loadDatabaseFromFile and state accessors

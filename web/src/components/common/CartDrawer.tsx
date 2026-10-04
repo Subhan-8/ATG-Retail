@@ -9,6 +9,7 @@ import { Drawer } from '@/components/ui/Drawer';
 import { formatPrice } from '@/lib/utils';
 import { useStoreSettings } from '@/lib/use-store-settings';
 import { cartItemOptionText } from '@/lib/cart-display';
+import { hasCityOffers } from '@/lib/delivery';
 
 export function CartDrawer() {
   const { items, isOpen, closeCart, updateQuantity, removeItem, getSubtotal, getItemCount } = useCartStore();
@@ -19,6 +20,8 @@ export function CartDrawer() {
   const freeLeft = Math.max(0, threshold - subtotal);
   const delivery = subtotal === 0 || freeLeft === 0 ? 0 : settings.delivery_charges;
   const count = getItemCount();
+  // With city offers (desktop Store Settings) delivery depends on the city chosen at checkout
+  const byCity = hasCityOffers(settings);
 
   return (
     <Drawer
@@ -39,7 +42,9 @@ export function CartDrawer() {
       ) : (
         <div className="flex flex-col min-h-full">
           <p className="px-5 py-3 text-[13px] text-center bg-surface">
-            {freeLeft === 0 ? (
+            {byCity ? (
+              <>Delivery charges depend on your city — shown at checkout</>
+            ) : freeLeft === 0 ? (
               <span className="font-medium">Your order qualifies for free delivery</span>
             ) : (
               <>
@@ -97,11 +102,11 @@ export function CartDrawer() {
             </div>
             <div className="flex justify-between">
               <span className="text-muted">Delivery</span>
-              <span className="tabular-nums">{delivery === 0 ? 'Free' : formatPrice(delivery)}</span>
+              <span className="tabular-nums">{byCity ? 'At checkout' : delivery === 0 ? 'Free' : formatPrice(delivery)}</span>
             </div>
             <div className="flex justify-between text-[16px] font-semibold pt-1">
-              <span>Total</span>
-              <span className="tabular-nums">{formatPrice(subtotal + delivery)}</span>
+              <span>{byCity ? 'Total before delivery' : 'Total'}</span>
+              <span className="tabular-nums">{formatPrice(subtotal + (byCity ? 0 : delivery))}</span>
             </div>
             <Link
               href="/checkout"

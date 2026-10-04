@@ -114,7 +114,7 @@ export interface CheckoutFormValues {
   address: string;
   apartment?: string;
   city: string;
-  postalCode: string;
+  postalCode?: string;
   deliveryMethod: 'standard' | 'express';
   paymentMethod: 'card' | 'bank_transfer';
   transactionRef?: string;

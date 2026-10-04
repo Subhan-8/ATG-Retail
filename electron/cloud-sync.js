@@ -22,6 +22,7 @@ const { createClient } = require('@supabase/supabase-js');
 const fs = require('fs');
 const path = require('path');
 const Store = require('electron-store');
+const { sendShopWhatsapp, rs } = require('./shop-alerts');
 const nodemailer = require('nodemailer');
 const { generateOrderCode } = require('./order-code');
 
@@ -434,8 +435,13 @@ async function syncSingleProduct(db, productId) {
       mainImageUrl = variantImageUrls['A'] || Object.values(variantImageUrls)[0];
     }
 
+    // Only variants with their OWN photo go to the website; a product with none is hidden there
+    // (the website applies the same rule in mapSupabaseToProduct).
+    const photoVariants = variants.filter((v) => variantImageUrls[v.label || v.size]);
+    const published = Boolean(p.is_live) && photoVariants.length > 0;
+
     // Determine final cloud image_url
-    const isLive = Boolean(p.is_live);
+    const isLive = published;
     let cloudImageUrl = mainImageUrl;
     const hasVariantImages = Object.keys(variantImageUrls).length > 0;
     const hasCustomItemName = Boolean(p.item_name && p.item_name.trim());
@@ -456,19 +462,19 @@ async function syncSingleProduct(db, productId) {
       return false;
     }
 
-    // 2. Upsert Variants with live calculated stock
+    // 2. Replace the website's variants with only the ones that have their own photo
     const stockMap = getLiveStockMap(db);
-    if (variants.length) {
-      await supabase.from('product_variants').delete().eq('product_id', numId);
-      const cloudVariants = variants.map(v => toCloudVariant(v, stockMap.get(v.item_code), p.sale_rate));
+    await supabase.from('product_variants').delete().eq('product_id', numId);
+    if (published) {
+      const cloudVariants = photoVariants.map(v => toCloudVariant(v, stockMap.get(v.item_code), p.sale_rate));
       const { error: vError } = await supabase.from('product_variants').upsert(cloudVariants);
       if (vError) {
         console.error(`[CLOUD-SYNC] Error upserting variants for product ${numId}:`, vError.message);
       }
     }
 
-    console.log(`[CLOUD-SYNC] Synced product ${p.item_no} (ID: ${productId}) to cloud with customName=${hasCustomItemName}, variantPhotos=${Object.keys(variantImageUrls).length}`);
-    return true;
+    console.log(`[CLOUD-SYNC] Synced product ${p.item_no} (ID: ${productId}): ${published ? `on website with ${photoVariants.length}/${variants.length} variants (photo'd only)` : p.is_live ? 'HIDDEN on website — no variant has its own photo' : 'not live'}`);
+    return { ok: true, published, isLive: Boolean(p.is_live), variants: variants.length, photoVariants: photoVariants.length };
   } catch (err) {
     console.error(`[CLOUD-SYNC] syncSingleProduct failed for ID ${productId}:`, err);
     return false;
@@ -584,24 +590,47 @@ async function syncAllProductsToCloud(db, onProgress = null) {
       return { success: true, count: 0 };
     }
 
-    console.log(`[CLOUD-SYNC] Uploading ${products.length} products...`);
-    const cloudProducts = products.map(p => toCloudProduct(p));
-    await batchUpsert('products', cloudProducts, onProgress);
+    // 1. Products that aren't live: hidden on the website, without variants. (This used to re-send
+    // every product without its photos, which wiped the photos of live items on the website.)
+    const liveProducts = products.filter((p) => p.is_live);
+    const hiddenProducts = products.filter((p) => !p.is_live);
+    console.log(`[CLOUD-SYNC] Bulk sync: ${liveProducts.length} live, ${hiddenProducts.length} hidden products...`);
+    const hiddenRows = hiddenProducts.map((p) => toCloudProduct(p, JSON.stringify({
+      name: p.item_name && p.item_name.trim() ? p.item_name.trim() : null,
+      main: null,
+      variants: {},
+      is_live: false,
+    })));
+    await batchUpsert('products', hiddenRows, onProgress);
+    const hiddenIds = hiddenProducts.map((p) => p.id);
+    for (let i = 0; i < hiddenIds.length; i += 200) {
+      const { error } = await supabase.from('product_variants').delete().in('product_id', hiddenIds.slice(i, i + 200));
+      if (error) console.warn('[CLOUD-SYNC] Could not remove variants of hidden products:', error.message);
+    }
 
-    // 2. Fetch & Sync Variants (Joining products to prevent orphan foreign key errors)
-    const stockMap = getLiveStockMap(db);
-    const variants = parseRows(db.exec(`
-      SELECT pv.* 
-      FROM product_variants pv 
-      INNER JOIN products p ON pv.product_id = p.id
-    `));
+    // 2. Live products: the full per-product sync (photos uploaded; only variants with their own photo)
+    let published = 0;
+    let variantsCount = 0;
+    const notShown = [];
+    for (let i = 0; i < liveProducts.length; i++) {
+      const res = await syncSingleProduct(db, liveProducts[i].id);
+      if (res && res.published) {
+        published++;
+        variantsCount += res.photoVariants;
+      } else {
+        notShown.push(liveProducts[i].item_no);
+      }
+      if (onProgress) onProgress(i + 1, liveProducts.length, 'products');
+    }
 
-    console.log(`[CLOUD-SYNC] Uploading ${variants.length} variants with calculated stock...`);
-    const cloudVariants = variants.map(v => toCloudVariant(v, stockMap.get(v.item_code)));
-    await batchUpsert('product_variants', cloudVariants, onProgress);
-
-    console.log(`[CLOUD-SYNC] Bulk sync complete! Total products: ${products.length}, variants: ${variants.length}`);
-    return { success: true, count: products.length, productsCount: products.length, variantsCount: variants.length };
+    console.log(`[CLOUD-SYNC] Bulk sync complete! On website: ${published} products / ${variantsCount} variants. Live but hidden (no variant photos): ${notShown.join(', ') || 'none'}`);
+    return {
+      success: true,
+      count: published,
+      productsCount: published,
+      variantsCount,
+      hiddenLiveItems: notShown,
+    };
   } catch (err) {
     console.error('[CLOUD-SYNC] Bulk sync failed:', err);
     return { success: false, error: err.message };
@@ -664,6 +693,7 @@ async function sendCheckoutReservationEmail(order, expiresAt) {
 
     const itemsRowsHtml = items.map((it) => `
       <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 8px; width: 60px;">${/^https?:\/\//.test(it.image || '') ? `<a href="${it.image}"><img src="${it.image}" width="52" height="64" alt="" style="display: block; width: 52px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0;"></a>` : ''}</td>
         <td style="padding: 10px 8px; font-size: 13px; font-weight: bold; color: #0284c7;">${it.item_code || it.itemCode || '—'}</td>
         <td style="padding: 10px 8px; font-size: 13px; color: #1e293b;">${it.name || it.item_description || 'Product'}</td>
         <td style="padding: 10px 8px; font-size: 13px; text-align: center; color: #475569;">${it.size || '—'}</td>
@@ -719,6 +749,7 @@ async function sendCheckoutReservationEmail(order, expiresAt) {
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
             <thead>
               <tr style="background: #f1f5f9; text-align: left;">
+                <th style="padding: 8px; font-size: 12px; color: #475569;"></th>
                 <th style="padding: 8px; font-size: 12px; color: #475569;">Code</th>
                 <th style="padding: 8px; font-size: 12px; color: #475569;">Item</th>
                 <th style="padding: 8px; font-size: 12px; text-align: center; color: #475569;">Size</th>
@@ -802,14 +833,24 @@ function handleStockReservation(db, order) {
   try {
     if (!order || !order.order_number) return null;
 
-    // Check if already active in SQLite
-    const checkStmt = db.prepare("SELECT id FROM stock_reservations WHERE web_order_number = ? AND status = 'active' LIMIT 1");
-    checkStmt.bind([order.order_number]);
-    const alreadyActive = checkStmt.step();
-    checkStmt.free();
+    // Already handled this checkout? Either the hold is active, or it was recorded after this
+    // reserve began and has since ended — e.g. the 30s re-sync read 'reserved' from the cloud
+    // just before the expiry check updated it. Re-creating it would re-hold released stock and
+    // re-send the alerts. A retry after expiry re-reserves with a newer created_at, so it passes.
+    const lastStmt = db.prepare('SELECT status, created_at FROM stock_reservations WHERE web_order_number = ? ORDER BY id DESC LIMIT 1');
+    lastStmt.bind([order.order_number]);
+    const last = lastStmt.step() ? lastStmt.getAsObject() : null;
+    lastStmt.free();
 
-    if (alreadyActive) {
+    if (last && last.status === 'active') {
       return { alreadyActive: true, orderNumber: order.order_number };
+    }
+    if (last) {
+      const reservedAt = Date.parse(order.created_at || '');
+      const recordedAt = new Date(String(last.created_at || '').replace(' ', 'T')).getTime();
+      if (!Number.isFinite(reservedAt) || !(recordedAt < reservedAt - 2 * 60 * 1000)) {
+        return { alreadyHandled: true, orderNumber: order.order_number };
+      }
     }
 
     const items = Array.isArray(order.items)
@@ -847,10 +888,25 @@ function handleStockReservation(db, order) {
 
     console.log(`[CLOUD-SYNC] ⏳ Recorded 20-min stock reservation in POS for Order #${order.order_number}`);
 
-    // Send email alert to desktop store email
-    sendCheckoutReservationEmail(order, expiresAt).catch(e => {
-      console.warn('[CLOUD-SYNC] Error sending reservation email:', e.message);
-    });
+    // Alert the shop: email + WhatsApp — except channels the website already covered
+    // (web_orders.web_alerts, set when the website sends these itself; see web/src/lib/shop-alerts.ts)
+    const byWebsite = String(order.web_alerts || '').split(',');
+    if (!byWebsite.includes('email')) {
+      sendCheckoutReservationEmail(order, expiresAt).catch(e => {
+        console.warn('[CLOUD-SYNC] Error sending reservation email:', e.message);
+      });
+    }
+    if (!byWebsite.includes('whatsapp')) {
+      const heldUntil = new Date(expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+      const heldItems = items
+        .map((it) => `• ${(it.item_code || it.itemCode || '').trim()} ${it.name || ''}${it.size ? ` (${it.size})` : ''} × ${parseInt(it.quantity, 10) || 1}`)
+        .join('\n');
+      sendShopWhatsapp(store,
+        `⏳ *Checkout started — ${order.order_number}*\n` +
+        `${order.customer_name || 'A customer'}${order.customer_phone ? ` (${order.customer_phone})` : ''} is paying ${rs(order.total_amount)} by ${/card|safepay/i.test(order.payment_method || '') ? 'card' : 'bank transfer'}.\n\n` +
+        `Held for 20 min (until ${heldUntil}):\n${heldItems}`,
+        `checkout started ${order.order_number}`);
+    }
 
     return { reserved: true, orderNumber: order.order_number, expiresAt };
   } catch (err) {
@@ -866,12 +922,25 @@ function handleStockReservationExpiry(db, order) {
   try {
     if (!order || !order.order_number) return null;
     db.run("UPDATE stock_reservations SET status = 'expired' WHERE web_order_number = ? AND status = 'active'", [order.order_number]);
-    console.log(`[CLOUD-SYNC] ⏰ Marked stock reservation expired for Order #${order.order_number}`);
+    // Alert only on the actual active → expired change (checkExpiredReservations covers the other way)
+    if (db.getRowsModified() > 0) {
+      console.log(`[CLOUD-SYNC] ⏰ Marked stock reservation expired for Order #${order.order_number}`);
+      notifyCheckoutEnded(order);
+    }
     return { expired: true, orderNumber: order.order_number };
   } catch (err) {
     console.error('[CLOUD-SYNC] handleStockReservationExpiry error:', err);
     return null;
   }
+}
+
+/** Shop alert (email + WhatsApp) when a checkout hold ends without an order being placed */
+function notifyCheckoutEnded(order) {
+  sendCheckoutExpiredEmail(order).catch(() => {});
+  sendShopWhatsapp(store,
+    `⏰ *Checkout ended — ${order.order_number}*\n` +
+    `${order.customer_name || 'The customer'} didn't place the order within 20 minutes. The held items are back in stock.`,
+    `checkout ended ${order.order_number}`);
 }
 
 /**
@@ -897,20 +966,27 @@ async function checkExpiredReservations(db) {
       const customerName = row[1];
       const customerEmail = row[2];
 
-      // Mark expired in SQLite
+      // Mark expired in SQLite (several rows can share an order: handle it once)
       db.run("UPDATE stock_reservations SET status = 'expired' WHERE web_order_number = ? AND status = 'active'", [orderNumber]);
+      if (db.getRowsModified() === 0) continue;
       expiredOrders.push(orderNumber);
 
       // Verify and restore in Supabase if still reserved
+      if (!client) notifyCheckoutEnded({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail });
       if (client) {
         try {
-          const { data: sOrder } = await client
+          const { data: sOrder, error: fetchErr } = await client
             .from('web_orders')
             .select('*')
             .eq('order_number', orderNumber)
             .maybeSingle();
 
-          if (sOrder && sOrder.order_status === 'reserved') {
+          if (fetchErr) {
+            console.warn('[CLOUD-SYNC] Could not check expired order online:', orderNumber, fetchErr.message);
+          } else if (!sOrder || ['expired', 'cancelled'].includes(sOrder.order_status)) {
+            // Already released online (or gone): only the alert is left to do
+            notifyCheckoutEnded({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail });
+          } else if (sOrder.order_status === 'reserved') {
             await client
               .from('web_orders')
               .update({ order_status: 'expired', payment_status: 'expired' })
@@ -943,7 +1019,7 @@ async function checkExpiredReservations(db) {
               }
             }
 
-            sendCheckoutExpiredEmail({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail }).catch(() => {});
+            notifyCheckoutEnded({ ...sOrder, customer_name: sOrder.customer_name || customerName });
           }
         } catch (sErr) {
           console.warn('[CLOUD-SYNC] Error checking Supabase for expired order:', orderNumber, sErr.message);
@@ -1026,9 +1102,18 @@ function processWebOrderToSale(db, order) {
   const totalAmount = Math.round(
     parseFloat(order.total_amount) || itemsSubtotal
   );
-  // Delivery / shipping fee is the difference between total amount and items subtotal
-  const miscCharges = Math.max(0, totalAmount - itemsSubtotal);
-  const discountAmount = Math.max(0, itemsSubtotal + miscCharges - totalAmount);
+  // Delivery fee and city-offer discount as sent by the website (supabase/migrations/city_delivery.sql);
+  // older orders / no migration: delivery is the difference between total and items subtotal
+  let miscCharges = Math.max(0, totalAmount - itemsSubtotal);
+  let discountAmount = Math.max(0, itemsSubtotal + miscCharges - totalAmount);
+  if (order.delivery_fee != null || order.discount_amount != null) {
+    const fee = Math.max(0, Math.round(parseFloat(order.delivery_fee) || 0));
+    const disc = Math.max(0, Math.round(parseFloat(order.discount_amount) || 0));
+    if (itemsSubtotal + fee - disc === totalAmount) {
+      miscCharges = fee;
+      discountAmount = disc;
+    }
+  }
 
   // 5. Payment method formatting (User requested: specify payment method in new sale page)
   let pmLabel = 'Online Payment';
@@ -1244,7 +1329,9 @@ function processWebOrderToSale(db, order) {
     paymentMethod: formattedPaymentMethod,
     totalAmount,
     totalQuantity,
-    affectedProductIds: Array.from(affectedProductIds)
+    affectedProductIds: Array.from(affectedProductIds),
+    // Alert channels the website already used for this order (skip them on the desktop)
+    webAlerts: String(order.web_alerts || '').split(',').filter(Boolean)
   };
 }
 

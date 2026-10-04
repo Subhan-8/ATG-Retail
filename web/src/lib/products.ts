@@ -122,8 +122,9 @@ export function mapSupabaseToProduct(
   // Clean slug
   const slug = `${formattedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}-${raw.id}`;
 
-  // Filter ONLY in-stock variants: if some variants are not in stock, do not show them
-  const inStockRawVariants = variants.filter((v) => (v.stock_quantity || 0) > 0);
+  // Only in-stock variants WITH THEIR OWN PHOTO are offered (the desktop also only pushes those,
+  // see syncSingleProduct in electron/cloud-sync.js)
+  const inStockRawVariants = variants.filter((v) => (v.stock_quantity || 0) > 0 && ownImage(v));
 
   // Map and deduplicate in-stock variants
   const seenKeys = new Set<string>();
@@ -261,10 +262,10 @@ export async function getLiveProducts(limit = 1500): Promise<Product[]> {
       return [];
     }
 
-    // Only return pieces that have real images AND are currently in stock (fully out-of-stock items excluded)
+    // Only pieces published from the desktop (is_live) with real images and in-stock photo'd variants
     const liveProducts = rawProducts
       .map((p) => mapSupabaseToProduct(p, p.product_variants || []))
-      .filter((p) => p.images.length > 0 && p.inStock && p.variants.length > 0);
+      .filter((p) => p.isLive && p.images.length > 0 && p.inStock && p.variants.length > 0);
 
     return liveProducts;
   } catch (err) {
@@ -298,7 +299,8 @@ export async function getLiveProductBySlug(slug: string): Promise<Product | null
       .eq('product_id', productId);
 
     const mapped = mapSupabaseToProduct(productRow, variants || []);
-    return mapped;
+    // Taken offline in the desktop app (or never published): not on the website
+    return mapped.isLive ? mapped : null;
   } catch (err) {
     console.error('[SUPABASE] Error fetching product by slug:', err);
     return null;

@@ -802,8 +802,18 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         });
         if (res && res.success) {
           setIsLive(nextLiveState);
-          setSuccessMsg(nextLiveState ? `🚀 Item #${itemNo} and photo are now LIVE on website!` : `Item #${itemNo} is now offline.`);
-          setTimeout(() => setSuccessMsg(''), 4000);
+          const web = res.web;
+          if (!nextLiveState) {
+            setSuccessMsg(`Item #${itemNo} is now offline.`);
+          } else if (web && web.published === false) {
+            // Only variants with their own photo go to the website
+            setSuccessMsg(`⚠️ Item #${itemNo} is marked live, but it is NOT on the website: none of its variants has its own photo. Add variant photos and save.`);
+          } else if (web && web.photoVariants < web.variants) {
+            setSuccessMsg(`🚀 Item #${itemNo} is LIVE with ${web.photoVariants} of ${web.variants} variants — variants without their own photo are not shown on the website.`);
+          } else {
+            setSuccessMsg(`🚀 Item #${itemNo} and photo are now LIVE on website!`);
+          }
+          setTimeout(() => setSuccessMsg(''), web && web.published === false ? 9000 : 5000);
         } else {
           setSuccessMsg(`❌ Failed: ${res?.error || 'Could not update live status'}`);
           setTimeout(() => setSuccessMsg(''), 4000);

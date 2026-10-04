@@ -1,4 +1,6 @@
-﻿/**
+﻿import type { CityDeliveryRule } from '@/lib/delivery';
+
+/**
  * Fetches store settings from the API (populated by the desktop app via Supabase).
  * Falls back to hardcoded defaults if the API is unavailable.
  * Used server-side in layout/page components for delivery & payment config.
@@ -7,6 +9,8 @@
 export interface StoreSettings {
   delivery_charges: number;
   free_delivery_threshold: number;
+  /** Per-city delivery offers from the desktop app (see lib/delivery.ts) */
+  city_delivery_rules: CityDeliveryRule[];
   bank_name: string;
   account_title: string;
   account_number: string;
@@ -28,6 +32,7 @@ export interface StoreSettings {
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   delivery_charges: 250,
   free_delivery_threshold: 3000,
+  city_delivery_rules: [],
   bank_name: '',
   account_title: '',
   account_number: '',

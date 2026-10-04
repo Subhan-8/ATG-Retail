@@ -9,6 +9,7 @@ import { formatPrice } from '@/lib/utils';
 import { useStoreSettings } from '@/lib/use-store-settings';
 import { cartItemOptionText } from '@/lib/cart-display';
 import { useHydrated } from '@/lib/use-hydrated';
+import { hasCityOffers } from '@/lib/delivery';
 
 export default function CartPage() {
   const { items, removeItem, updateQuantity, getSubtotal, getItemCount } = useCartStore();
@@ -17,7 +18,9 @@ export default function CartPage() {
   const subtotal = getSubtotal();
   const freeLeft = Math.max(0, settings.free_delivery_threshold - subtotal);
   const delivery = subtotal === 0 || freeLeft === 0 ? 0 : settings.delivery_charges;
-  const total = subtotal + delivery;
+  // With city offers (desktop Store Settings) delivery depends on the city chosen at checkout
+  const byCity = hasCityOffers(settings);
+  const total = subtotal + (byCity ? 0 : delivery);
   const count = getItemCount();
   const hydrated = useHydrated();
 
@@ -96,14 +99,16 @@ export default function CartPage() {
             </div>
             <div className="flex justify-between">
               <dt className="text-muted">Delivery</dt>
-              <dd className="tabular-nums">{delivery === 0 ? 'Free' : formatPrice(delivery)}</dd>
+              <dd className="tabular-nums">{byCity ? 'At checkout' : delivery === 0 ? 'Free' : formatPrice(delivery)}</dd>
             </div>
             <div className="flex justify-between text-[17px] font-semibold pt-3 mt-1 border-t border-line">
-              <dt>Total</dt>
+              <dt>{byCity ? 'Total before delivery' : 'Total'}</dt>
               <dd className="tabular-nums">{formatPrice(total)}</dd>
             </div>
           </dl>
-          {freeLeft > 0 && (
+          {byCity ? (
+            <p className="mt-3 text-[13px] text-muted">Delivery charges depend on your city — you’ll see them at checkout.</p>
+          ) : freeLeft > 0 && (
             <p className="mt-3 text-[13px] text-muted">Add {formatPrice(freeLeft)} more for free delivery.</p>
           )}
           <Link href="/checkout" className="hidden lg:flex mt-5 h-12 rounded-lg bg-ink text-white text-[15px] font-semibold items-center justify-center">

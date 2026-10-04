@@ -29,19 +29,40 @@ export function locationColumns(loc: DeliveryLocation | null) {
 }
 
 /**
- * Runs a web_orders insert/update with the pin columns. If the delivery_location migration
- * hasn't been run yet (PostgREST: unknown column), retries without them and keeps the pin in
+ * Runs a web_orders insert/update with the optional newer columns: the pin (delivery_lat/lng)
+ * plus any `extra` ones (delivery_fee, discount_amount). If a migration hasn't been run yet
+ * (PostgREST: unknown column), retries with only the base payload and keeps the pin in
  * shipping_address instead ("… | Location: <maps link>"), which the desktop also understands.
+ * Without delivery_fee/discount_amount the desktop works the breakdown out from the totals.
  */
 export async function writeWithLocation<
   P extends { shipping_address?: string },
   R extends { error: { code?: string; message?: string } | null },
->(payload: P, loc: DeliveryLocation | null, write: (row: P & Record<string, unknown>) => PromiseLike<R>): Promise<R> {
-  const result = await write({ ...payload, ...locationColumns(loc) });
+>(
+  payload: P,
+  loc: DeliveryLocation | null,
+  write: (row: P & Record<string, unknown>) => PromiseLike<R>,
+  extra: Record<string, unknown> = {}
+): Promise<R> {
+  const result = await write({ ...payload, ...locationColumns(loc), ...extra });
   const missingColumn =
-    result.error && (result.error.code === 'PGRST204' || /delivery_(lat|lng)/i.test(result.error.message || ''));
-  if (!loc || !missingColumn) return result;
+    result.error && (result.error.code === 'PGRST204' || /delivery_(lat|lng|fee)|discount_amount/i.test(result.error.message || ''));
+  if (!missingColumn || (!loc && Object.keys(extra).length === 0)) return result;
 
-  console.warn('[ORDERS] delivery_lat/lng columns missing — run supabase/migrations/delivery_location.sql. Saving pin in the address.');
-  return write({ ...payload, shipping_address: `${payload.shipping_address || ''} | Location: ${mapsLink(loc)}` });
+  console.warn('[ORDERS] web_orders is missing newer columns — run supabase/migrations/delivery_location.sql and city_delivery.sql. Saving without them.');
+  return write(loc ? { ...payload, shipping_address: `${payload.shipping_address || ''} | Location: ${mapsLink(loc)}` } : payload);
+}
+
+/** Delivery fee + discount sent by the checkout, as web_orders columns (whole rupees, never negative) */
+export function chargeColumns(body: { deliveryFee?: unknown; discountAmount?: unknown }) {
+  const clean = (v: unknown) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const cols: Record<string, number> = {};
+  const fee = clean(body.deliveryFee);
+  const discount = clean(body.discountAmount);
+  if (fee !== null) cols.delivery_fee = fee;
+  if (discount !== null) cols.discount_amount = discount;
+  return cols;
 }

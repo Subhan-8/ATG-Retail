@@ -15,6 +15,7 @@ import { SizeGuideModal } from '@/components/product/SizeGuideModal';
 import { ProductCard } from '@/components/product/ProductCard';
 import { useLiveProduct } from '@/lib/use-live-product';
 import { productStyleLabel } from '@/lib/product-style';
+import { hasCityOffers } from '@/lib/delivery';
 
 interface ProductDetailClientProps {
   product: Product;
@@ -269,8 +270,9 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
                 <li className="flex gap-3">
                   <Truck size={18} strokeWidth={1.6} className="shrink-0 mt-0.5" />
                   <span>
-                    Free delivery on orders over {formatPrice(settings.free_delivery_threshold)}. Otherwise{' '}
-                    {formatPrice(settings.delivery_charges)}.
+                    {hasCityOffers(settings)
+                      ? 'Delivery charges depend on your city — you’ll see them at checkout.'
+                      : <>Free delivery on orders over {formatPrice(settings.free_delivery_threshold)}. Otherwise {formatPrice(settings.delivery_charges)}.</>}
                   </span>
                 </li>
                 <li className="flex gap-3">
