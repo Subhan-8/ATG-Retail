@@ -39,7 +39,7 @@ import { useHydrated } from '@/lib/use-hydrated';
 import { cartItemOptionText } from '@/lib/cart-display';
 import { whatsappDigits } from '@/lib/use-store-settings';
 import { mapsLink, type DeliveryLocation } from '@/lib/delivery-location';
-import { CHECKOUT_CITIES, EXPRESS_DELIVERY_FEE, OTHER_CITY, quoteDelivery } from '@/lib/delivery';
+import { CHECKOUT_CITIES, OTHER_CITY, quoteDelivery } from '@/lib/delivery';
 import type { LocationPickerProps } from '@/components/checkout/LocationPicker';
 
 const checkoutSchema = z.object({
@@ -1046,10 +1046,7 @@ export default function CheckoutPage() {
                       </label>
                       <div className="space-y-2">
                         <label
-                          className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'standard'
-                            ? 'border-neutral-900 bg-neutral-50/70 font-semibold'
-                            : 'border-neutral-200 hover:border-neutral-300'
-                            }`}
+                          className="flex items-center justify-between p-3.5 rounded-xl border border-neutral-900 bg-neutral-50/70 font-semibold cursor-pointer"
                         >
                           <div className="flex items-center gap-3">
                             <input
@@ -1057,9 +1054,10 @@ export default function CheckoutPage() {
                               value="standard"
                               {...register('deliveryMethod')}
                               className="accent-neutral-900 w-4 h-4"
+                              defaultChecked
                             />
                             <div>
-                              <p className="text-xs text-neutral-900 font-medium">Standard Delivery (2–4 Days)</p>
+                              <p className="text-xs text-neutral-900 font-semibold">Delivery within 24 hours</p>
                               <p className="text-[11px] text-neutral-500">
                                 {standardQuote.freeReason === 'city'
                                   ? `Free delivery in ${cityLabel}`
@@ -1083,27 +1081,6 @@ export default function CheckoutPage() {
                               </>
                             )}
                           </span>
-                        </label>
-
-                        <label
-                          className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-all ${formValues.deliveryMethod === 'express'
-                            ? 'border-neutral-900 bg-neutral-50/70 font-semibold'
-                            : 'border-neutral-200 hover:border-neutral-300'
-                            }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <input
-                              type="radio"
-                              value="express"
-                              {...register('deliveryMethod')}
-                              className="accent-neutral-900 w-4 h-4"
-                            />
-                            <div>
-                              <p className="text-xs text-neutral-900">Next-Day Priority Express</p>
-                              <p className="text-[11px] text-neutral-500">Available in major metro hubs</p>
-                            </div>
-                          </div>
-                          <span className="text-xs text-neutral-900">{formatPrice(EXPRESS_DELIVERY_FEE)}</span>
                         </label>
                       </div>
                     </div>
@@ -1268,18 +1245,19 @@ export default function CheckoutPage() {
                       {formValues.paymentMethod === 'bank_transfer' && hasBankDetails && (
                         <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-neutral-200/80">
                           {/* Account details box */}
-                          <div className="p-3.5 rounded-xl bg-white border border-neutral-200 text-xs space-y-2">
+                          <div className="p-4 rounded-xl bg-neutral-50 border-2 border-neutral-300 space-y-3">
                             <div className="flex justify-between items-center">
-                              <span className="text-neutral-500 text-[11px]">Bank:</span>
-                              <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
+                              <span className="text-neutral-600 text-xs font-semibold">Bank:</span>
+                              <span className="font-bold text-sm text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
                             </div>
                             <div className="flex justify-between items-center">
-                              <span className="text-neutral-500 text-[11px]">Account Title:</span>
-                              <span className="font-semibold text-neutral-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                              <span className="text-neutral-600 text-xs font-semibold">Account Title:</span>
+                              <span className="font-bold text-sm text-neutral-900">{STORE_BANK_CONFIG.accountTitle}</span>
                             </div>
-                            <div className="flex justify-between items-center">
-                              <span className="text-neutral-500 text-[11px]">Account Number:</span>
-                              <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
+                            {STORE_BANK_CONFIG.accountNumber && (
+                            <div className="flex justify-between items-center gap-3">
+                              <span className="text-neutral-600 text-xs font-semibold shrink-0">Account Number:</span>
+                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
                                 <span>{STORE_BANK_CONFIG.accountNumber}</span>
                                 <button
                                   type="button"
@@ -1287,41 +1265,51 @@ export default function CheckoutPage() {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'acc_num');
                                   }}
-                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
-                                  title="Copy"
+                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                                    copiedField === 'acc_num'
+                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
+                                  }`}
                                 >
                                   {copiedField === 'acc_num' ? (
-                                    <Check size={13} className="text-emerald-600" />
+                                    <><Check size={12} />Copied!</>
                                   ) : (
-                                    <Copy size={13} />
+                                    <><Copy size={12} />Copy</>
                                   )}
                                 </button>
                               </div>
                             </div>
-                            <div className="flex justify-between items-center">
-                              <span className="text-neutral-500 text-[11px]">IBAN:</span>
-                              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-neutral-900">
-                                <span>{STORE_BANK_CONFIG.iban}</span>
+                            )}
+                            {STORE_BANK_CONFIG.iban && (
+                            <div className="flex justify-between items-center gap-3">
+                              <span className="text-neutral-600 text-xs font-semibold shrink-0">IBAN:</span>
+                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
+                                <span className="break-all">{STORE_BANK_CONFIG.iban}</span>
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.iban, 'iban');
                                   }}
-                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
-                                  title="Copy"
+                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                                    copiedField === 'iban'
+                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
+                                  }`}
                                 >
                                   {copiedField === 'iban' ? (
-                                    <Check size={13} className="text-emerald-600" />
+                                    <><Check size={12} />Copied!</>
                                   ) : (
-                                    <Copy size={13} />
+                                    <><Copy size={12} />Copy</>
                                   )}
                                 </button>
                               </div>
                             </div>
-                            <div className="flex justify-between items-center">
-                              <span className="text-neutral-500 text-[11px]">Raast ID:</span>
-                              <div className="flex items-center gap-1.5 font-mono font-semibold text-neutral-900">
+                            )}
+                            {STORE_BANK_CONFIG.raastId && (
+                            <div className="flex justify-between items-center gap-3">
+                              <span className="text-neutral-600 text-xs font-semibold shrink-0">Raast ID:</span>
+                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
                                 <span>{STORE_BANK_CONFIG.raastId}</span>
                                 <button
                                   type="button"
@@ -1329,17 +1317,21 @@ export default function CheckoutPage() {
                                     e.preventDefault();
                                     copyToClipboard(STORE_BANK_CONFIG.raastId, 'raast');
                                   }}
-                                  className="p-1 hover:bg-neutral-100 rounded text-neutral-500 transition-colors"
-                                  title="Copy"
+                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                                    copiedField === 'raast'
+                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
+                                  }`}
                                 >
                                   {copiedField === 'raast' ? (
-                                    <Check size={13} className="text-emerald-600" />
+                                    <><Check size={12} />Copied!</>
                                   ) : (
-                                    <Copy size={13} />
+                                    <><Copy size={12} />Copy</>
                                   )}
                                 </button>
                               </div>
                             </div>
+                            )}
                           </div>
 
                           {/* 20-Minute Temporary Stock Hold Banner */}

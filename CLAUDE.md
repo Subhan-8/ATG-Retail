@@ -52,6 +52,9 @@ The handler modules were cut out of the old monolithic `main.js`. Each one must 
 - **Hydration:** UI rendered from the persisted bag or wishlist (counts, hearts, cart and checkout pages) must wait for `useHydrated()`, or React hydration fails.
 - **Bottom bars:** `MobileBottomNav` hides on `/product`, `/cart` and `/checkout`, which have their own bottom action bars.
 - **Category filter:** derived from the desktop category in `lib/product-style.ts`. `H/S` means Summer, `WTR` means Winter and `F/S` means Full sleeves. Only categories present in stock are offered.
+- **WhatsApp sales agent catalog:** the agent (separate repo `D:\projects\MCP\Whatsapp AI`) reads `agent_catalog`, a flat table maintained by Postgres triggers on `products` and `product_variants` (`supabase/migrations/agent_catalog.sql`).
+  - Each row is one live product with only its photo'd variants, plus name, link and photos built like the website does. Realtime is enabled on it.
+  - If you change how the website names, links or filters products, mirror it in `refresh_agent_catalog()`.
 - **Only variants with their own photo are sold online**, and only live products are shown.
   - Desktop: `syncSingleProduct` pushes only those variants, and marks a live product with none `is_live: false` in its `image_url` JSON. "Sync all" runs `syncSingleProduct` for live products. It used to re-send every product without photos, which wiped them on the website.
   - Website: `mapSupabaseToProduct` drops variants without an own image, and `getLiveProducts`/`getLiveProductBySlug` require `isLive`.
