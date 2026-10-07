@@ -230,6 +230,20 @@ function App() {
     return () => window.removeEventListener('web-orders-pending', onPending);
   }, []);
 
+  // Website connection + updates waiting to be sent (sidebar pill; see runCloudCatchUp)
+  const [cloudStatus, setCloudStatus] = useState(null);
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    const { ipcRenderer } = window.require('electron');
+    let alive = true;
+    const load = () => ipcRenderer.invoke('get-cloud-status')
+      .then((st) => { if (alive) setCloudStatus(st && typeof st === 'object' && 'pending' in st ? st : null); })
+      .catch(() => { if (alive) setCloudStatus(null); });
+    load();
+    const timer = setInterval(load, 20000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [isAuthenticated]);
+
   // Helper to check permissions
   const hasPermission = (perm) => {
     if (!currentUser) return false;
@@ -744,6 +758,28 @@ function App() {
         </nav>
 
         <div className="sidebar-footer">
+          {cloudStatus && (() => {
+            const waiting = cloudStatus.pending || 0;
+            const lastOnline = cloudStatus.lastOnlineAt ? new Date(cloudStatus.lastOnlineAt).toLocaleString() : 'not yet';
+            let tone = 'ok';
+            let label = 'Website connected';
+            if (cloudStatus.online === null) { tone = 'idle'; label = 'Website: checking…'; }
+            else if (!cloudStatus.online) { tone = 'off'; label = waiting ? `Offline · ${waiting} waiting` : 'Website offline'; }
+            else if (cloudStatus.failing) { tone = 'warn'; label = `${cloudStatus.failing} update(s) failing`; }
+            else if (waiting) { tone = 'warn'; label = `Sending ${waiting} update(s)…`; }
+            const title = [
+              cloudStatus.online === false ? 'No connection to the website. Sales keep working; the website is updated automatically when the internet is back.' : '',
+              waiting ? `${waiting} website update(s) waiting to be sent.` : 'Everything is sent to the website.',
+              cloudStatus.failing ? `${cloudStatus.failing} kept failing for over a day: check Cloud Settings.` : '',
+              `Last connected: ${lastOnline}`,
+              cloudStatus.lastError ? `Last error: ${cloudStatus.lastError}` : '',
+            ].filter(Boolean).join('\n');
+            return (
+              <div className={`cloud-pill cloud-pill-${tone}`} title={title}>
+                <span className="cloud-pill-dot" />{label}
+              </div>
+            );
+          })()}
 
           <button onClick={handleLogout} className="btn-logout">
             🚪 Logout

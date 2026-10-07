@@ -39,13 +39,17 @@ CREATE TABLE IF NOT EXISTS public.agent_catalog (
   tags        JSONB NOT NULL DEFAULT '[]'::jsonb,  -- e.g. ["Boys","BOY H/S"]
   price       NUMERIC,                          -- lowest in-stock variant price (PKR)
   currency    TEXT NOT NULL DEFAULT 'PKR',
-  images      JSONB NOT NULL DEFAULT '[]'::jsonb,  -- photo URLs, main first
+  images      JSONB NOT NULL DEFAULT '[]'::jsonb,  -- photo URLs: main, extra photos, then in-stock variant photos
+  videos      JSONB NOT NULL DEFAULT '[]'::jsonb,  -- product video URLs (desktop "More photos & videos")
   variants    JSONB NOT NULL DEFAULT '[]'::jsonb,  -- [{name,size,options:{Design},price,sku,stock,available,image}]
   stock       INTEGER NOT NULL DEFAULT 0,
   available   BOOLEAN NOT NULL DEFAULT FALSE,   -- any variant in stock
   url         TEXT,                             -- product page on the website
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Added after the first version of this file: re-running it adds the column
+ALTER TABLE public.agent_catalog ADD COLUMN IF NOT EXISTS videos JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 -- 3. Rebuild one product's row (or remove it when it isn't for sale online)
 CREATE OR REPLACE FUNCTION public.refresh_agent_catalog(p_product_id BIGINT) RETURNS void
@@ -63,6 +67,8 @@ DECLARE
   gender       text;
   v_list       jsonb;
   imgs         jsonb;
+  vids         jsonb;
+  gal          jsonb;
   min_price    numeric;
   any_price    numeric;
   total_stock  integer;
@@ -76,6 +82,8 @@ BEGIN
   meta := atg_try_jsonb(p.image_url);
   live := COALESCE(lower(meta->>'is_live') = 'true', false);
   vmap := CASE WHEN jsonb_typeof(meta->'variants') = 'object' THEN meta->'variants' ELSE '{}'::jsonb END;
+  -- Extra photos / videos: [{"type":"image"|"video","url":...}]
+  gal  := CASE WHEN jsonb_typeof(meta->'gallery') = 'array' THEN meta->'gallery' ELSE '[]'::jsonb END;
 
   -- Variants the website sells: only those with their own photo (vmap keyed by label, else size)
   SELECT
@@ -123,13 +131,21 @@ BEGIN
     FROM (
       SELECT main_img AS u, 0::bigint AS ord
       UNION ALL
-      SELECT x.value->>'image', x.ordinality
+      SELECT g.value->>'url', g.ordinality
+      FROM jsonb_array_elements(gal) WITH ORDINALITY AS g(value, ordinality)
+      WHERE COALESCE(g.value->>'type', 'image') <> 'video' AND g.value->>'url' ~* '^https?://'
+      UNION ALL
+      SELECT x.value->>'image', 1000 + x.ordinality
       FROM jsonb_array_elements(v_list) WITH ORDINALITY AS x(value, ordinality)
       WHERE (x.value->>'available')::boolean
     ) s
     WHERE u IS NOT NULL AND u <> '' AND u !~* '(banner|unsplash)'
     ORDER BY u, ord
   ) d;
+
+  SELECT COALESCE(jsonb_agg(g.value->>'url' ORDER BY g.ordinality), '[]'::jsonb) INTO vids
+  FROM jsonb_array_elements(gal) WITH ORDINALITY AS g(value, ordinality)
+  WHERE g.value->>'type' = 'video' AND g.value->>'url' ~* '^https?://';
 
   -- Name: as the website builds it (custom item name, else description / item no.)
   pname := NULLIF(btrim(meta->>'name'), '');
@@ -153,7 +169,7 @@ BEGIN
     ELSE 'Boys'
   END;
 
-  INSERT INTO agent_catalog AS c (id, sku, name, description, category, tags, price, currency, images, variants, stock, available, url, updated_at)
+  INSERT INTO agent_catalog AS c (id, sku, name, description, category, tags, price, currency, images, videos, variants, stock, available, url, updated_at)
   VALUES (
     p.id,
     NULLIF(btrim(p.item_no), ''),
@@ -165,6 +181,7 @@ BEGIN
     COALESCE(min_price, any_price),
     'PKR',
     imgs,
+    vids,
     v_list,
     COALESCE(total_stock, 0),
     COALESCE(total_stock, 0) > 0,
@@ -173,13 +190,13 @@ BEGIN
   )
   ON CONFLICT (id) DO UPDATE SET
     sku = EXCLUDED.sku, name = EXCLUDED.name, description = EXCLUDED.description, category = EXCLUDED.category,
-    tags = EXCLUDED.tags, price = EXCLUDED.price, currency = EXCLUDED.currency, images = EXCLUDED.images,
+    tags = EXCLUDED.tags, price = EXCLUDED.price, currency = EXCLUDED.currency, images = EXCLUDED.images, videos = EXCLUDED.videos,
     variants = EXCLUDED.variants, stock = EXCLUDED.stock, available = EXCLUDED.available, url = EXCLUDED.url,
     updated_at = NOW()
   -- No-op writes (e.g. a bulk re-sync of unchanged products) don't wake the agent up
-  WHERE (c.sku, c.name, c.category, c.tags, c.price, c.images, c.variants, c.stock, c.available, c.url)
+  WHERE (c.sku, c.name, c.category, c.tags, c.price, c.images, c.videos, c.variants, c.stock, c.available, c.url)
         IS DISTINCT FROM
-        (EXCLUDED.sku, EXCLUDED.name, EXCLUDED.category, EXCLUDED.tags, EXCLUDED.price, EXCLUDED.images, EXCLUDED.variants, EXCLUDED.stock, EXCLUDED.available, EXCLUDED.url);
+        (EXCLUDED.sku, EXCLUDED.name, EXCLUDED.category, EXCLUDED.tags, EXCLUDED.price, EXCLUDED.images, EXCLUDED.videos, EXCLUDED.variants, EXCLUDED.stock, EXCLUDED.available, EXCLUDED.url);
 END $$;
 
 -- Only the database itself (triggers) and the service role call it

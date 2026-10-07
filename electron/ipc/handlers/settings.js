@@ -828,8 +828,10 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
   }
 
-  async function sendOrderConfirmation(order) {
+  // `only`: resend just these channels (the catch-up queue retries the ones that failed)
+  async function sendOrderConfirmation(order, { only = null } = {}) {
     const status = { email: 'skipped', whatsapp: 'skipped' };
+    const wanted = (ch) => !only || only.includes(ch);
     if (!order || !order.orderCode) return status;
 
     const shopName = (store.get('receiptSettings') || {}).businessName || 'Al-Touheed Garments';
@@ -846,7 +848,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
     // Email
     const email = store.get('emailSettings') || {};
-    if (!order.customerEmail) {
+    if (!wanted('email')) {
+      status.email = 'skipped';
+    } else if (!order.customerEmail) {
       status.email = 'no customer email';
     } else if (!email.smtpHost || !email.smtpUser || !email.smtpPass) {
       status.email = 'SMTP not configured';
@@ -886,7 +890,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
     // WhatsApp
     const wa = store.get('whatsappSettings') || {};
-    if (!order.customerPhone) {
+    if (!wanted('whatsapp')) {
+      status.whatsapp = 'skipped';
+    } else if (!order.customerPhone) {
       status.whatsapp = 'no customer phone';
     } else if (wa.mode === 'web') {
       try {

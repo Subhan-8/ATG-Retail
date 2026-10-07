@@ -60,6 +60,8 @@ export function mapSupabaseToProduct(
   let customItemName: string | null = null;
   let mainImageUrl: string | null = null;
   let variantImages: Record<string, string> = {};
+  // Extra photos / videos added in the desktop app (New Item → "More photos & videos")
+  let gallery: { type?: string; url?: string }[] = [];
   let isLive = false; // Items are NOT live by default unless explicitly published
 
   if (raw.image_url) {
@@ -71,6 +73,7 @@ export function mapSupabaseToProduct(
           customItemName = parsed.name || null;
           mainImageUrl = parsed.main || null;
           variantImages = parsed.variants || {};
+          gallery = Array.isArray(parsed.gallery) ? parsed.gallery : [];
           if (parsed.is_live !== undefined) {
             isLive = Boolean(parsed.is_live);
           }
@@ -91,10 +94,19 @@ export function mapSupabaseToProduct(
     mainImageUrl = variantImages['A'] || Object.values(variantImages)[0];
   }
 
+  const isPhotoUrl = (u: unknown): u is string =>
+    typeof u === 'string' && /^https?:\/\//.test(u) && !u.includes('banner') && !u.includes('unsplash');
   const collectedImages: string[] = [];
   if (mainImageUrl && !mainImageUrl.includes('banner') && !mainImageUrl.includes('unsplash')) {
     collectedImages.push(mainImageUrl);
   }
+  // Gallery photos follow the main photo; videos are shown after all photos
+  gallery.forEach((g) => {
+    if (g.type !== 'video' && isPhotoUrl(g.url) && !collectedImages.includes(g.url)) collectedImages.push(g.url);
+  });
+  const videos = gallery
+    .filter((g) => g.type === 'video' && typeof g.url === 'string' && /^https?:\/\//.test(g.url))
+    .map((g) => g.url as string);
   Object.values(variantImages).forEach((vUrl) => {
     if (vUrl && !vUrl.includes('banner') && !vUrl.includes('unsplash') && !collectedImages.includes(vUrl)) {
       collectedImages.push(vUrl);
@@ -183,6 +195,7 @@ export function mapSupabaseToProduct(
     isNew: isRecent,
     isFeatured: false,
     images,
+    videos,
     colors: [],
     sizes,
     variants: mappedVariants,

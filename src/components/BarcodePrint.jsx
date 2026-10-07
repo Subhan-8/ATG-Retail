@@ -12,6 +12,8 @@ function BarcodePrint({ isActive }) {
   
   // Unified items list for printing
   const [items, setItems] = useState([]);
+  const [selectedIndices, setSelectedIndices] = useState(new Set());
+  const [lastClickedIdx, setLastClickedIdx] = useState(null);
   const [draftCode, setDraftCode] = useState('');
   const [message, setMessage] = useState('');
   const [showPrintPreview, setShowPrintPreview] = useState(false);
@@ -19,6 +21,19 @@ function BarcodePrint({ isActive }) {
   const [focusedIndex, setFocusedIndex] = useState(null);
 
   const inputRef = useRef(null);
+  const isDraggingRef = useRef(false);
+  const dragStartIdxRef = useRef(null);
+  const dragInitialSelectedRef = useRef(new Set());
+
+  // Global mouse up to reliably stop drag selection anywhere on the screen
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      isDraggingRef.current = false;
+      dragStartIdxRef.current = null;
+    };
+    window.addEventListener('mouseup', handleGlobalMouseUp);
+    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+  }, []);
 
   useEffect(() => {
     if (isActive && mode === 'purchase') {
@@ -55,10 +70,14 @@ function BarcodePrint({ isActive }) {
     setIsLoading(true);
     try {
       const purchaseItems = await ipcRenderer.invoke('get-purchase-barcode-data', purchase.id);
-      setItems(purchaseItems.map(item => ({
+      const mapped = purchaseItems.map(item => ({
         ...item,
         quantity: item.quantity || 1
-      })));
+      }));
+      setItems(mapped);
+      // Select all items by default on purchase load
+      setSelectedIndices(new Set(mapped.map((_, idx) => idx)));
+      setLastClickedIdx(null);
     } catch (err) {
       console.error('Failed to load purchase items:', err);
     } finally {
@@ -91,7 +110,9 @@ function BarcodePrint({ isActive }) {
         const newItems = [...items];
         newItems[existingIdx].quantity += 1;
         setItems(newItems);
+        setSelectedIndices(prev => new Set([...prev, existingIdx]));
       } else {
+        const newIdx = items.length;
         setItems(prev => [
           ...prev,
           {
@@ -103,6 +124,7 @@ function BarcodePrint({ isActive }) {
             quantity: 1
           }
         ]);
+        setSelectedIndices(prev => new Set([...prev, newIdx]));
       }
 
       setDraftCode('');
@@ -116,6 +138,14 @@ function BarcodePrint({ isActive }) {
 
   const removeItem = (idx) => {
     setItems(prev => prev.filter((_, i) => i !== idx));
+    setSelectedIndices(prev => {
+      const next = new Set();
+      prev.forEach(i => {
+        if (i < idx) next.add(i);
+        else if (i > idx) next.add(i - 1);
+      });
+      return next;
+    });
   };
 
   const updateItemQty = (idx, val) => {
@@ -127,19 +157,122 @@ function BarcodePrint({ isActive }) {
     });
   };
 
-  const handlePrint = () => {
-    if (items.length === 0) return;
-    setShowPrintPreview(true);
-  };
-
   const resetList = () => {
     setItems([]);
+    setSelectedIndices(new Set());
+    setLastClickedIdx(null);
     setDraftCode('');
     setMessage('');
     setSelectedPurchase(null);
   };
 
-  const totalLabels = useMemo(() => items.reduce((acc, it) => acc + (parseInt(it.quantity) || 0), 0), [items]);
+  // Drag-and-click selection logic
+  const handleRowMouseDown = (e, idx) => {
+    if (e.button !== 0) return; // Left click only
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+
+    e.preventDefault(); // Stop text dragging / native browser select
+    isDraggingRef.current = true;
+    dragStartIdxRef.current = idx;
+
+    if (e.shiftKey && lastClickedIdx !== null) {
+      // Shift-click range select
+      const min = Math.min(lastClickedIdx, idx);
+      const max = Math.max(lastClickedIdx, idx);
+      const next = new Set(e.ctrlKey || e.metaKey ? selectedIndices : []);
+      for (let i = min; i <= max; i++) next.add(i);
+      setSelectedIndices(next);
+      isDraggingRef.current = false;
+      return;
+    }
+
+    setLastClickedIdx(idx);
+
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl/Cmd + click: toggle row while preserving rest
+      dragInitialSelectedRef.current = new Set(selectedIndices);
+      setSelectedIndices(prev => {
+        const next = new Set(prev);
+        if (next.has(idx)) next.delete(idx);
+        else next.add(idx);
+        return next;
+      });
+    } else {
+      // Normal click: start fresh selection at this row
+      dragInitialSelectedRef.current = new Set();
+      setSelectedIndices(new Set([idx]));
+    }
+  };
+
+  const handleRowMouseEnter = (idx) => {
+    if (!isDraggingRef.current || dragStartIdxRef.current === null) return;
+    const start = dragStartIdxRef.current;
+    const min = Math.min(start, idx);
+    const max = Math.max(start, idx);
+
+    const next = new Set(dragInitialSelectedRef.current);
+    for (let i = min; i <= max; i++) {
+      next.add(i);
+    }
+    setSelectedIndices(next);
+  };
+
+  const toggleRowCheckbox = (e, idx) => {
+    e.stopPropagation();
+    setSelectedIndices(prev => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+    setLastClickedIdx(idx);
+  };
+
+  const selectAll = () => {
+    setSelectedIndices(new Set(items.map((_, i) => i)));
+  };
+
+  const deselectAll = () => {
+    setSelectedIndices(new Set());
+  };
+
+  const invertSelection = () => {
+    setSelectedIndices(prev => {
+      const next = new Set();
+      items.forEach((_, i) => {
+        if (!prev.has(i)) next.add(i);
+      });
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (items.length === 0) return;
+    if (selectedIndices.size === items.length) {
+      deselectAll();
+    } else {
+      selectAll();
+    }
+  };
+
+  // Only the items selected by the user are sent for barcode preview and printing
+  const itemsToPrint = useMemo(() => {
+    if (items.length === 0) return [];
+    return items.filter((_, idx) => selectedIndices.has(idx));
+  }, [items, selectedIndices]);
+
+  const selectedLabelsCount = useMemo(() => {
+    return itemsToPrint.reduce((acc, it) => acc + (parseInt(it.quantity) || 0), 0);
+  }, [itemsToPrint]);
+
+  const totalLabels = useMemo(() => {
+    return items.reduce((acc, it) => acc + (parseInt(it.quantity) || 0), 0);
+  }, [items]);
+
+  const handlePrint = () => {
+    if (itemsToPrint.length === 0) return;
+    setShowPrintPreview(true);
+  };
 
   useEffect(() => {
     // Auto-scroll the table wrap exactly like NewSale
@@ -206,13 +339,15 @@ function BarcodePrint({ isActive }) {
   return (
     <div className="sale-page">
       {showPrintPreview ? (
-        <BarcodeSheet items={items} onClose={() => setShowPrintPreview(false)} />
+        <BarcodeSheet items={itemsToPrint} onClose={() => setShowPrintPreview(false)} />
       ) : (
         <>
           {/* EXACT CLONE OF NewSale topbar */}
           <div className="sale-topbar">
             <div className="topbar-left">
-              <span className="topbar-title blue">Manual Barcode Printing</span>
+              <span className="topbar-title blue">
+                {mode === 'purchase' ? 'Purchase Barcode Printing' : 'Manual Barcode Printing'}
+              </span>
               <div className="mode-tabs-container">
                 <button 
                   className={`topbar-btn ${mode === 'manual' ? 'topbar-btn-primary' : 'topbar-btn-secondary'}`}
@@ -235,9 +370,17 @@ function BarcodePrint({ isActive }) {
               <button 
                 className="topbar-btn topbar-btn-primary" 
                 onClick={handlePrint}
-                disabled={items.length === 0}
+                disabled={itemsToPrint.length === 0}
+                style={{
+                  background: itemsToPrint.length === 0 ? '#9ca3af' : undefined,
+                  cursor: itemsToPrint.length === 0 ? 'not-allowed' : 'pointer'
+                }}
+                title={itemsToPrint.length === 0 ? "Select barcodes to print" : `Print ${selectedLabelsCount} labels`}
               >
-                🖨️ Print {totalLabels} Labels
+                {itemsToPrint.length === 0 
+                  ? 'Select Barcodes to Print'
+                  : `🖨️ Print ${selectedLabelsCount} Labels ${items.length > 0 && selectedIndices.size < items.length ? `(${selectedIndices.size}/${items.length})` : ''}`
+                }
               </button>
             </div>
           </div>
@@ -287,11 +430,44 @@ function BarcodePrint({ isActive }) {
                   </div>
                 </div>
                 
-                <div className="sale-table-wrap" style={{ flex: 1 }}>
+                <div className="sale-table-wrap" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                   {items.length > 0 && (
+                     <div className="barcode-select-toolbar">
+                       <div className="barcode-select-actions">
+                         <button type="button" className="barcode-tool-btn" onClick={selectAll} disabled={items.length === 0}>
+                           ✓ Select All
+                         </button>
+                         <button type="button" className="barcode-tool-btn" onClick={deselectAll} disabled={selectedIndices.size === 0}>
+                           ✕ Deselect All
+                         </button>
+                         <button type="button" className="barcode-tool-btn" onClick={invertSelection} disabled={items.length === 0}>
+                           ⇄ Invert
+                         </button>
+                         <span className="barcode-select-badge">
+                           {selectedIndices.size} of {items.length} Selected ({selectedLabelsCount} Labels)
+                         </span>
+                       </div>
+                       <span className="barcode-select-hint">
+                         🖱️ Left-click & drag over rows to select portion • Ctrl/Shift+Click to fine-tune
+                       </span>
+                     </div>
+                   )}
                    <table className="sale-table">
                      <thead>
                        <tr>
-                         <th>#</th>
+                         <th width="36" className="center">
+                           <input 
+                             type="checkbox"
+                             className="barcode-checkbox"
+                             checked={items.length > 0 && selectedIndices.size === items.length}
+                             ref={el => {
+                               if (el) el.indeterminate = selectedIndices.size > 0 && selectedIndices.size < items.length;
+                             }}
+                             onChange={toggleSelectAll}
+                             title={selectedIndices.size === items.length ? "Deselect All" : "Select All"}
+                           />
+                         </th>
+                         <th width="40" className="center">#</th>
                          <th className="center">Item Code</th>
                          <th>Description</th>
                          <th className="center">Qty to Print</th>
@@ -299,29 +475,44 @@ function BarcodePrint({ isActive }) {
                        </tr>
                      </thead>
                      <tbody>
-                       {items.map((item, idx) => (
-                         <tr key={idx}>
-                           <td className="center" style={{ color: '#000', fontWeight: 'bold' }}>{idx + 1}</td>
-                           <td className="center">
-                              <span className="code-field">{item.item_code}</span>
-                           </td>
-                           <td><span className="desc-main" style={{ fontWeight: '700' }}>{item.item_name}</span></td>
-                           <td className="center">
-                             <input 
-                               type="number" 
-                               className="qty-field center"
-                               style={{ width: '8ch', minWidth: '8ch', fontSize: '1.2rem', fontWeight: 'bold', background: '#f3f6f9', color: '#6b7280', border: 'none' }}
-                               value={item.quantity}
-                               readOnly
-                               tabIndex="-1"
-                               min="0"
-                             />
-                           </td>
-                           <td className="right">
-                              <span className="rate-field">{item.sale_rate}</span>
-                           </td>
-                         </tr>
-                       ))}
+                       {items.map((item, idx) => {
+                         const isSelected = selectedIndices.has(idx);
+                         return (
+                           <tr 
+                             key={idx}
+                             className={`barcode-row-selectable ${isSelected ? 'barcode-row-selected' : ''}`}
+                             onMouseDown={(e) => handleRowMouseDown(e, idx)}
+                             onMouseEnter={() => handleRowMouseEnter(idx)}
+                           >
+                             <td className="center" onClick={(e) => e.stopPropagation()}>
+                               <input 
+                                 type="checkbox"
+                                 className="barcode-checkbox"
+                                 checked={isSelected}
+                                 onChange={(e) => toggleRowCheckbox(e, idx)}
+                               />
+                             </td>
+                             <td className="center" style={{ color: '#000', fontWeight: 'bold' }}>{idx + 1}</td>
+                             <td className="center">
+                                <span className="code-field">{item.item_code}</span>
+                             </td>
+                             <td><span className="desc-main" style={{ fontWeight: '700' }}>{item.item_name}</span></td>
+                             <td className="center" onClick={(e) => e.stopPropagation()}>
+                               <input 
+                                 type="number" 
+                                 className="qty-field center"
+                                 style={{ width: '8ch', minWidth: '8ch', fontSize: '1.2rem', fontWeight: 'bold' }}
+                                 value={item.quantity}
+                                 onChange={(e) => updateItemQty(idx, e.target.value)}
+                                 min="1"
+                               />
+                             </td>
+                             <td className="right">
+                                <span className="rate-field">{item.sale_rate}</span>
+                             </td>
+                           </tr>
+                         );
+                       })}
                      </tbody>
                    </table>
                    {items.length === 0 && (
@@ -330,11 +521,44 @@ function BarcodePrint({ isActive }) {
                 </div>
               </div>
             ) : (
-              <div className="sale-table-wrap" style={{ flex: 1 }}>
+              <div className="sale-table-wrap" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {items.length > 0 && (
+                  <div className="barcode-select-toolbar">
+                    <div className="barcode-select-actions">
+                      <button type="button" className="barcode-tool-btn" onClick={selectAll} disabled={items.length === 0}>
+                        ✓ Select All
+                      </button>
+                      <button type="button" className="barcode-tool-btn" onClick={deselectAll} disabled={selectedIndices.size === 0}>
+                        ✕ Deselect All
+                      </button>
+                      <button type="button" className="barcode-tool-btn" onClick={invertSelection} disabled={items.length === 0}>
+                        ⇄ Invert
+                      </button>
+                      <span className="barcode-select-badge">
+                        {selectedIndices.size} of {items.length} Selected ({selectedLabelsCount} Labels)
+                      </span>
+                    </div>
+                    <span className="barcode-select-hint">
+                      🖱️ Left-click & drag over rows to select portion • Ctrl/Shift+Click to fine-tune
+                    </span>
+                  </div>
+                )}
                 <table className="sale-table">
                   <thead>
                     <tr>
-                      <th width="60">#</th>
+                      <th width="36" className="center">
+                        <input 
+                          type="checkbox"
+                          className="barcode-checkbox"
+                          checked={items.length > 0 && selectedIndices.size === items.length}
+                          ref={el => {
+                            if (el) el.indeterminate = selectedIndices.size > 0 && selectedIndices.size < items.length;
+                          }}
+                          onChange={toggleSelectAll}
+                          title={selectedIndices.size === items.length ? "Deselect All" : "Select All"}
+                        />
+                      </th>
+                      <th width="40" className="center">#</th>
                       <th width="180" className="center">Item Code</th>
                       <th>Description</th>
                       <th width="150" className="center">Qty to Print</th>
@@ -343,37 +567,53 @@ function BarcodePrint({ isActive }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((item, idx) => (
-                      <tr key={idx} className={focusedIndex === idx ? 'row-active' : ''}>
-                        <td className="center" style={{ color: '#000', fontWeight: 'bold' }}>{idx + 1}</td>
-                        <td className="center">
-                           <span className="code-field">{item.item_code}</span>
-                        </td>
-                        <td><span className="desc-main" style={{ fontWeight: '700' }}>{item.item_description || item.item_name}</span></td>
-                        <td className="center">
-                          <input 
-                            type="number" 
-                            className="qty-field center"
-                            style={{ width: '8ch', minWidth: '8ch', fontSize: '1.2rem', fontWeight: 'bold' }}
-                            value={item.quantity}
-                            onChange={(e) => updateItemQty(idx, e.target.value)}
-                            onKeyDown={(e) => handleQtyKeyDown(e, idx)}
-                            onFocus={(e) => { e.target.select(); setFocusedIndex(idx); }}
-                            onBlur={() => setFocusedIndex(null)}
-                            min="1"
-                          />
-                        </td>
-                        <td className="right">
-                           <span className="rate-field">{item.sale_rate}</span>
-                        </td>
-                        <td className="center">
-                          <button className="btn-icon" onClick={() => removeItem(idx)} tabIndex="-1">✖</button>
-                        </td>
-                      </tr>
-                    ))}
+                    {items.map((item, idx) => {
+                      const isSelected = selectedIndices.has(idx);
+                      return (
+                        <tr 
+                          key={idx} 
+                          className={`barcode-row-selectable ${isSelected ? 'barcode-row-selected' : ''} ${focusedIndex === idx ? 'row-active' : ''}`}
+                          onMouseDown={(e) => handleRowMouseDown(e, idx)}
+                          onMouseEnter={() => handleRowMouseEnter(idx)}
+                        >
+                          <td className="center" onClick={(e) => e.stopPropagation()}>
+                            <input 
+                              type="checkbox"
+                              className="barcode-checkbox"
+                              checked={isSelected}
+                              onChange={(e) => toggleRowCheckbox(e, idx)}
+                            />
+                          </td>
+                          <td className="center" style={{ color: '#000', fontWeight: 'bold' }}>{idx + 1}</td>
+                          <td className="center">
+                             <span className="code-field">{item.item_code}</span>
+                          </td>
+                          <td><span className="desc-main" style={{ fontWeight: '700' }}>{item.item_description || item.item_name}</span></td>
+                          <td className="center" onClick={(e) => e.stopPropagation()}>
+                            <input 
+                              type="number" 
+                              className="qty-field center"
+                              style={{ width: '8ch', minWidth: '8ch', fontSize: '1.2rem', fontWeight: 'bold' }}
+                              value={item.quantity}
+                              onChange={(e) => updateItemQty(idx, e.target.value)}
+                              onKeyDown={(e) => handleQtyKeyDown(e, idx)}
+                              onFocus={(e) => { e.target.select(); setFocusedIndex(idx); }}
+                              onBlur={() => setFocusedIndex(null)}
+                              min="1"
+                            />
+                          </td>
+                          <td className="right">
+                             <span className="rate-field">{item.sale_rate}</span>
+                          </td>
+                          <td className="center" onClick={(e) => e.stopPropagation()}>
+                            <button className="btn-icon" onClick={() => removeItem(idx)} tabIndex="-1">✖</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {items.length === 0 && (
                       <tr>
-                        <td colSpan="6" className="empty">Scan or type an item code to add to the print list.</td>
+                        <td colSpan="7" className="empty">Scan or type an item code to add to the print list.</td>
                       </tr>
                     )}
                   </tbody>
@@ -418,13 +658,19 @@ function BarcodePrint({ isActive }) {
           <footer className="sale-footer">
             <div className="footer-left-group">
                <div className="footer-stock-box">
-                  <span className="footer-box-label">Items Count</span>
+                  <span className="footer-box-label">{mode === 'purchase' ? 'Purchase Items' : 'Items Count'}</span>
                   <strong>{items.length} Unique Items</strong>
                </div>
+               {items.length > 0 && (
+                 <div className="footer-stock-box" style={{ background: '#dbeafe', borderColor: '#3b82f6' }}>
+                    <span className="footer-box-label" style={{ color: '#1e40af' }}>Selected for Print</span>
+                    <strong style={{ color: '#1e3a8a' }}>{itemsToPrint.length} Items ({selectedLabelsCount} Labels)</strong>
+                 </div>
+               )}
             </div>
             <div className="footer-grand" style={{ marginLeft: 'auto' }}>
-               <span>TOTAL LABELS</span>
-               <strong>{totalLabels}</strong>
+               <span>TOTAL LABELS TO PRINT</span>
+               <strong>{selectedLabelsCount}</strong>
             </div>
           </footer>
         </>

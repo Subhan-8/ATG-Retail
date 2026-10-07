@@ -4,7 +4,7 @@ import './NewItemForm.css';
 const { ipcRenderer } = window.require('electron');
 
 function NewItemForm({ editItemData, onClearEdit, isActive }) {
-  const PACKING_OPTIONS = [4, 6, 8];
+  const PACKING_OPTIONS = [1, 3, 4, 6, 8];
   const SIZE_CONFIG = {
     'Boy': {
       'Zero': ['Zero'],
@@ -86,6 +86,11 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const [isLive, setIsLive] = useState(false); // Make live on website
   const [isTogglingLive, setIsTogglingLive] = useState(false);
   const [variantPhotos, setVariantPhotos] = useState({}); // { [letter]: { file, preview, path } }
+  // Extra photos & videos shown after the main photo on the website (product_media table).
+  // Items: { key, id? (saved), kind: 'image'|'video', preview, file? (new), name?, onWebsite? }
+  const [gallery, setGallery] = useState([]);
+  const galleryInputRef = React.useRef(null);
+  const networkModeRef = React.useRef('server');
   const fileInputRef = React.useRef(null);
   const variantFileInputRef = React.useRef(null);
   const activeVariantLetterRef = React.useRef(null);
@@ -106,6 +111,33 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       if (packingQuantity !== 6) setPackingQuantity(6);
       if (sizeRange !== 'S-M-L') setSizeRange('S-M-L');
       // continue to apply sizes below
+    }
+
+    // Enforce packing 1 rules: must set size to zero
+    if (packingQuantity === 1) {
+      if (!SIZE_CONFIG[category] || !SIZE_CONFIG[category]['Zero']) {
+        setCategory('Boy');
+      }
+      if (sizeRange !== 'Zero') {
+        setSizeRange('Zero');
+        return;
+      }
+    }
+
+    // Enforce packing 3 rules: only ranges with 3 sizes
+    if (packingQuantity === 3) {
+      const allowed3 = Object.keys(SIZE_CONFIG[category] || {}).filter(r => SIZE_CONFIG[category][r].length === 3);
+      if (allowed3.length === 0) {
+        setCategory('Boy');
+        setSizeRange('S-M-L');
+        return;
+      } else if (!allowed3.includes(sizeRange)) {
+        setSizeRange(allowed3[0]);
+        return;
+      }
+      if (variantType !== 'ABC') {
+        setVariantType('ABC');
+      }
     }
 
     // If packing changes to 4/8, enforce specific ranges
@@ -182,9 +214,19 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
       setMarginPercentages(defaultMargins);
     } else {
       // Fallback if range doesn't exist in new category
-      const firstRange = Object.keys(SIZE_CONFIG[category])[0];
-      setSizeRange(firstRange);
-      setSizes(SIZE_CONFIG[category][firstRange]);
+      if (packingQuantity === 1) {
+        setSizeRange('Zero');
+        setSizes(SIZE_CONFIG[category]?.['Zero'] || ['Zero']);
+      } else if (packingQuantity === 3) {
+        const allowed3 = Object.keys(SIZE_CONFIG[category] || {}).filter(r => SIZE_CONFIG[category][r].length === 3);
+        const targetRange = allowed3[0] || 'S-M-L';
+        setSizeRange(targetRange);
+        setSizes(SIZE_CONFIG[category]?.[targetRange] || ['S', 'M', 'L']);
+      } else {
+        const firstRange = Object.keys(SIZE_CONFIG[category])[0];
+        setSizeRange(firstRange);
+        setSizes(SIZE_CONFIG[category][firstRange]);
+      }
     }
   }, [category, sizeRange, packingQuantity, profitSheet, isEditing]); // Added profitSheet, isEditing dep
 
@@ -199,7 +241,12 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
 
   // Suggest packing quantity when variant type changes, but don't lock it
   useEffect(() => {
-    if (category === 'SALE' || category === 'New Born') return;
+    if (category === 'SALE' || category === 'New Born' || packingQuantity === 1) return;
+
+    if (packingQuantity === 3) {
+      if (variantType !== 'ABC') setVariantType('ABC');
+      return;
+    }
 
     // Enforce ABC or AB for Kurta
     if (category === 'Kurta') {
@@ -212,7 +259,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
 
     // Always default back to A-F unless it's Kurta/SALE/New Born 
     // This is handled in handleReset and loadDetails, but keep sanity check?
-  }, [variantType, category, sizeRange]);
+  }, [variantType, category, sizeRange, packingQuantity]);
 
   // Load next item number on mount
   useEffect(() => {
@@ -350,11 +397,20 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
             }
           }
         }
+
+        // Extra photos & videos
+        try {
+          const media = await ipcRenderer.invoke('get-product-media', editItemData.id);
+          setGallery((media || []).map((m) => ({ key: `m${m.id}`, id: m.id, kind: m.kind, preview: m.preview, onWebsite: m.onWebsite })));
+        } catch (_) {
+          setGallery([]);
+        }
       };
       loadDetails();
 
     } else {
       setIsEditing(false);
+      setGallery([]);
       // Reset if we switched from edit to new (handled by onClearEdit usually unmounting or re-rendering)
       handleReset();
     }
@@ -556,6 +612,21 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         { size: 'S', id: `S-0`, value: `S+${description || 'DESC'} A`, letter: 'A', itemNoSuffix: 'A' },
         { size: 'M', id: `M-0`, value: `M+${description || 'DESC'} B`, letter: 'B', itemNoSuffix: 'B' },
         { size: 'L', id: `L-0`, value: `L+${description || 'DESC'} C`, letter: 'C', itemNoSuffix: 'C' }
+      ];
+    }
+
+    // Special-case packing 1: exactly 1 variant, size Zero, no suffix letter
+    if (packingQuantity === 1) {
+      const singleSize = sizes[0] || 'Zero';
+      return [
+        {
+          size: singleSize,
+          id: `${singleSize}-0`,
+          value: `${singleSize}+ ${description || 'DESC'} ${itemType} ${sizeRange} ${category}`,
+          letter: '',
+          itemNoSuffix: '',
+          itemCode: itemNo
+        }
       ];
     }
 
@@ -777,6 +848,89 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     });
   };
 
+  // ── Extra photos & videos ──────────────────────────────────────────────
+  const GALLERY_MAX = 20;
+  const GALLERY_TYPES = {
+    'image/jpeg': 'image', 'image/png': 'image', 'image/webp': 'image', 'image/gif': 'image',
+    'video/mp4': 'video', 'video/quicktime': 'video', 'video/webm': 'video',
+  };
+  const GALLERY_LIMIT = { image: 15 * 1024 * 1024, video: 50 * 1024 * 1024 };
+
+  // Client PCs send file contents (their paths mean nothing on the server PC)
+  useEffect(() => {
+    ipcRenderer.invoke('get-network-settings')
+      .then((s) => { if (s && s.networkMode) networkModeRef.current = s.networkMode; })
+      .catch(() => {});
+  }, []);
+
+  const handleGalleryAdd = (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const problems = [];
+    const added = [];
+    for (const file of files) {
+      const kind = GALLERY_TYPES[file.type];
+      if (!kind) { problems.push(`${file.name}: use JPG, PNG, WEBP photos or MP4, MOV, WEBM videos`); continue; }
+      if (file.size > GALLERY_LIMIT[kind]) {
+        problems.push(`${file.name}: ${kind === 'video' ? 'videos must be under 50 MB' : 'photos must be under 15 MB'}`);
+        continue;
+      }
+      added.push({ key: `n${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, kind, file, name: file.name, preview: URL.createObjectURL(file) });
+    }
+    setGallery((prev) => {
+      const room = Math.max(0, GALLERY_MAX - prev.length);
+      if (added.length > room) problems.push(`Only ${GALLERY_MAX} extra photos/videos per item`);
+      added.slice(room).forEach((g) => URL.revokeObjectURL(g.preview));
+      return [...prev, ...added.slice(0, room)];
+    });
+    if (problems.length) setSuccessMsg(`❌ ${problems.join(' · ')}`);
+  };
+
+  const handleGalleryRemove = (key) => {
+    setGallery((prev) => {
+      const gone = prev.find((g) => g.key === key);
+      if (gone && gone.file) URL.revokeObjectURL(gone.preview);
+      return prev.filter((g) => g.key !== key);
+    });
+  };
+
+  const handleGalleryMove = (key, dir) => {
+    setGallery((prev) => {
+      const i = prev.findIndex((g) => g.key === key);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const copy = [...prev];
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+      return copy;
+    });
+  };
+
+  const readAsDataUrl = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+
+  /** Saves the gallery for a product (after the product itself is saved). Returns a note or ''. */
+  const saveGallery = async (productId) => {
+    if (!productId) return '';
+    if (!isEditing && gallery.length === 0) return '';
+    const items = [];
+    for (const g of gallery) {
+      if (g.id) items.push({ id: g.id });
+      else if (g.file) {
+        // Server PC: copy straight from disk (fast for big videos). Client PC: send the contents.
+        if (networkModeRef.current !== 'client' && g.file.path) items.push({ sourcePath: g.file.path, name: g.name });
+        else items.push({ data: await readAsDataUrl(g.file), name: g.name });
+      }
+    }
+    const res = await ipcRenderer.invoke('save-product-media', { productId, items });
+    if (!res || !res.success) return ` (photos/videos not saved: ${res?.error || 'unknown error'})`;
+    if (res.errors && res.errors.length) return ` (${res.errors.length} file(s) skipped: ${res.errors.map((x) => `${x.name} — ${x.error}`).join('; ')})`;
+    return gallery.length ? ` + ${gallery.length} photo/video${gallery.length === 1 ? '' : 's'}` : '';
+  };
+
   // Toggle or make item live on website
   const handleToggleLive = async () => {
     const nextLiveState = !isLive;
@@ -804,7 +958,12 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
           setIsLive(nextLiveState);
           const web = res.web;
           if (!nextLiveState) {
-            setSuccessMsg(`Item #${itemNo} is now offline.`);
+            setSuccessMsg(web
+              ? `Item #${itemNo} is now offline.`
+              : `⚠️ Item #${itemNo} is marked offline here, but the website couldn't be reached. It will be taken off the website automatically when the connection is back.`);
+          } else if (!web) {
+            // Saved locally; the website update is queued (cloud_outbox) and retried every minute
+            setSuccessMsg(`⚠️ Item #${itemNo} is marked LIVE, but the website couldn't be reached (no internet?). It will appear on the website automatically when the connection is back.`);
           } else if (web && web.published === false) {
             // Only variants with their own photo go to the website
             setSuccessMsg(`⚠️ Item #${itemNo} is marked live, but it is NOT on the website: none of its variants has its own photo. Add variant photos and save.`);
@@ -813,7 +972,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
           } else {
             setSuccessMsg(`🚀 Item #${itemNo} and photo are now LIVE on website!`);
           }
-          setTimeout(() => setSuccessMsg(''), web && web.published === false ? 9000 : 5000);
+          setTimeout(() => setSuccessMsg(''), !web || web.published === false ? 9000 : 5000);
         } else {
           setSuccessMsg(`❌ Failed: ${res?.error || 'Could not update live status'}`);
           setTimeout(() => setSuccessMsg(''), 4000);
@@ -951,8 +1110,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
         });
 
         if (result.success) {
-          setSuccessMsg(`✅ Updated! Item No: ${itemNo}`);
-          setTimeout(() => setSuccessMsg(''), 3000);
+          const galleryNote = await saveGallery(editItemData.id);
+          setSuccessMsg(`✅ Updated! Item No: ${itemNo}${galleryNote}`);
+          setTimeout(() => setSuccessMsg(''), galleryNote.includes('not saved') || galleryNote.includes('skipped') ? 8000 : 3000);
           if (onClearEdit) onClearEdit();
           else handleReset();
         } else {
@@ -972,8 +1132,9 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
             });
           }
 
-          setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}`);
-          setTimeout(() => setSuccessMsg(''), 3000);
+          const galleryNote = await saveGallery(result.productId);
+          setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}${galleryNote}`);
+          setTimeout(() => setSuccessMsg(''), galleryNote.includes('not saved') || galleryNote.includes('skipped') ? 8000 : 3000);
           handleReset();
         } else {
           setSuccessMsg(`❌ Error: ${result.error}`);
@@ -997,6 +1158,10 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     setItemName('');
     setIsLive(false);
     setVariantPhotos({});
+    setGallery((prev) => {
+      prev.forEach((g) => { if (g.file) URL.revokeObjectURL(g.preview); });
+      return [];
+    });
     // Keep selectedCompany as is - don't reset it
     setPurchaseRate('');
     setSaleRates({});
@@ -1190,7 +1355,17 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                       onChange={(e) => {
                         const newQty = parseInt(e.target.value);
                         setPackingQuantity(newQty);
-                        if (newQty === 4) setVariantType('A-D');
+                        if (newQty === 1) {
+                          if (!SIZE_CONFIG[category] || !SIZE_CONFIG[category]['Zero']) setCategory('Boy');
+                          setSizeRange('Zero');
+                        } else if (newQty === 3) {
+                          setVariantType('ABC');
+                          const allowed3 = Object.keys(SIZE_CONFIG[category] || {}).filter(r => SIZE_CONFIG[category][r].length === 3);
+                          if (!allowed3.includes(sizeRange)) {
+                            if (allowed3.length > 0) setSizeRange(allowed3[0]);
+                            else { setCategory('Boy'); setSizeRange('S-M-L'); }
+                          }
+                        } else if (newQty === 4) setVariantType('A-D');
                         else if (newQty === 6) setVariantType('A-F');
                         else if (newQty === 8) setVariantType('A-H');
                       }}
@@ -1198,7 +1373,11 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                       className="form-input"
                     >
                       {PACKING_OPTIONS
-                        .filter(qty => (category === 'SALE' ? qty === 6 : true))
+                        .filter(qty => {
+                          if (category === 'SALE') return qty === 6;
+                          if (category === 'Kurta') return qty !== 1;
+                          return true;
+                        })
                         .map(qty => (
                           <option key={qty} value={qty}>{qty}</option>
                         ))}
@@ -1267,7 +1446,13 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 <select
                   ref={el => inputRefs.current.category = el}
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                  onChange={(e) => {
+                    const newCat = e.target.value;
+                    setCategory(newCat);
+                    if (packingQuantity === 1 && (!SIZE_CONFIG[newCat] || !SIZE_CONFIG[newCat]['Zero'])) {
+                      setPackingQuantity(3);
+                    }
+                  }}
                   onKeyDown={(e) => handleEnterKey(e, 'sizeRange')}
                   className="form-input"
                 >
@@ -1289,7 +1474,12 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                   style={{ minWidth: '60px' }}
                 >
                   {SIZE_CONFIG[category] && Object.keys(SIZE_CONFIG[category])
-                    .filter(range => (packingQuantity === 4 || packingQuantity === 8) ? ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'].includes(range) : true)
+                    .filter(range => {
+                      if (packingQuantity === 1) return range === 'Zero';
+                      if (packingQuantity === 3) return SIZE_CONFIG[category]?.[range]?.length === 3;
+                      if (packingQuantity === 4 || packingQuantity === 8) return ['Zero', '1-2', '2-3', 'S-M', 'M-L', '20-22'].includes(range);
+                      return true;
+                    })
                     .map(range => (
                       <option key={range} value={range}>{range}</option>
                     ))}
@@ -1397,6 +1587,58 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 </div>
               </div>
 
+              {/* Extra photos & videos (shown after the main photo on the website) */}
+              <div className="form-group span-full">
+                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>More Photos &amp; Videos <span style={{ fontWeight: 400, color: '#7e8299' }}>({gallery.length}/{GALLERY_MAX})</span></span>
+                  <span style={{ fontWeight: 400, fontSize: '0.72rem', color: '#7e8299' }}>Shown after the main photo on the website · videos up to 50 MB (MP4 best)</span>
+                </label>
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+                  onChange={handleGalleryAdd}
+                  style={{ display: 'none' }}
+                />
+                <div className="gallery-strip">
+                  {gallery.map((g, i) => (
+                    <div key={g.key} className="gallery-tile" title={g.name || (g.kind === 'video' ? 'Video' : 'Photo')}>
+                      {g.kind === 'video' ? (
+                        g.preview ? (
+                          <video
+                            src={g.preview}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
+                            onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
+                          />
+                        ) : (
+                          <div className="gallery-tile-empty">🎬</div>
+                        )
+                      ) : g.preview ? (
+                        <img src={g.preview} alt="" />
+                      ) : (
+                        <div className="gallery-tile-empty">🖼️</div>
+                      )}
+                      {g.kind === 'video' && <span className="gallery-tile-badge">▶ Video</span>}
+                      <button type="button" className="gallery-tile-remove" onClick={() => handleGalleryRemove(g.key)} title="Remove">✕</button>
+                      <div className="gallery-tile-move">
+                        <button type="button" disabled={i === 0} onClick={() => handleGalleryMove(g.key, -1)} title="Move left">◀</button>
+                        <button type="button" disabled={i === gallery.length - 1} onClick={() => handleGalleryMove(g.key, 1)} title="Move right">▶</button>
+                      </div>
+                    </div>
+                  ))}
+                  {gallery.length < GALLERY_MAX && (
+                    <button type="button" className="gallery-add" onClick={() => galleryInputRef.current && galleryInputRef.current.click()}>
+                      <span style={{ fontSize: '1.2rem' }}>＋</span>
+                      <span>Add photos / videos</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="form-group span-full">
                 <label>Sale Rate (PKR)</label>
                 <div className="sale-rates-compact" style={{ display: 'flex', gap: '6px' }}>
@@ -1432,7 +1674,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                             if (e.key === 'Enter') {
                               e.preventDefault();
                               if (index === sizes.length - 1) {
-                                if (isManualMode && category !== 'SALE' && category !== 'New Born') {
+                                if (isManualMode && category !== 'SALE' && category !== 'New Born' && packingQuantity !== 1) {
                                   inputRefs.current.variantSet?.focus();
                                 } else {
                                   handleSubmit(e);
@@ -1651,6 +1893,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                   if (category === 'New Born') return false;
                   if (type === 'AB' && sizes.length !== 2) return false;
                   if (type === 'ABC' && sizes.length !== 3) return false;
+                  if (packingQuantity === 1) return false;
+                  if (packingQuantity === 3) return type === 'ABC';
                   if (packingQuantity === 4) return ['AB', 'A-D'].includes(type);
                   if (packingQuantity === 6) return ['AB', 'ABC', 'A-F'].includes(type) || (category === 'Kurta' && type === 'ABC');
                   if (packingQuantity === 8) return ['AB', 'A-H'].includes(type);
@@ -1677,7 +1921,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 background: '#f8f9fa',
                 borderRadius: '6px',
                 border: '1px solid #e4e6ef',
-                display: (isLegacyMode || category === 'SALE' || category === 'New Born') ? 'none' : 'block',
+                display: (isLegacyMode || category === 'SALE' || category === 'New Born' || packingQuantity === 1) ? 'none' : 'block',
                 outline: 'none' // Remove focus ring
               }}
             >
@@ -1697,6 +1941,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                     if (type === 'ABC' && sizes.length !== 3) return false;
 
                     // Filter by Packing Quantity
+                    if (packingQuantity === 1) return false;
+                    if (packingQuantity === 3) return type === 'ABC';
                     if (packingQuantity === 4) return ['AB', 'A-D'].includes(type);
                     if (packingQuantity === 6) return ['AB', 'ABC', 'A-F'].includes(type) || (category === 'Kurta' && type === 'ABC');
                     if (packingQuantity === 8) return ['AB', 'A-H'].includes(type);
