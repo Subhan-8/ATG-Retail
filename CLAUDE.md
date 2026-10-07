@@ -139,6 +139,17 @@ Set up in `app.whenReady()` in `main.js`:
   - **Shop alerts:** every shop email (checkout started, checkout ended without an order, new order, confirmed) has a WhatsApp twin from `sendShopWhatsapp()` in `electron/shop-alerts.js`. It goes to WhatsApp Settings → "Web Order Alerts To" (`whatsappSettings.orderAlertNumbers`), independent of the invoice `enabled` toggle. "Checkout ended" fires once, on the local active → expired change: either `handleStockReservationExpiry` (`getRowsModified() > 0`) or `checkExpiredReservations`.
   - `handleStockReservation` won't re-create a hold that already ended unless the cloud order's `created_at` is newer (a genuine retry). Without that check, the 30s re-sync racing the expiry check re-held released stock and re-sent the alerts.
 - During bank-transfer checkout (`order_status === 'reserved'` / `payment_status === 'checkout_initiated'`), the app writes a **20-minute hold** to the `stock_reservations` table. The status changes `active` → `confirmed` or `expired`.
+  - The hold runs 20 minutes from the cloud order's `created_at` (when the customer started checkout), not from when the desktop heard about it. A hold that has already run out (e.g. the PC was offline) is inserted as `'expired'` (so the guard above skips it), released online by `releaseCloudHold()`, and sends no alerts.
+  - `releaseCloudHold()` (used by `checkExpiredReservations` too) moves the cloud order `reserved` → `expired` and re-sends the items' exact stock with `syncStockInstant`. If Supabase can't be reached, the "checkout ended" alert still goes out and the release is queued (`hold_release`).
+- **Offline catch-up queue (`cloud_outbox` table, `runCloudCatchUp()` in `cloud-sync.js`):**
+  - Every website write that fails is recorded with `queueCloudWork(db, kind, key, payload, error)` (one row per kind+key) and cleared with `clearCloudWork` on success. Kinds: `stock` (item code), `product` (product id), `order_status` (order no.; payloads merge, so status + confirmation code both survive), `media_remove`, `hold_release`, and `customer_code` (sale id, `{ only: ['email'|'whatsapp'] }`, registered in `main.js` with `registerCloudQueueHandler`; it resends the customer's confirmation code through `sendOrderConfirmation(order, { only })`).
+  - supabase-js reports network failures as `{ error }` and does not throw, so check `error` on every write; `syncStockInstant` and `syncSingleProduct` do, and return `false` on failure.
+  - `main.js` (server mode) runs a pass 15 s after start and then every 60 s, with `dbProxy`. Each pass checks Supabase reachability first. On reconnect (and the first pass) it runs `onReconnect` (imports website orders/holds placed meanwhile) **before** re-sending the stock of every live product in batches of 25, then retries due rows. Failed retries back off 1, 2, 4 … 60 min; after 40 attempts a row counts as "failing".
+  - `setCloudQueueSaver(saveDatabase)` saves queue changes made in the background (debounced 1.5 s).
+  - `get-cloud-status` returns `{ online, lastOnlineAt, lastError, pending, failing }` for the sidebar pill in `App.jsx` (polled every 20 s; client PCs see the server's status).
+  - Make Live returns `web: null` when the website couldn't be reached; `NewItemForm` then says it will go live automatically when the connection is back.
+- **Stock clash on import:** after `processWebOrderToSale` inserts the items, `findStockConflicts()` checks for stock below zero (typically sold at the counter while the website still showed it). Conflicts are saved in `web_details.stockConflicts`, returned as `result.stockConflicts`, alerted to the shop by email + WhatsApp (`notifyStockConflict`, always, regardless of `web_alerts`), and shown on the Web Orders list (⚠️ Stock clash), in the details modal and in the Confirm dialog.
+- **Sale-page scan alert:** `find-item-by-code` returns `web_activity`: active holds and `web_status = 'pending'` web orders for that code. `NewSale.jsx` (`alertWebActivity`, on scan and on code change) awaits the native `show-alert-dialog` (OK only; in `LOCAL_CHANNELS`) before its usual stock checks, which still block the item when nothing is free.
 - Stock changes are pushed back to Supabase with `syncStockInstant(db, { itemCodes, productIds })` and `syncSingleProduct`. Handlers for purchases, stock and products receive these functions as injected dependencies.
 - Supabase config comes from `store.cloudSettings`, with `DEFAULT_CLOUD_SETTINGS` in `cloud-sync.js` as the fallback. Products are published to the web only when `products.is_live = 1`. The web price is stored in `web_price` on products and variants.
 - **Card payments (Safepay hosted checkout):** `web/src/lib/safepay.ts` mirrors `@sfpy/node-sdk` v3 (the SDK isn't installed).
@@ -200,6 +211,22 @@ Safety flags in `main.js` (don't remove them):
 ### Migrations
 
 Migrations live only in `runMigrations()` in `electron/database/schema.js` and run on every startup. They use the `PRAGMA table_info` check followed by a conditional `ALTER TABLE`. Never drop or rename anything, and add a backfill `UPDATE` where it is needed. Two legacy inline migrations still sit inside handlers (`sales.js` around line 384, `purchases.js` around line 324, both `user_id`). Do not add more.
+
+### Product photos and videos
+
+- **Local files** (in `<shared>/photos`) are written by `electron/media-files.js`, named by a **hash of the content**: `product_<id>_<hash>.<ext>`, `variant_<id>_<label>_<hash>.<ext>`, and gallery files in `photos/media/<id>_<hash>.<ext>`.
+  - Re-saving the same photo reuses the file. Older timestamped duplicates from before this change are still on disk.
+  - The real image type is sniffed from the first bytes, because the form has always sent photos labelled `image/png`.
+- **Paths:** `products.photo_path` holds the main photo and `product_variants.photo_path` the variant photo.
+- **Gallery** (New Item → "More photos & videos"): stored in the `product_media` table (`kind`, `file_name`, `position`, `cloud_url`), up to 20 items per product.
+  - Limits: photos up to 15 MB, videos (MP4/MOV/WEBM) up to 50 MB.
+  - IPC: `get-product-media` and `save-product-media`. Client PCs send file contents rather than paths, and the proxy timeout for that channel is 180 s.
+  - The app window shows local gallery files through the `atg-media://local/<file>` protocol registered in `main.js`; it serves `photos/media` only.
+- **Supabase Storage** (bucket `product-images`, public):
+  - `uploadProductPhoto` uses content-hash names and skips objects that already exist (HEAD check).
+  - Gallery files go to `media/<productId>/<file>`, uploaded once, with the URL cached in `product_media.cloud_url`. `removeCloudMedia` deletes removed ones.
+  - The product's `image_url` JSON is `{ name, main, variants: {label: url}, gallery: [{type, url}], is_live }`.
+  - The website (`mapSupabaseToProduct`) puts gallery photos after the main photo and `Product.videos` at the end of the gallery. `agent_catalog` gets the same photos plus a `videos` column.
 
 ### `item_code`
 

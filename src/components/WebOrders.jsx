@@ -106,9 +106,14 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
   const filteredTotal = filtered.reduce((sum, o) => sum + (o.web_status === 'cancelled' ? 0 : o.net_total), 0);
 
   const confirmOrder = async (o) => {
+    const clash = (o.stockConflicts || []).length
+      ? `⚠️ STOCK CLASH: the shop didn't have enough of ${o.stockConflicts.map((c) => `${c.itemCode} (short ${c.short})`).join(', ')} ` +
+        'when this order came in. Check the shelf first.\n\n'
+      : '';
     const ok = await ipcRenderer.invoke('show-confirm-dialog', {
       title: 'Confirm web order',
       message:
+        clash +
         `Confirm order ${o.web_order_number} from ${o.customer_name || 'the customer'} for ${rs(o.net_total)}?\n\n` +
         'Make sure the payment has been received. The customer will get their confirmation code by email/WhatsApp, ' +
         "and the amount will be added to today's reports.",
@@ -272,6 +277,11 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
                     <td>
                       <div className="wo-order-no">{o.web_order_number}</div>
                       {o.invoice_no && o.invoice_no !== o.web_order_number && <div className="wo-muted">Invoice {o.invoice_no}</div>}
+                      {(o.stockConflicts || []).length > 0 && o.web_status !== 'cancelled' && (
+                        <div className="wo-clash" title={o.stockConflicts.map((c) => `${c.itemCode}: ordered ${c.ordered}, short by ${c.short}`).join('\n')}>
+                          ⚠️ Stock clash
+                        </div>
+                      )}
                     </td>
                     <td className="wo-nowrap">{fmtDateTime(o.created_at)}</td>
                     <td>

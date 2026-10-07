@@ -64,6 +64,41 @@ function runMigrations(db) {
   }
   if (!vHasCol('web_price')) { try { db.run('ALTER TABLE product_variants ADD COLUMN web_price REAL;'); } catch (e) {} }
 
+  // Extra product photos and videos (New Item → "More photos & videos"), shown after the main
+  // photo on the website. Files live in <photos>/media/, named by content hash (no duplicates).
+  // cloud_url caches the Supabase Storage URL so an unchanged file is never uploaded twice.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS product_media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      kind TEXT NOT NULL,          -- 'image' | 'video'
+      file_name TEXT NOT NULL,     -- inside <photos>/media/
+      position INTEGER NOT NULL DEFAULT 0,
+      cloud_url TEXT,
+      created_at DATETIME DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+  `);
+  db.run('CREATE INDEX IF NOT EXISTS idx_product_media_product ON product_media(product_id, position);');
+
+  // ── Website catch-up queue ──────────────────────────────────────────────
+  // Website updates that failed (no internet / Supabase down), retried by runCloudCatchUp()
+  // in cloud-sync.js. One row per kind+key (e.g. 'stock' + '10A', 'product' + id).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS cloud_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,
+      key TEXT NOT NULL,
+      payload TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      next_try_at TEXT,            -- UTC ISO; NULL = try on the next pass
+      created_at DATETIME,
+      updated_at DATETIME,
+      UNIQUE(kind, key)
+    );
+  `);
+
   // ── Users ───────────────────────────────────────────────────────────────
   db.run(`
     CREATE TABLE IF NOT EXISTS users (

@@ -25,6 +25,7 @@ const Store = require('electron-store');
 const { sendShopWhatsapp, rs } = require('./shop-alerts');
 const nodemailer = require('nodemailer');
 const { generateOrderCode } = require('./order-code');
+const { MIME_BY_EXT, hashOf, sniffImageMime, mediaDir } = require('./media-files');
 
 // ── Shared Storage for Configuration ─────────────────────────────────────────
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -337,17 +338,14 @@ async function uploadProductPhoto(productId, localFilePath) {
       }
     }
 
-    const fileExt = path.extname(localFilePath) || '.png';
-    const fileName = `product_${productId}_${Date.now()}${fileExt}`;
+    // Named by content (not time): an unchanged photo maps to the same object, which is reused
+    // instead of being uploaded again on every save (that used to pile up copies in the bucket).
     const fileBuffer = fs.readFileSync(localFilePath);
-
-    const mimeTypes = {
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.webp': 'image/webp'
-    };
-    const contentType = mimeTypes[fileExt.toLowerCase()] || 'image/jpeg';
+    const contentType = sniffImageMime(fileBuffer) || MIME_BY_EXT[path.extname(localFilePath).toLowerCase()] || 'image/jpeg';
+    const fileExt = Object.keys(MIME_BY_EXT).find((e) => MIME_BY_EXT[e] === contentType && e !== '.jpeg') || '.jpg';
+    const fileName = `product_${productId}_${hashOf(fileBuffer)}${fileExt}`;
+    const existingUrl = await publicUrlIfExists(fileName);
+    if (existingUrl) return existingUrl;
 
     let lastError = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
@@ -380,11 +378,275 @@ async function uploadProductPhoto(productId, localFilePath) {
     }
 
     console.warn(`[CLOUD-SYNC] Failed image upload for product ${productId} after 3 attempts:`, lastError);
+    uploadFailures++;
     return null;
   } catch (err) {
     console.error(`[CLOUD-SYNC] Error uploading image for product ${productId}:`, err);
+    uploadFailures++;
     return null;
   }
+}
+
+/** Public URL of an object already in the bucket, or null (HEAD request; never throws) */
+async function publicUrlIfExists(objectPath) {
+  try {
+    const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(objectPath);
+    const url = data && data.publicUrl;
+    if (!url) return null;
+    const res = await nodeFetch(url, { method: 'HEAD', timeout: 10000 });
+    return res.ok ? url : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Uploads one gallery file (photos/media/<file>) to media/<productId>/<file> and returns its
+ * public URL. Gallery file names are content hashes, so an object that exists is the same file.
+ */
+async function uploadMediaFile(productId, fileName) {
+  try {
+    const localPath = path.join(mediaDir(sharedDataDir), fileName);
+    if (!fs.existsSync(localPath)) {
+      console.warn(`[CLOUD-SYNC] Media file missing on disk: ${localPath}`);
+      return null;
+    }
+    const objectPath = `media/${productId}/${fileName}`;
+    const existing = await publicUrlIfExists(objectPath);
+    if (existing) return existing;
+
+    const contentType = MIME_BY_EXT[path.extname(fileName).toLowerCase()] || 'application/octet-stream';
+    const { error } = await supabase.storage
+      .from(BUCKET_NAME)
+      .upload(objectPath, fs.readFileSync(localPath), { contentType, upsert: true, cacheControl: '31536000' });
+    if (error) {
+      // Typical causes: the bucket's file-size limit or allowed MIME types (videos)
+      console.warn(`[CLOUD-SYNC] Media upload failed for ${objectPath}: ${error.message}`);
+      uploadFailures++;
+      return null;
+    }
+    const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(objectPath);
+    return (data && data.publicUrl) || null;
+  } catch (err) {
+    console.warn(`[CLOUD-SYNC] Media upload error for ${fileName}:`, err.message);
+    uploadFailures++;
+    return null;
+  }
+}
+
+/** Deletes gallery files removed in the desktop app from the bucket (best effort) */
+async function removeCloudMedia(urls) {
+  const marker = `/object/public/${BUCKET_NAME}/`;
+  const paths = (urls || [])
+    .map((u) => String(u || ''))
+    .filter((u) => u.includes(marker))
+    .map((u) => decodeURIComponent(u.slice(u.indexOf(marker) + marker.length).split('?')[0]))
+    .filter((p) => p.startsWith('media/'));
+  if (!paths.length) return;
+  const { error } = await supabase.storage.from(BUCKET_NAME).remove(paths);
+  if (error) throw new Error(error.message);
+}
+
+// ── Catch-up queue (cloud_outbox) ───────────────────────────────────────────
+// Every website update that fails (no internet, Supabase down) is recorded in the desktop DB
+// and retried by runCloudCatchUp() (main.js, every minute, server PC only) until it works:
+//   product        productId    → syncSingleProduct (details, photos, live flag)
+//   stock          item code    → syncStockInstant
+//   order_status   order no.    → updateCloudOrderStatus (confirmed / cancelled)
+//   media_remove   object path  → removeCloudMedia
+//   hold_release   order no.    → releaseCloudHold (a checkout hold that ended while offline)
+//   + kinds registered by main.js (e.g. customer_code: the customer's confirmation message)
+// One row per kind+key, so repeated failures for the same thing don't pile up.
+
+const MAX_ATTEMPTS = 40; // with backoff capped at 1 h that is well over a day of retrying
+let saveAfterQueue = () => {};
+let uploadFailures = 0;
+const cloudStatus = { online: null, lastCheckAt: null, lastOnlineAt: null, lastError: null };
+
+/** main.js passes saveDatabase so queue changes made in the background are written to disk */
+function setCloudQueueSaver(fn) {
+  if (typeof fn !== 'function') { saveAfterQueue = () => {}; return; }
+  // Debounced: a failed push of many item codes queues them one by one
+  let timer = null;
+  saveAfterQueue = () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; try { fn(); } catch (_) { /* logged by saveDatabase */ } }, 1500);
+  };
+}
+
+function markOffline(error) {
+  cloudStatus.online = false;
+  cloudStatus.lastError = String(error || 'Supabase unreachable').slice(0, 200);
+  cloudStatus.lastCheckAt = new Date().toISOString();
+}
+
+function queueCloudWork(db, kind, key, payload = {}, error = null) {
+  try {
+    let merged = payload || {};
+    if (kind === 'order_status') {
+      // Keep every field from earlier failed attempts (e.g. status + confirmation code)
+      const prev = db.exec('SELECT payload FROM cloud_outbox WHERE kind = ? AND key = ?', [kind, String(key)]);
+      if (prev.length) {
+        try { merged = { ...JSON.parse(prev[0].values[0][0] || '{}'), ...merged }; } catch (_) { /* keep new */ }
+      }
+    }
+    db.run(
+      `INSERT INTO cloud_outbox (kind, key, payload, attempts, last_error, next_try_at, created_at, updated_at)
+       VALUES (?, ?, ?, 0, ?, NULL, datetime('now','localtime'), datetime('now','localtime'))
+       ON CONFLICT(kind, key) DO UPDATE SET
+         payload = excluded.payload,
+         last_error = excluded.last_error,
+         updated_at = excluded.updated_at`,
+      [kind, String(key), JSON.stringify(merged), error ? String(error).slice(0, 300) : null]
+    );
+    saveAfterQueue();
+  } catch (err) {
+    console.warn('[CLOUD-SYNC] Could not queue website update:', kind, key, err.message);
+  }
+}
+
+function clearCloudWork(db, kind, key) {
+  try {
+    db.run('DELETE FROM cloud_outbox WHERE kind = ? AND key = ?', [kind, String(key)]);
+    if (db.getRowsModified() > 0) saveAfterQueue();
+  } catch (_) { /* table missing on very old DBs until migrations run */ }
+}
+
+/** After a failed retry: try again later (1, 2, 4 … 60 minutes) */
+function bumpCloudWork(db, id, error) {
+  try {
+    const row = db.exec('SELECT attempts FROM cloud_outbox WHERE id = ?', [id]);
+    const attempts = (row.length ? row[0].values[0][0] : 0) + 1;
+    const waitMin = Math.min(60, 2 ** Math.min(attempts - 1, 6));
+    db.run(
+      `UPDATE cloud_outbox SET attempts = ?, last_error = ?, next_try_at = ?, updated_at = datetime('now','localtime') WHERE id = ?`,
+      [attempts, error ? String(error).slice(0, 300) : null, new Date(Date.now() + waitMin * 60000).toISOString(), id]
+    );
+  } catch (_) { /* ignore */ }
+}
+
+/** Cheap reachability check of the Supabase REST API (8 s) */
+async function checkCloudOnline() {
+  const cfg = getCloudConfig();
+  cloudStatus.lastCheckAt = new Date().toISOString();
+  try {
+    const res = await nodeFetch(`${String(cfg.supabaseUrl || '').replace(/\/$/, '')}/rest/v1/products?select=id&limit=1`, {
+      headers: { apikey: cfg.supabaseServiceKey, Authorization: `Bearer ${cfg.supabaseServiceKey}` },
+      timeout: 8000,
+    });
+    if (!res.ok && res.status >= 500) throw new Error(`Supabase HTTP ${res.status}`);
+    cloudStatus.online = true;
+    cloudStatus.lastOnlineAt = cloudStatus.lastCheckAt;
+    cloudStatus.lastError = null;
+    return true;
+  } catch (err) {
+    markOffline(err.message);
+    return false;
+  }
+}
+
+function getCloudStatus(db) {
+  let pending = 0;
+  let failing = 0;
+  let oldest = null;
+  try {
+    const r = db.exec(`SELECT COUNT(*), SUM(CASE WHEN attempts >= ${MAX_ATTEMPTS} THEN 1 ELSE 0 END), MIN(created_at) FROM cloud_outbox`);
+    if (r.length) [pending, failing, oldest] = r[0].values[0];
+  } catch (_) { /* no table yet */ }
+  return { ...cloudStatus, pending: pending || 0, failing: failing || 0, oldestPendingAt: oldest };
+}
+
+const extraQueueHandlers = {};
+/** main.js registers handlers for kinds that need app services (e.g. sending messages) */
+function registerCloudQueueHandler(kind, fn) {
+  extraQueueHandlers[kind] = fn;
+}
+
+/**
+ * One catch-up pass (main.js, every minute on the server PC):
+ *  1. Is Supabase reachable? If not, stop — everything stays queued.
+ *  2. Just came back (or first pass since start-up): `onReconnect` imports website orders and
+ *     holds placed meanwhile FIRST, then the stock of every live product is pushed again, so
+ *     shop sales made offline reach the website and website sales aren't overwritten.
+ *  3. Retry everything queued that is due.
+ */
+async function runCloudCatchUp(db, { onReconnect } = {}) {
+  const wasOnline = cloudStatus.online;
+  const online = await checkCloudOnline();
+  if (!online) return { online: false };
+
+  if (wasOnline !== true) {
+    try { db.run('UPDATE cloud_outbox SET next_try_at = NULL'); } catch (_) { /* no table */ }
+    if (onReconnect) {
+      try { await onReconnect(); } catch (err) { console.warn('[CLOUD-SYNC] Catch-up import failed:', err.message); }
+    }
+    try {
+      const live = db.exec('SELECT id FROM products WHERE is_live = 1');
+      const ids = live.length ? live[0].values.map((r) => r[0]) : [];
+      // In batches, so a big catalogue doesn't fire thousands of requests at once
+      for (let i = 0; i < ids.length && cloudStatus.online; i += 25) {
+        await syncStockInstant(db, { productIds: ids.slice(i, i + 25) });
+      }
+      console.log(`[CLOUD-SYNC] 🔄 Back online — website stock re-sent for ${ids.length} live products`);
+    } catch (err) {
+      console.warn('[CLOUD-SYNC] Re-sending live stock failed:', err.message);
+    }
+  }
+
+  let rows = [];
+  try {
+    const nowIso = new Date().toISOString();
+    const r = db.exec(
+      `SELECT id, kind, key, payload FROM cloud_outbox
+       WHERE attempts < ${MAX_ATTEMPTS} AND (next_try_at IS NULL OR next_try_at <= ?)
+       ORDER BY id LIMIT 200`,
+      [nowIso]
+    );
+    rows = r.length ? r[0].values.map(([id, kind, key, payload]) => ({ id, kind, key, payload: JSON.parse(payload || '{}') })) : [];
+  } catch (_) {
+    return { online: true, retried: 0 };
+  }
+
+  let done = 0;
+  // Stock: one push for all queued codes (syncStockInstant clears the ones that worked)
+  const stockRows = rows.filter((r) => r.kind === 'stock');
+  if (stockRows.length) {
+    await syncStockInstant(db, { itemCodes: stockRows.map((r) => r.key) });
+    for (const r of stockRows) {
+      const still = db.exec('SELECT 1 FROM cloud_outbox WHERE id = ?', [r.id]);
+      if (still.length) bumpCloudWork(db, r.id, 'stock push failed'); else done++;
+    }
+  }
+  for (const r of rows.filter((x) => x.kind !== 'stock')) {
+    if (!cloudStatus.online) break; // dropped again mid-way: stop, keep the rest queued
+    let ok = false;
+    let error = null;
+    try {
+      // These two clear their own row when they succeed and re-queue (same row) when they don't
+      if (r.kind === 'product' || r.kind === 'order_status') {
+        if (r.kind === 'product') await syncSingleProduct(db, r.key);
+        else await updateCloudOrderStatus(r.key, r.payload, db);
+        ok = db.exec('SELECT 1 FROM cloud_outbox WHERE id = ?', [r.id]).length === 0;
+      }
+      else if (r.kind === 'media_remove') { await removeCloudMedia(r.payload.urls || []); ok = true; }
+      else if (r.kind === 'hold_release') ok = await releaseCloudHold(db, r.key);
+      else if (extraQueueHandlers[r.kind]) ok = Boolean(await extraQueueHandlers[r.kind](r.key, r.payload));
+      else { ok = true; } // unknown kind (older app version): drop it
+    } catch (err) {
+      error = err.message;
+    }
+    if (ok) {
+      clearCloudWork(db, r.kind, r.key);
+      done++;
+    } else {
+      bumpCloudWork(db, r.id, error || 'retry failed');
+    }
+  }
+  if (rows.length) {
+    saveAfterQueue();
+    console.log(`[CLOUD-SYNC] Catch-up: ${done}/${rows.length} queued website updates done`);
+  }
+  return { online: true, retried: rows.length, done };
 }
 
 /**
@@ -399,10 +661,12 @@ async function syncSingleProduct(db, productId) {
     pStmt.bind([numId]);
     if (!pStmt.step()) {
       pStmt.free();
+      clearCloudWork(db, 'product', numId); // deleted locally: nothing left to send
       return false;
     }
     const p = pStmt.getAsObject();
     pStmt.free();
+    const uploadFailuresBefore = uploadFailures;
 
     // Upload main photo if available
     let mainImageUrl = null;
@@ -435,6 +699,26 @@ async function syncSingleProduct(db, productId) {
       mainImageUrl = variantImageUrls['A'] || Object.values(variantImageUrls)[0];
     }
 
+    // Extra photos & videos (product_media), uploaded once each; cloud_url remembers the upload
+    const gallery = [];
+    try {
+      const mStmt = db.prepare('SELECT id, kind, file_name, cloud_url FROM product_media WHERE product_id = ? ORDER BY position, id');
+      mStmt.bind([numId]);
+      const media = [];
+      while (mStmt.step()) media.push(mStmt.getAsObject());
+      mStmt.free();
+      for (const m of media) {
+        let url = m.cloud_url;
+        if (!url) {
+          url = await uploadMediaFile(p.id, m.file_name);
+          if (url) db.run('UPDATE product_media SET cloud_url = ? WHERE id = ?', [url, m.id]);
+        }
+        if (url) gallery.push({ type: m.kind === 'video' ? 'video' : 'image', url });
+      }
+    } catch (mediaErr) {
+      console.warn(`[CLOUD-SYNC] Gallery skipped for product ${numId}:`, mediaErr.message);
+    }
+
     // Only variants with their OWN photo go to the website; a product with none is hidden there
     // (the website applies the same rule in mapSupabaseToProduct).
     const photoVariants = variants.filter((v) => variantImageUrls[v.label || v.size]);
@@ -451,6 +735,8 @@ async function syncSingleProduct(db, productId) {
         name: hasCustomItemName ? p.item_name.trim() : null,
         main: mainImageUrl,
         variants: variantImageUrls,
+        // Extra photos/videos after the main photo: [{ type: 'image' | 'video', url }]
+        ...(gallery.length ? { gallery } : {}),
         is_live: isLive
       });
     }
@@ -459,6 +745,8 @@ async function syncSingleProduct(db, productId) {
     const { error: pError } = await supabase.from('products').upsert(toCloudProduct(p, cloudImageUrl));
     if (pError) {
       console.error(`[CLOUD-SYNC] Error upserting product ${productId}:`, pError.message);
+      markOffline(pError.message);
+      queueCloudWork(db, 'product', numId, {}, pError.message); // retried when the connection is back
       return false;
     }
 
@@ -470,13 +758,24 @@ async function syncSingleProduct(db, productId) {
       const { error: vError } = await supabase.from('product_variants').upsert(cloudVariants);
       if (vError) {
         console.error(`[CLOUD-SYNC] Error upserting variants for product ${numId}:`, vError.message);
+        queueCloudWork(db, 'product', numId, {}, vError.message);
+        return false;
       }
+    }
+
+    // A photo/video that didn't upload (e.g. the line dropped mid-way): send the product again later
+    if (uploadFailures > uploadFailuresBefore) {
+      queueCloudWork(db, 'product', numId, {}, 'Some photos/videos did not upload');
+    } else {
+      clearCloudWork(db, 'product', numId);
     }
 
     console.log(`[CLOUD-SYNC] Synced product ${p.item_no} (ID: ${productId}): ${published ? `on website with ${photoVariants.length}/${variants.length} variants (photo'd only)` : p.is_live ? 'HIDDEN on website — no variant has its own photo' : 'not live'}`);
     return { ok: true, published, isLive: Boolean(p.is_live), variants: variants.length, photoVariants: photoVariants.length };
   } catch (err) {
     console.error(`[CLOUD-SYNC] syncSingleProduct failed for ID ${productId}:`, err);
+    const numId = parseInt(productId, 10);
+    if (numId) queueCloudWork(db, 'product', numId, {}, err.message);
     return false;
   }
 }
@@ -566,12 +865,28 @@ async function syncStockInstant(db, { itemCodes = [], productIds = [] } = {}) {
         .ilike('item_code', code);
     });
 
-    await Promise.all(updatePromises);
+    // supabase-js reports network failures as { error }, it doesn't throw — check each one
+    const results = await Promise.all(updatePromises.map((pr) => pr.then((r) => r, (e) => ({ error: e }))));
+    const failed = [];
+    results.forEach((r, i) => {
+      if (r && r.error) failed.push(uniqueCodes[i]);
+      else clearCloudWork(db, 'stock', uniqueCodes[i]);
+    });
+    if (failed.length) {
+      const msg = (results.find((r) => r && r.error).error.message) || 'stock update failed';
+      markOffline(msg);
+      failed.forEach((code) => queueCloudWork(db, 'stock', code, {}, msg));
+      console.warn(`[CLOUD-SYNC] Stock not sent for ${failed.length} item(s) — queued for when the connection is back`);
+      return false;
+    }
     const duration = Date.now() - t0;
     console.log(`[CLOUD-SYNC] ⚡ Instant stock synced for ${uniqueCodes.length} items (${uniqueCodes.slice(0, 5).join(', ')}${uniqueCodes.length > 5 ? '...' : ''}) to Supabase in ${duration}ms`);
     return true;
   } catch (err) {
     console.error('[CLOUD-SYNC] Error in syncStockInstant:', err.message);
+    // Queue whatever was asked for, so it is retried
+    (itemCodes || []).forEach((c) => c && queueCloudWork(db, 'stock', String(c).trim().toUpperCase(), {}, err.message));
+    (productIds || []).forEach((id) => parseInt(id, 10) && queueCloudWork(db, 'product', parseInt(id, 10), {}, err.message));
     return false;
   }
 }
@@ -857,14 +1172,20 @@ function handleStockReservation(db, order) {
       ? order.items
       : (typeof order.items === 'string' ? JSON.parse(order.items || '[]') : []);
 
-    const expiresAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    // The hold runs 20 minutes from when the customer started checkout on the website, not from
+    // when this PC heard about it (it may have been offline). A hold that already ran out is
+    // recorded as expired (so it isn't picked up again), released online, and not alerted.
+    const startedAt = Date.parse(order.created_at || '');
+    const expiresMs = (Number.isFinite(startedAt) && startedAt <= Date.now() ? startedAt : Date.now()) + 20 * 60 * 1000;
+    const expiresAt = new Date(expiresMs).toISOString();
+    const stale = expiresMs <= Date.now();
 
     const insertStmt = db.prepare(`
       INSERT INTO stock_reservations (
         web_order_number, customer_name, customer_phone, customer_email,
         item_code, quantity, size, expires_at, status, created_at
       )
-      VALUES ($order_no, $name, $phone, $email, $code, $qty, $size, $expires, 'active', datetime('now', 'localtime'))
+      VALUES ($order_no, $name, $phone, $email, $code, $qty, $size, $expires, $status, datetime('now', 'localtime'))
     `);
 
     for (const it of items) {
@@ -878,7 +1199,8 @@ function handleStockReservation(db, order) {
           $code: code,
           $qty: parseInt(it.quantity, 10) || 1,
           $size: it.size || '',
-          $expires: expiresAt
+          $expires: expiresAt,
+          $status: stale ? 'expired' : 'active'
         });
         insertStmt.step();
         insertStmt.reset();
@@ -886,7 +1208,15 @@ function handleStockReservation(db, order) {
     }
     insertStmt.free();
 
-    console.log(`[CLOUD-SYNC] ⏳ Recorded 20-min stock reservation in POS for Order #${order.order_number}`);
+    if (stale) {
+      console.log(`[CLOUD-SYNC] ⌛ Hold for ${order.order_number} had already ended (started ${order.created_at}) — releasing it online, no alerts`);
+      releaseCloudHold(db, order.order_number).then((ok) => {
+        if (!ok) queueCloudWork(db, 'hold_release', order.order_number, {}, 'release failed');
+      });
+      return { reserved: false, stale: true, orderNumber: order.order_number, expiresAt };
+    }
+
+    console.log(`[CLOUD-SYNC] ⏳ Recorded stock reservation in POS for Order #${order.order_number} (until ${expiresAt})`);
 
     // Alert the shop: email + WhatsApp — except channels the website already covered
     // (web_orders.web_alerts, set when the website sends these itself; see web/src/lib/shop-alerts.ts)
@@ -944,6 +1274,62 @@ function notifyCheckoutEnded(order) {
 }
 
 /**
+ * Ends a checkout hold on the website: web order 'reserved' → 'expired', and the held stock is
+ * re-sent from this PC's exact count. Returns false when Supabase can't be reached (the caller
+ * queues 'hold_release'). An order that was placed or paid meanwhile is left alone.
+ * `notify`: alert the shop that checkout ended (these details are the fallback).
+ */
+async function releaseCloudHold(db, orderNumber, { notify = null } = {}) {
+  const client = getSupabaseClient();
+  if (!client) {
+    if (notify) notifyCheckoutEnded(notify);
+    return true; // no website configured: nothing to release
+  }
+  try {
+    const { data: sOrder, error: fetchErr } = await client
+      .from('web_orders')
+      .select('*')
+      .eq('order_number', orderNumber)
+      .maybeSingle();
+    if (fetchErr) {
+      console.warn('[CLOUD-SYNC] Could not check expired order online:', orderNumber, fetchErr.message);
+      markOffline(fetchErr.message);
+      return false;
+    }
+    if (!sOrder || ['expired', 'cancelled'].includes(sOrder.order_status)) {
+      // Already released online (or gone): only the alert is left to do
+      if (notify) notifyCheckoutEnded(notify);
+      return true;
+    }
+    if (sOrder.order_status !== 'reserved') return true; // placed / paid meanwhile
+
+    const { error: upErr } = await client
+      .from('web_orders')
+      .update({ order_status: 'expired', payment_status: 'expired' })
+      .eq('id', sOrder.id)
+      .eq('order_status', 'reserved');
+    if (upErr) {
+      markOffline(upErr.message);
+      return false;
+    }
+
+    // Put the stock back on the website: the exact count from this PC (the hold no longer counts)
+    const items = Array.isArray(sOrder.items)
+      ? sOrder.items
+      : (typeof sOrder.items === 'string' ? JSON.parse(sOrder.items || '[]') : []);
+    const codes = items.map((it) => String(it.item_code || it.itemCode || it.sku || '').trim().toUpperCase()).filter(Boolean);
+    if (codes.length) await syncStockInstant(db, { itemCodes: codes }); // queues itself if it fails
+
+    if (notify) notifyCheckoutEnded({ ...notify, ...sOrder, customer_name: sOrder.customer_name || notify.customer_name });
+    return true;
+  } catch (err) {
+    console.warn('[CLOUD-SYNC] Error releasing hold online:', orderNumber, err.message);
+    markOffline(err.message);
+    return false;
+  }
+}
+
+/**
  * Periodically checks for expired stock reservations in SQLite and syncs with Supabase
  */
 async function checkExpiredReservations(db) {
@@ -958,7 +1344,6 @@ async function checkExpiredReservations(db) {
       return [];
     }
 
-    const client = getSupabaseClient();
     const expiredOrders = [];
 
     for (const row of expiredRes[0].values) {
@@ -971,59 +1356,13 @@ async function checkExpiredReservations(db) {
       if (db.getRowsModified() === 0) continue;
       expiredOrders.push(orderNumber);
 
-      // Verify and restore in Supabase if still reserved
-      if (!client) notifyCheckoutEnded({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail });
-      if (client) {
-        try {
-          const { data: sOrder, error: fetchErr } = await client
-            .from('web_orders')
-            .select('*')
-            .eq('order_number', orderNumber)
-            .maybeSingle();
-
-          if (fetchErr) {
-            console.warn('[CLOUD-SYNC] Could not check expired order online:', orderNumber, fetchErr.message);
-          } else if (!sOrder || ['expired', 'cancelled'].includes(sOrder.order_status)) {
-            // Already released online (or gone): only the alert is left to do
-            notifyCheckoutEnded({ order_number: orderNumber, customer_name: customerName, customer_email: customerEmail });
-          } else if (sOrder.order_status === 'reserved') {
-            await client
-              .from('web_orders')
-              .update({ order_status: 'expired', payment_status: 'expired' })
-              .eq('id', sOrder.id);
-
-            // Restore product_variants stock
-            const items = Array.isArray(sOrder.items)
-              ? sOrder.items
-              : (typeof sOrder.items === 'string' ? JSON.parse(sOrder.items || '[]') : []);
-
-            for (const item of items) {
-              const itemCode = (item.item_code || item.itemCode || item.sku || '').trim();
-              const qty = parseInt(item.quantity, 10) || 1;
-              if (itemCode) {
-                const { data: v } = await client
-                  .from('product_variants')
-                  .select('id, stock_quantity')
-                  .ilike('item_code', itemCode)
-                  .maybeSingle();
-
-                if (v && v.stock_quantity !== undefined) {
-                  await client
-                    .from('product_variants')
-                    .update({
-                      stock_quantity: (v.stock_quantity || 0) + qty,
-                      updated_at: new Date().toISOString()
-                    })
-                    .eq('id', v.id);
-                }
-              }
-            }
-
-            notifyCheckoutEnded({ ...sOrder, customer_name: sOrder.customer_name || customerName });
-          }
-        } catch (sErr) {
-          console.warn('[CLOUD-SYNC] Error checking Supabase for expired order:', orderNumber, sErr.message);
-        }
+      // Release it online too (order → expired, stock back on the website), then alert the shop
+      const fallback = { order_number: orderNumber, customer_name: customerName, customer_email: customerEmail };
+      const released = await releaseCloudHold(db, orderNumber, { notify: fallback });
+      if (!released) {
+        // Offline: the checkout still ended, so alert now and release online once the connection is back
+        notifyCheckoutEnded(fallback);
+        queueCloudWork(db, 'hold_release', orderNumber, {}, 'Supabase unreachable');
       }
     }
 
@@ -1032,6 +1371,63 @@ async function checkExpiredReservations(db) {
     console.warn('[CLOUD-SYNC] checkExpiredReservations failed:', err.message);
     return [];
   }
+}
+
+/**
+ * Items of an imported web order that this shop doesn't have enough of (stock below zero once
+ * the order's items are counted): [{ itemCode, description, ordered, short }]
+ */
+function findStockConflicts(db, saleId) {
+  try {
+    const r = db.exec(
+      'SELECT UPPER(TRIM(item_code)), MAX(item_description), SUM(quantity) FROM sale_items WHERE sale_id = ? AND item_code IS NOT NULL AND TRIM(item_code) != \'\' GROUP BY UPPER(TRIM(item_code))',
+      [saleId]
+    );
+    if (!r.length) return [];
+    const stock = getLiveStockMap(db);
+    const out = [];
+    for (const [itemCode, description, ordered] of r[0].values) {
+      const left = stock.get(itemCode);
+      if (left < 0) out.push({ itemCode, description: description || '', ordered: ordered || 0, short: Math.min(-left, ordered || 0) });
+    }
+    return out;
+  } catch (err) {
+    console.warn('[CLOUD-SYNC] Stock clash check failed:', err.message);
+    return [];
+  }
+}
+
+/** Email + WhatsApp to the shop: a web order came in for stock that is already gone. Always sent. */
+function notifyStockConflict(order, conflicts) {
+  const lines = conflicts.map((c) => `• ${c.itemCode} ${c.description} — ordered ${c.ordered}, short by ${c.short}`);
+  sendShopWhatsapp(store,
+    `⚠️ *Stock clash — ${order.order_number}*\n` +
+    `${order.customer_name || 'A customer'} ordered on the website, but the shop no longer has:\n${lines.join('\n')}\n\n` +
+    'Probably sold in the shop while the website was not updated (internet down). Check the shelf, then confirm or cancel the order on the Web Orders page.',
+    `stock clash ${order.order_number}`);
+  (async () => {
+    const emailSettings = store.get('emailSettings');
+    if (!emailSettings || !emailSettings.smtpUser || !emailSettings.smtpPass) return;
+    const transporter = nodemailer.createTransport({
+      host: emailSettings.smtpHost,
+      port: parseInt(emailSettings.smtpPort || '587', 10),
+      secure: Boolean(emailSettings.smtpSecure),
+      auth: { user: emailSettings.smtpUser, pass: emailSettings.smtpPass }
+    });
+    const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    await transporter.sendMail({
+      from: `"${emailSettings.senderName || 'Al-Touheed Garments'}" <${emailSettings.smtpUser}>`,
+      to: emailSettings.recipientEmail || emailSettings.smtpUser,
+      subject: `⚠️ Stock clash: ${order.order_number} ordered items the shop no longer has`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 580px; padding: 20px; border: 1px solid #fde68a; border-radius: 12px;">
+          <h3 style="color: #b45309; margin-top: 0;">⚠️ Not enough stock for web order ${esc(order.order_number)}</h3>
+          <p style="font-size: 13px; color: #334155;">${esc(order.customer_name || 'A customer')} ordered on the website, but the shop no longer has:</p>
+          <ul style="font-size: 13px; color: #334155;">${conflicts.map((c) => `<li><strong>${esc(c.itemCode)}</strong> ${esc(c.description)}: ordered ${c.ordered}, short by ${c.short}</li>`).join('')}</ul>
+          <p style="font-size: 12px; color: #64748b;">Probably sold in the shop while the website was not updated (internet down). Check the shelf, then confirm or cancel the order on the Web Orders page.</p>
+        </div>`
+    });
+  })().catch((err) => console.warn('[CLOUD-SYNC] Stock clash email failed:', err.message));
 }
 
 /**
@@ -1198,10 +1594,9 @@ function processWebOrderToSale(db, order) {
     invoiceDateTime = db.exec(`SELECT created_at FROM sales WHERE id = ${parseInt(saleId, 10)}`)[0].values[0][0];
     orderCode = generateOrderCode(db, invoiceNo.replace(/\D/g, ''), invoiceDateTime);
     db.run('UPDATE sales SET order_code = ? WHERE id = ?', [orderCode, saleId]);
-    // Keep a copy on the cloud order too (needs supabase/migrations/order_confirmation_code.sql)
-    supabase.from('web_orders').update({ confirmation_code: orderCode }).eq('order_number', order.order_number)
-      .then((res) => { if (res && res.error) console.warn('[CLOUD-SYNC] Could not store confirmation code online:', res.error.message); })
-      .catch(() => {});
+    // Keep a copy on the cloud order too (needs supabase/migrations/order_confirmation_code.sql);
+    // queued and retried if the connection is down
+    updateCloudOrderStatus(order.order_number, { confirmation_code: orderCode }, db);
   } catch (codeErr) {
     console.error('[CLOUD-SYNC] Could not generate order confirmation code:', codeErr.message);
   }
@@ -1314,6 +1709,16 @@ function processWebOrderToSale(db, order) {
   }
   insertItem.free();
 
+  // 8. Clash check: the website sold something this shop no longer has — typically sold at the
+  // counter while the internet was down, so the website still showed it. Stock is now below zero.
+  const stockConflicts = findStockConflicts(db, saleId);
+  if (stockConflicts.length) {
+    webDetails.stockConflicts = stockConflicts;
+    db.run('UPDATE sales SET web_details = ? WHERE id = ?', [JSON.stringify(webDetails), saleId]);
+    console.warn(`[CLOUD-SYNC] ⚠️ ${order.order_number}: not enough stock for ${stockConflicts.map((c) => `${c.itemCode} (short ${c.short})`).join(', ')}`);
+    notifyStockConflict(order, stockConflicts);
+  }
+
   console.log(`[CLOUD-SYNC] ✅ Web order ${order.order_number} received — pending confirmation (Payment: "${formattedPaymentMethod}", stock held for ${items.length} items)`);
 
   return {
@@ -1330,6 +1735,7 @@ function processWebOrderToSale(db, order) {
     totalAmount,
     totalQuantity,
     affectedProductIds: Array.from(affectedProductIds),
+    stockConflicts,
     // Alert channels the website already used for this order (skip them on the desktop)
     webAlerts: String(order.web_alerts || '').split(',').filter(Boolean)
   };
@@ -1339,18 +1745,30 @@ function processWebOrderToSale(db, order) {
  * Mirrors the shop's decision on the website order (Web Orders page → Confirm / Cancel).
  * order_status 'confirmed' | 'cancelled'. Never throws: the local change is what counts.
  */
-async function updateCloudOrderStatus(orderNumber, fields) {
+async function updateCloudOrderStatus(orderNumber, fields, db = null) {
+  // With `db`, a failure is queued and retried when the connection is back (cloud_outbox)
+  const queue = (msg) => {
+    if (db) queueCloudWork(db, 'order_status', orderNumber, fields, msg);
+  };
   try {
     const client = getSupabaseClient();
     if (!client || !orderNumber) return false;
     const { error } = await client.from('web_orders').update(fields).eq('order_number', orderNumber);
     if (error) {
       console.warn(`[CLOUD-SYNC] Could not update web order ${orderNumber} online:`, error.message);
+      // A missing column (migration not run) won't fix itself by retrying
+      if (!(error.code === 'PGRST204' || /column/i.test(error.message || ''))) {
+        markOffline(error.message);
+        queue(error.message);
+      }
       return false;
     }
+    if (db) clearCloudWork(db, 'order_status', orderNumber);
     return true;
   } catch (err) {
     console.warn(`[CLOUD-SYNC] Could not update web order ${orderNumber} online:`, err.message);
+    markOffline(err.message);
+    queue(err.message);
     return false;
   }
 }
@@ -1567,6 +1985,8 @@ module.exports = {
   testCloudConnection,
   reloadCloudSettings,
   uploadProductPhoto,
+  uploadMediaFile,
+  removeCloudMedia,
   syncSingleProduct,
   syncStockInstant,
   syncAllProductsToCloud,
@@ -1579,6 +1999,13 @@ module.exports = {
   handleStockReservation,
   handleStockReservationExpiry,
   checkExpiredReservations,
-  sendCheckoutReservationEmail
+  sendCheckoutReservationEmail,
+  queueCloudWork,
+  clearCloudWork,
+  runCloudCatchUp,
+  getCloudStatus,
+  setCloudQueueSaver,
+  registerCloudQueueHandler,
+  getLiveStockMap,
 };
 

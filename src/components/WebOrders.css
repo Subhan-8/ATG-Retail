@@ -196,6 +196,9 @@
 .wo-strong { font-weight: 700; }
 .wo-muted { color: #94a3b8; font-size: 0.76rem; margin-top: 2px; }
 .wo-pin { color: #0369a1; font-size: 0.76rem; margin-top: 2px; font-weight: 600; white-space: nowrap; }
+.wo-clash { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #b45309; font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
+.wo-clash-banner { margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; font-size: 0.85rem; line-height: 1.45; }
+.wo-clash-banner ul { margin: 6px 0; padding-left: 18px; }
 .wo-nowrap { white-space: nowrap; }
 .wo-struck { text-decoration: line-through; }
 

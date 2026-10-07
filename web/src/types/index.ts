@@ -30,6 +30,8 @@ export interface Product {
   isBestSeller?: boolean;
   isFeatured?: boolean;
   images: string[];
+  /** Product videos (MP4/MOV/WEBM URLs), shown after the photos in the gallery */
+  videos?: string[];
   colors: { name: string; hex: string }[];
   sizes: string[];
   variants: ProductVariant[];
