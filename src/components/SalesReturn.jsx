@@ -373,8 +373,7 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
         <div className="sale-page">
             <div className="sale-topbar">
                 <div className="topbar-left">
-                    <span className="topbar-title pink" style={{ marginLeft: '40px' }}>{isOpenReturn ? 'Open Sales Return' : 'Sales Return'}</span>
-                    <span className="topbar-inv" style={{ marginLeft: '10px' }}>Return #: <strong>{returnNo}</strong></span>
+                    <span className="topbar-inv">Return #: <strong>{returnNo}</strong></span>
                     <div className="field" style={{ display: 'flex', alignItems: 'center', gap: '5px', marginLeft: '15px' }}>
                         <label style={{ fontSize: '0.75rem', fontWeight: '600' }}>Orig. Invoice / Web #:</label>
                         <input
@@ -395,6 +394,9 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                             hour12: true
                         }).toUpperCase()}
                     </span>
+                </div>
+                <div className="topbar-center">
+                    <span className="topbar-title pink">{isOpenReturn ? 'Open Sales Return' : 'Sales Return'}</span>
                 </div>
                 <div className="topbar-right">
                     <button type="button" className="topbar-btn topbar-btn-secondary" onClick={onViewList}>Return List</button>

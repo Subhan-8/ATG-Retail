@@ -4,7 +4,7 @@ const nodemailer = require('nodemailer');
 const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const FormData = require('form-data');
-const { sendPDFDirect, sendMessageDirect } = require('../../whatsapp-bridge');
+const { sendPDFDirect, sendMessageDirect, startWhatsAppEngine, stopWhatsAppEngine } = require('../../whatsapp-bridge');
 const nodeFetch = require('node-fetch');
 const { URLSearchParams } = require('url');
 const { getCloudConfig, DEFAULT_CLOUD_SETTINGS, testCloudConnection, fetchWebOrderReceipt, supabase: cloudSupabase } = require('../../cloud-sync');
@@ -32,8 +32,8 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
           smtp_pass: email.smtpPass || null,
           sender_name: email.senderName || null,
           recipient_email: email.recipientEmail || null,
-          callmebot_phone: (wa.callmebotPhone || '').trim() || null,
-          callmebot_apikey: (wa.callmebotApiKey || '').trim() || null,
+          callmebot_phone: null,
+          callmebot_apikey: null,
           shop_name: (store.get('receiptSettings') || {}).businessName || null,
           updated_at: new Date().toISOString(),
         };
@@ -45,7 +45,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
           return { pushed: false, reason };
         }
         console.log('[SHOP-ALERT] Alert settings copied to the website');
-        return { pushed: true, email: Boolean(row.smtp_host && row.smtp_user && row.smtp_pass), whatsapp: Boolean(row.callmebot_phone && row.callmebot_apikey) };
+        return { pushed: true, email: Boolean(row.smtp_host && row.smtp_user && row.smtp_pass), whatsapp: false };
       } catch (err) {
         console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', err.message);
         return { pushed: false, reason: err.message };
@@ -294,6 +294,11 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
       try {
         store.set('whatsappSettings', settings);
+        if (settings && settings.enabled && settings.mode === 'web') {
+          startWhatsAppEngine();
+        } else {
+          stopWhatsAppEngine();
+        }
         const website = await pushShopNotifySettings();
         return { success: true, website };
       } catch (error) {
@@ -828,8 +833,10 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
   }
 
-  async function sendOrderConfirmation(order) {
+  // `only`: resend just these channels (the catch-up queue retries the ones that failed)
+  async function sendOrderConfirmation(order, { only = null } = {}) {
     const status = { email: 'skipped', whatsapp: 'skipped' };
+    const wanted = (ch) => !only || only.includes(ch);
     if (!order || !order.orderCode) return status;
 
     const shopName = (store.get('receiptSettings') || {}).businessName || 'Al-Touheed Garments';
@@ -846,7 +853,9 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
     // Email
     const email = store.get('emailSettings') || {};
-    if (!order.customerEmail) {
+    if (!wanted('email')) {
+      status.email = 'skipped';
+    } else if (!order.customerEmail) {
       status.email = 'no customer email';
     } else if (!email.smtpHost || !email.smtpUser || !email.smtpPass) {
       status.email = 'SMTP not configured';
@@ -884,34 +893,8 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       }
     }
 
-    // WhatsApp
-    const wa = store.get('whatsappSettings') || {};
-    if (!order.customerPhone) {
-      status.whatsapp = 'no customer phone';
-    } else if (wa.mode === 'web') {
-      try {
-        await sendMessageDirect(order.customerPhone, text);
-        status.whatsapp = 'sent';
-      } catch (err) {
-        status.whatsapp = `failed: ${err.message}`;
-      }
-    } else if (wa.phoneNumberId && wa.accessToken) {
-      try {
-        let to = order.customerPhone.replace(/[^0-9]/g, '');
-        if (to.startsWith('0')) to = '92' + to.substring(1);
-        const res = await nodeFetch(`https://graph.facebook.com/v18.0/${wa.phoneNumberId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${wa.accessToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
-        });
-        const json = await res.json().catch(() => ({}));
-        status.whatsapp = res.ok ? 'sent' : `failed: ${json?.error?.message || `HTTP ${res.status}`}`;
-      } catch (err) {
-        status.whatsapp = `failed: ${err.message}`;
-      }
-    } else {
-      status.whatsapp = 'WhatsApp not configured';
-    }
+    // WhatsApp is handled directly by the external Supabase WhatsApp agent
+    status.whatsapp = 'skipped (handled by Supabase agent)';
 
     console.log(`[ORDER-CONFIRM] #${order.orderNumber} (invoice ${order.invoiceNo}) → email: ${status.email}, whatsapp: ${status.whatsapp}`);
     return status;
@@ -1048,16 +1031,13 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
   }
 
   /**
-   * Email + WhatsApp to the shop for a web order ('new' on arrival, 'confirmed' on confirm).
-   * `skip`: channels the website already alerted for this order (web_orders.web_alerts).
+   * Email to the shop for a web order ('new' on arrival, 'confirmed' on confirm).
+   * WhatsApp alerts are handled directly by the external Supabase WhatsApp agent.
    */
   async function notifyShopOrder(order, stage = 'new', { skip = [] } = {}) {
     if (!order) return { email: 'no order', whatsapp: 'no order' };
-    const [email, whatsapp] = await Promise.all([
-      skip.includes('email') ? 'sent by website' : sendShopOrderEmail(order, stage),
-      skip.includes('whatsapp') ? 'sent by website' : sendShopWhatsapp(store, shopOrderText(order, stage), `${stage} order ${order.orderNumber}`),
-    ]);
-    return { email, whatsapp };
+    const email = skip.includes('email') ? 'sent by website' : await sendShopOrderEmail(order, stage);
+    return { email, whatsapp: 'skipped (handled by Supabase agent)' };
   }
 
   return { sendInvoiceEmail, sendInvoiceWhatsapp, sendOrderConfirmation, sendShopOrderEmail, notifyShopOrder, shopOrderText, pushShopNotifySettings };

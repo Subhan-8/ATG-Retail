@@ -336,6 +336,42 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
         }
   
         if (!item) return null;
+
+        // Website activity on this item, for the sale-page alert: checkout holds that are running
+        // and website orders still waiting for the shop to confirm them (their stock is taken).
+        item.web_activity = [];
+        if (cleanCode !== 'N') {
+          try {
+            const holds = db.prepare(`
+              SELECT web_order_number, MAX(customer_name) AS customer_name, SUM(quantity) AS qty, MAX(expires_at) AS expires_at
+              FROM stock_reservations
+              WHERE UPPER(TRIM(item_code)) = ? AND status = 'active' AND datetime(expires_at) > datetime('now')
+              GROUP BY web_order_number
+            `);
+            holds.bind([cleanCode]);
+            while (holds.step()) {
+              const h = holds.getAsObject();
+              item.web_activity.push({ type: 'hold', orderNumber: h.web_order_number, customerName: h.customer_name || '', quantity: h.qty || 0, expiresAt: h.expires_at });
+            }
+            holds.free();
+            const orders = db.prepare(`
+              SELECT s.web_order_number, s.customer_name, SUM(si.quantity) AS qty
+              FROM sales s
+              INNER JOIN sale_items si ON si.sale_id = s.id
+              WHERE s.web_status = 'pending' AND UPPER(TRIM(si.item_code)) = ?
+              GROUP BY s.id
+            `);
+            orders.bind([cleanCode]);
+            while (orders.step()) {
+              const o = orders.getAsObject();
+              item.web_activity.push({ type: 'order', orderNumber: o.web_order_number, customerName: o.customer_name || '', quantity: o.qty || 0 });
+            }
+            orders.free();
+          } catch (webErr) {
+            console.warn('[SALES] Web activity lookup failed:', webErr.message);
+          }
+        }
+
         if (item.photo_path && fs.existsSync(item.photo_path)) {
           try {
             const buffer = fs.readFileSync(item.photo_path);
@@ -846,6 +882,14 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
         insertItem.free();
   
         saveDatabase();
+
+        // Instant cloud stock sync for updated items
+        const updatedItemCodes = items.map(it => it.item_code).filter(Boolean);
+        if (updatedItemCodes.length > 0) {
+          syncStockInstant(db, { itemCodes: updatedItemCodes }).catch(err => {
+            console.warn('[CLOUD-SYNC] Failed instant stock sync on update-sale:', err.message);
+          });
+        }
   
         // Send updated invoice email if enabled
         // Enrich items with images for PDF
@@ -859,7 +903,7 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
                 const product = productStmt.getAsObject();
                 if (product.photo_path && fs.existsSync(product.photo_path)) {
                   const buffer = fs.readFileSync(product.photo_path);
-                  item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
+                  item.image = `data:image/png;base64,${buffer.toString('base64')}`;
                 }
               }
               productStmt.free();

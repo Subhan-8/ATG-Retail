@@ -12,6 +12,7 @@ if (typeof global.Request === 'undefined') global.Request = fetch.Request;
 if (typeof global.Response === 'undefined') global.Response = fetch.Response;
 if (typeof global.WebSocket === 'undefined') global.WebSocket = WebSocket;
 const { initWhatsApp } = require('./whatsapp-bridge');
+const { resolveMediaRequest } = require('./media-files');
 const { exec } = require('child_process');
 const { 
   syncSingleProduct, 
@@ -27,7 +28,12 @@ const {
   fetchWebOrderReceipt,
   handleStockReservation,
   handleStockReservationExpiry,
-  checkExpiredReservations
+  checkExpiredReservations,
+  runCloudCatchUp,
+  getCloudStatus,
+  setCloudQueueSaver,
+  registerCloudQueueHandler,
+  queueCloudWork
 } = require('./cloud-sync');
 
 // ── Session-aware UserData & Single Instance Lock ────────────────────────────
@@ -107,6 +113,14 @@ if (!gotTheLock) {
 
 // Points to C:\ProgramData\al-touheed-garments on Windows
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
+
+// atg-media://local/<file> serves gallery photos/videos from <photos>/media to the window (it
+// can't load file:// from the dev server). Must be declared privileged before 'ready'; `stream`
+// lets <video> seek.
+const { protocol } = require('electron');
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'atg-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 
 // Define userDataDir as a function to avoid calling app.getPath before ready
 const getUserDataDir = () => app.getPath('userData');
@@ -197,6 +211,7 @@ const isServerMode = networkMode === 'server';
 // or manage this PC's own configuration.
 const LOCAL_CHANNELS = new Set([
   'show-confirm-dialog',      // needs BrowserWindow.fromWebContents(event.sender)
+  'show-alert-dialog',        // same (OK-only message box, e.g. the sale-page web-hold alert)
   'select-backup-dir',        // needs dialog.showOpenDialog(mainWindow, ...)
   'get-printers',             // needs event.sender.getPrintersAsync()
   'print-raw',                // local printer hardware
@@ -335,6 +350,7 @@ const WRITE_EVENTS = {
   'adjust-stock': ['stock'],
   'save-product': ['products'],
   'update-item': ['products'],
+  'save-product-media': ['products'],
   'post-purchases': ['purchases', 'stock'],
   'post-sales-returns': ['sales'],
   'post-purchase-returns': ['purchases'],
@@ -390,6 +406,22 @@ ipcMain.handle('show-confirm-dialog', async (event, options) => {
     message: options.message || 'You have unsaved changes. Are you sure you want to exit without saving?'
   });
   return result.response === 1;
+});
+
+// OK-only native message box (same focus reasons as above). Resolves when the user presses OK.
+ipcMain.handle('show-alert-dialog', async (event, options = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  await dialog.showMessageBox(win, {
+    type: options.type || 'warning',
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: options.title || 'Al-Touheed Garments',
+    message: options.message || '',
+    detail: options.detail || undefined,
+  });
+  return true;
 });
 
 // Network settings and backup handlers are registered after app.whenReady()
@@ -622,9 +654,14 @@ ipcMain.on('update-window-menu', (event, windowStack) => {
 
 app.whenReady().then(async () => {
   initializeSharedEnvironment();
+  // Gallery previews (see registerSchemesAsPrivileged above); only files inside <photos>/media
+  protocol.registerFileProtocol('atg-media', (request, callback) => {
+    const filePath = resolveMediaRequest(request.url, sharedDataDir);
+    callback(filePath && fs.existsSync(filePath) ? { path: filePath } : { error: -6 /* FILE_NOT_FOUND */ });
+  });
   await initDatabase();
   if (isServerMode) {
-    initWhatsApp(ipcMain); // WhatsApp engine only runs on the server PC
+    initWhatsApp(ipcMain, store); // WhatsApp engine only runs on the server PC
   } else {
     // Client mode: register stub handlers so the proxy picks them up.
     // The real engine runs on PC1; PC2 forwards calls there automatically.
@@ -657,23 +694,25 @@ app.whenReady().then(async () => {
   // Orders page); assigned once the handlers are registered below (always before any import
   // promise resolves). The customer gets their code only when the shop confirms.
   let notifyNewWebOrder = () => {};
+  // Orders/holds picked up by syncPendingWebOrders: save, refresh every PC, alert, push stock
+  const handleImportedWebOrders = (imported) => {
+    if (!imported || imported.length === 0) return;
+    saveDatabase();
+    broadcastChange('sales');
+    broadcastChange('stock');
+    broadcastChange('products');
+    imported.forEach(res => {
+      if (res.saleId) notifyNewWebOrder(res);
+      if (res.affectedProductIds && res.affectedProductIds.length) {
+        syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
+      }
+    });
+    console.log(`[MAIN] ✅ Synced ${imported.length} web orders/holds and updated live stock.`);
+  };
   if (isServerMode) {
     // 1. Initial catch-up: process any pending web orders placed while app was offline
-    syncPendingWebOrders(db).then((imported) => {
-      if (imported && imported.length > 0) {
-        saveDatabase();
-        broadcastChange('sales');
-        broadcastChange('stock');
-        broadcastChange('products');
-        imported.forEach(res => {
-          notifyNewWebOrder(res);
-          if (res.affectedProductIds && res.affectedProductIds.length) {
-            syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
-          }
-        });
-        console.log(`[MAIN] ✅ Synced ${imported.length} web orders into sales and updated live stock.`);
-      }
-    }).catch(e => console.warn('[MAIN] Error in syncPendingWebOrders:', e.message));
+    syncPendingWebOrders(db).then(handleImportedWebOrders)
+      .catch(e => console.warn('[MAIN] Error in syncPendingWebOrders:', e.message));
 
     // 2. Realtime listener: process incoming web orders instantaneously as they are placed
     function handleIncomingWebOrder(newOrder) {
@@ -763,20 +802,7 @@ app.whenReady().then(async () => {
         }
       }).catch(() => {});
 
-      syncPendingWebOrders(db).then((imported) => {
-        if (imported && imported.length > 0) {
-          saveDatabase();
-          broadcastChange('sales');
-          broadcastChange('stock');
-          broadcastChange('products');
-          imported.forEach(res => {
-            notifyNewWebOrder(res);
-            if (res.affectedProductIds && res.affectedProductIds.length) {
-              syncStockInstant(db, { productIds: res.affectedProductIds }).catch(() => { });
-            }
-          });
-        }
-      }).catch(() => { });
+      syncPendingWebOrders(db).then(handleImportedWebOrders).catch(() => { });
     }, 30000);
   }
 
@@ -794,6 +820,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('sync-stock-instant', async (event, payload) => {
     return await syncStockInstant(db, payload || {});
   });
+
+  // Website connection + catch-up queue, for the sidebar indicator (client PCs ask the server)
+  ipcMain.handle('get-cloud-status', async () => getCloudStatus(db));
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -828,6 +857,58 @@ app.whenReady().then(async () => {
   };
   // Keep the website's copy of the alert settings current (it alerts the shop while this PC is off)
   if (isServerMode) invoiceSenders.pushShopNotifySettings().catch(() => {});
+
+  // ── Website catch-up queue (server PC only) ───────────────────────────────
+  // Website updates that failed while offline are kept in cloud_outbox and retried every
+  // minute. On reconnect, website orders/holds placed meanwhile are imported FIRST, then the
+  // stock of every live product is re-sent (see runCloudCatchUp in cloud-sync.js).
+  if (isServerMode) {
+    setCloudQueueSaver(saveDatabase);
+    // Customer's confirmation code (email only; WhatsApp is handled directly by external Supabase WhatsApp agent)
+    registerCloudQueueHandler('customer_code', async (saleId, payload) => {
+      const order = webOrders.loadWebOrder(parseInt(saleId, 10));
+      if (!order || order.status !== 'confirmed' || !order.orderCode) return true; // nothing to send any more
+      const channels = (Array.isArray(payload.only) && payload.only.length ? payload.only : ['email']).filter(ch => ch === 'email');
+      if (channels.length === 0) {
+        // WhatsApp was in the queued payload; clear it since Supabase agent handles WhatsApp texts
+        return true;
+      }
+      const status = await invoiceSenders.sendOrderConfirmation({
+        orderCode: order.orderCode,
+        orderNumber: order.orderNumber,
+        invoiceNo: order.invoiceNo,
+        invoiceDateTime: order.placedAt,
+        customerName: order.customerName,
+        customerEmail: order.email,
+        customerPhone: order.customerPhone,
+        totalAmount: order.total,
+      }, { only: channels });
+      const failed = channels.filter((ch) => String(status[ch] || '').startsWith('failed'));
+      if (!failed.length) {
+        console.log(`[WEB-ORDERS] 📨 Confirmation code for ${order.orderNumber} sent after reconnect`);
+        return true;
+      }
+      // Only resend what still failed next time
+      queueCloudWork(dbProxy, 'customer_code', saleId, { only: failed }, failed.map((ch) => status[ch]).join('; '));
+      return false;
+    });
+
+    let catchUpRunning = false;
+    const cloudCatchUp = () => {
+      if (catchUpRunning || isRestoring) return;
+      catchUpRunning = true;
+      runCloudCatchUp(dbProxy, {
+        onReconnect: () => syncPendingWebOrders(db).then(handleImportedWebOrders),
+      })
+        .then((res) => {
+          if (res && res.done) broadcastChange('products');
+        })
+        .catch((err) => console.warn('[CLOUD-SYNC] Catch-up pass failed:', err.message))
+        .finally(() => { catchUpRunning = false; });
+    };
+    setTimeout(cloudCatchUp, 15000);
+    setInterval(cloudCatchUp, 60000);
+  }
   require('./ipc/handlers/reports')(ipcMain, dbProxy);
 
   // Backup handlers — need loadDatabaseFromFile and state accessors
@@ -842,6 +923,12 @@ app.whenReady().then(async () => {
 
   // Network settings handlers
   require('./ipc/handlers/network')(ipcMain, store, networkMode, saveDatabase, app);
+});
+
+app.on('before-quit', () => {
+  try {
+    saveDatabase();
+  } catch (_) {}
 });
 
 app.on('window-all-closed', () => {

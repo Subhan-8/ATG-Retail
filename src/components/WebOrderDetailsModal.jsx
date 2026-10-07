@@ -349,6 +349,18 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
 
         {/* ── Modal Body ── */}
         <div className="web-order-modal-body">
+          {(order.stockConflicts || []).length > 0 && order.web_status !== 'cancelled' && (
+            <div className="wo-clash-banner">
+              <strong>⚠️ Stock clash: the shop didn't have enough of these when the order came in</strong>
+              <ul>
+                {order.stockConflicts.map((c) => (
+                  <li key={c.itemCode}><strong>{c.itemCode}</strong> {c.description}: ordered {c.ordered}, short by {c.short}</li>
+                ))}
+              </ul>
+              Probably sold in the shop while the website wasn't updated (internet down). Check the shelf before confirming;
+              if the piece is gone, cancel the order and refund the customer.
+            </div>
+          )}
           {/* Top Cards: Customer Info & Payment Details */}
           <div className="web-order-cards-grid">
             {/* Card 1: Customer & Delivery Details */}

@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronDown, Ruler, Truck, RotateCcw, Landmark } from 'lucide-react';
+import { Check, ChevronDown, Ruler, Truck, RotateCcw, Landmark, Play } from 'lucide-react';
 import { Product, ProductVariant } from '@/types';
 import { useCartStore } from '@/store';
 import { formatPrice } from '@/lib/utils';
@@ -43,7 +43,15 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
 
   // ── Gallery (swipeable, snaps per image) ─────────────────────────────────
-  const images = product.images.length ? product.images : ['/placeholder-clothing.svg'];
+  const images = useMemo(() => (product.images.length ? product.images : ['/placeholder-clothing.svg']), [product.images]);
+  // Photos first (so photo indexes match `images`), then any product videos
+  const slides = useMemo(
+    () => [
+      ...images.map((src) => ({ type: 'image' as const, src })),
+      ...(product.videos || []).map((src) => ({ type: 'video' as const, src })),
+    ],
+    [images, product.videos]
+  );
   const trackRef = useRef<HTMLDivElement>(null);
   const galleryRef = useRef<HTMLDivElement>(null);
   const [activeImage, setActiveImage] = useState(0);
@@ -60,7 +68,9 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
   // A photo that belongs to exactly one size/design selects it, so price and size follow the
   // swipe. Photos shared by several options (or the main photo) leave the shopper's choice alone.
   const selectFromImage = (idx: number) => {
-    const owners = available.filter((v) => v.imageUrl && v.imageUrl === images[idx]);
+    const slide = slides[idx];
+    if (!slide || slide.type !== 'image') return;
+    const owners = available.filter((v) => v.imageUrl && v.imageUrl === slide.src);
     if (owners.length !== 1) return;
     setSelectedId(owners[0].id);
     setNeedsChoice(false);
@@ -75,6 +85,13 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
     if (settleTimer.current) clearTimeout(settleTimer.current);
     settleTimer.current = setTimeout(() => selectFromImage(idx), 140);
   };
+
+  // A video keeps playing only while its slide is showing
+  useEffect(() => {
+    trackRef.current?.querySelectorAll('video').forEach((el) => {
+      if (Number(el.dataset.slide) !== activeImage && !el.paused) el.pause();
+    });
+  }, [activeImage]);
 
   const choose = (v: ProductVariant) => {
     setSelectedId(v.id);
@@ -123,18 +140,24 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
       <div className="max-w-7xl mx-auto lg:px-8 lg:pt-6 lg:grid lg:grid-cols-12 lg:gap-12 lg:items-start">
         {/* ── Gallery ───────────────────────────────────────────── */}
         <div ref={galleryRef} className="lg:col-span-7 scroll-mt-16 lg:flex lg:gap-4">
-          {images.length > 1 && (
+          {slides.length > 1 && (
             <div className="hidden lg:flex flex-col gap-3 w-[72px] shrink-0">
-              {images.map((src, i) => (
+              {slides.map((slide, i) => (
                 <button
-                  key={src}
+                  key={slide.src}
                   onClick={() => goToImage(i)}
-                  aria-label={`Show image ${i + 1}`}
+                  aria-label={slide.type === 'video' ? `Play video ${i + 1 - images.length}` : `Show image ${i + 1}`}
                   className={`relative aspect-[4/5] rounded-md overflow-hidden bg-surface ring-offset-2 ${
                     activeImage === i ? 'ring-1 ring-ink' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <Image src={src} alt="" fill sizes="72px" className="object-contain" />
+                  {slide.type === 'video' ? (
+                    <span className="absolute inset-0 flex items-center justify-center bg-ink text-white">
+                      <Play size={20} fill="currentColor" />
+                    </span>
+                  ) : (
+                    <Image src={slide.src} alt="" fill sizes="72px" className="object-contain" />
+                  )}
                 </button>
               ))}
             </div>
@@ -147,22 +170,34 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
               className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar bg-surface lg:rounded-[var(--radius-card)]"
               aria-roledescription="carousel"
             >
-              {images.map((src, i) => (
+              {slides.map((slide, i) => (
                 <div
-                  key={src}
+                  key={slide.src}
                   className="relative w-full shrink-0 snap-center h-[min(112vw,50vh)] lg:h-auto lg:aspect-[4/5]"
-                  aria-label={`Image ${i + 1} of ${images.length}`}
+                  aria-label={`${slide.type === 'video' ? 'Video' : 'Image'} ${i + 1} of ${slides.length}`}
                 >
-                  <Image
-                    src={src}
-                    alt={`${product.name}${i ? ` — image ${i + 1}` : ''}`}
-                    fill
-                    priority={i === 0}
-                    // Load every photo up front so a quick swipe never lands on a blank slide
-                    loading={i === 0 ? undefined : 'eager'}
-                    sizes="(max-width: 1024px) 100vw, 55vw"
-                    className="object-contain"
-                  />
+                  {slide.type === 'video' ? (
+                    // #t=0.1 makes iOS Safari show the first frame instead of a black box
+                    <video
+                      src={`${slide.src}#t=0.1`}
+                      data-slide={i}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="absolute inset-0 w-full h-full object-contain bg-ink"
+                    />
+                  ) : (
+                    <Image
+                      src={slide.src}
+                      alt={`${product.name}${i ? ` — image ${i + 1}` : ''}`}
+                      fill
+                      priority={i === 0}
+                      // Load every photo up front so a quick swipe never lands on a blank slide
+                      loading={i === 0 ? undefined : 'eager'}
+                      sizes="(max-width: 1024px) 100vw, 55vw"
+                      className="object-contain"
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -171,9 +206,10 @@ export function ProductDetailClient({ product: initialProduct, relatedProducts =
               <WishlistButton product={product} size={20} />
             </div>
 
-            {images.length > 1 && (
-              <div className="lg:hidden absolute bottom-3 right-3 bg-ink/70 text-white text-[11px] font-medium px-2 py-0.5 rounded-full">
-                {Math.min(activeImage, images.length - 1) + 1} / {images.length}
+            {/* Hidden on a video slide: it would sit on the video's own controls */}
+            {slides.length > 1 && slides[activeImage]?.type !== 'video' && (
+              <div className="lg:hidden absolute bottom-3 right-3 bg-ink/70 text-white text-[11px] font-medium px-2 py-0.5 rounded-full pointer-events-none">
+                {Math.min(activeImage, slides.length - 1) + 1} / {slides.length}
               </div>
             )}
           </div>

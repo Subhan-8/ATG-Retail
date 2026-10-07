@@ -1,5 +1,5 @@
 const { generateOrderCode } = require('../../order-code');
-const { updateCloudOrderStatus } = require('../../cloud-sync');
+const { updateCloudOrderStatus, queueCloudWork } = require('../../cloud-sync');
 
 /**
  * Web Orders page (src/components/WebOrders.jsx).
@@ -43,6 +43,8 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
       paymentStatus: (d.paymentStatus || pick(/Payment Status:\s*([^|]+)/i)).replace(/_/g, ' '), // pending_verification → pending verification
       receiptUrl,
       paymentMethod,
+      // Items the shop no longer had when the order came in (cloud-sync.js findStockConflicts)
+      stockConflicts: Array.isArray(d.stockConflicts) ? d.stockConflicts : [],
     };
   }
 
@@ -174,8 +176,9 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
       saveDatabase();
       console.log(`[WEB-ORDERS] ✅ ${s.web_order_number} confirmed by ${userName || 'unknown'} (code ${orderCode || '—'})`);
 
-      updateCloudOrderStatus(s.web_order_number, { order_status: 'confirmed' });
-      if (newCode) updateCloudOrderStatus(s.web_order_number, { confirmation_code: orderCode });
+      // With db: retried automatically if the internet is down right now
+      updateCloudOrderStatus(s.web_order_number, { order_status: 'confirmed' }, db);
+      if (newCode) updateCloudOrderStatus(s.web_order_number, { confirmation_code: orderCode }, db);
 
       const order = loadWebOrder(s.id);
       if (orderCode) {
@@ -188,7 +191,16 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
           customerEmail: order.email,
           customerPhone: order.customerPhone,
           totalAmount: order.total,
-        }).catch((err) => console.error('[WEB-ORDERS] Customer confirmation failed:', err.message));
+        })
+          .then((status) => {
+            // No internet / SMTP issue: resend just email later (WhatsApp is handled by Supabase agent)
+            const failed = ['email'].filter((ch) => String(status[ch] || '').startsWith('failed'));
+            if (failed.length) queueCloudWork(db, 'customer_code', s.id, { only: failed }, failed.map((ch) => status[ch]).join('; '));
+          })
+          .catch((err) => {
+            console.error('[WEB-ORDERS] Customer confirmation failed:', err.message);
+            queueCloudWork(db, 'customer_code', s.id, { only: ['email'] }, err.message);
+          });
       }
       notifyShopOrder(order, 'confirmed').catch(() => {});
 
@@ -235,7 +247,7 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
       if (itemCodes.length) {
         syncStockInstant(db, { itemCodes }).catch((err) => console.warn('[WEB-ORDERS] Stock sync after cancel failed:', err.message));
       }
-      updateCloudOrderStatus(s.web_order_number, { order_status: 'cancelled' });
+      updateCloudOrderStatus(s.web_order_number, { order_status: 'cancelled' }, db);
 
       return { success: true, orderNumber: s.web_order_number, restoredLines: items.length };
     } catch (err) {

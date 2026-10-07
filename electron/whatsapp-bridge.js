@@ -141,12 +141,38 @@ async function startWhatsAppEngine() {
     });
 }
 
-function initWhatsApp(ipcMain) {
-    startWhatsAppEngine();
+let appStore = null;
+
+async function stopWhatsAppEngine() {
+    if (client) {
+        console.log('[WHATSAPP-BRIDGE] Stopping WhatsApp Engine...');
+        try {
+            await client.destroy();
+        } catch (e) {
+            console.error('[WHATSAPP-BRIDGE] Error destroying client on stop:', e);
+        }
+        client = null;
+    }
+    connectionStatus = 'Disconnected';
+    lastQR = '';
+}
+
+function initWhatsApp(ipcMain, store = null) {
+    appStore = store;
+    const settings = store ? store.get('whatsappSettings') : null;
+    if (settings && settings.enabled && settings.mode === 'web') {
+        startWhatsAppEngine();
+    } else {
+        console.log('[WHATSAPP-BRIDGE] WhatsApp Web auto-start skipped (disabled or not in web mode)');
+    }
 
     // --- IPC Handlers (Register ONLY ONCE) ---
 
     ipcMain.handle('whatsapp-web-get-status', async () => {
+        const currentSettings = appStore ? appStore.get('whatsappSettings') : null;
+        if (currentSettings && currentSettings.enabled && currentSettings.mode === 'web' && !client && connectionStatus === 'Disconnected') {
+            startWhatsAppEngine();
+        }
         return { status: connectionStatus, qr: lastQR };
     });
 
@@ -257,4 +283,4 @@ async function sendPDFDirect(phone, pdfBuffer, filename, caption) {
     return await client.sendMessage(formatted, media, { caption: caption || '' });
 }
 
-module.exports = { initWhatsApp, sendMessageDirect, sendPDFDirect };
+module.exports = { initWhatsApp, startWhatsAppEngine, stopWhatsAppEngine, sendMessageDirect, sendPDFDirect };
