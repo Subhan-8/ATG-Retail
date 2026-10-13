@@ -864,6 +864,7 @@ app.whenReady().then(async () => {
   // stock of every live product is re-sent (see runCloudCatchUp in cloud-sync.js).
   if (isServerMode) {
     setCloudQueueSaver(saveDatabase);
+<<<<<<< HEAD
     // Customer's confirmation code (email only; WhatsApp is handled directly by external Supabase WhatsApp agent)
     registerCloudQueueHandler('customer_code', async (saleId, payload) => {
       const order = webOrders.loadWebOrder(parseInt(saleId, 10));
@@ -873,6 +874,13 @@ app.whenReady().then(async () => {
         // WhatsApp was in the queued payload; clear it since Supabase agent handles WhatsApp texts
         return true;
       }
+=======
+    // Customer's confirmation code (email / WhatsApp) that couldn't be sent when the order was confirmed
+    registerCloudQueueHandler('customer_code', async (saleId, payload) => {
+      const order = webOrders.loadWebOrder(parseInt(saleId, 10));
+      if (!order || order.status !== 'confirmed' || !order.orderCode) return true; // nothing to send any more
+      const channels = Array.isArray(payload.only) && payload.only.length ? payload.only : ['email', 'whatsapp'];
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
       const status = await invoiceSenders.sendOrderConfirmation({
         orderCode: order.orderCode,
         orderNumber: order.orderNumber,
@@ -889,7 +897,11 @@ app.whenReady().then(async () => {
         return true;
       }
       // Only resend what still failed next time
+<<<<<<< HEAD
       queueCloudWork(dbProxy, 'customer_code', saleId, { only: failed }, failed.map((ch) => status[ch]).join('; '));
+=======
+      if (failed.length < channels.length) queueCloudWork(dbProxy, 'customer_code', saleId, { only: failed }, failed.map((ch) => status[ch]).join('; '));
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
       return false;
     });
 

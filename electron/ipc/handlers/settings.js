@@ -893,8 +893,41 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       }
     }
 
+<<<<<<< HEAD
     // WhatsApp is handled directly by the external Supabase WhatsApp agent
     status.whatsapp = 'skipped (handled by Supabase agent)';
+=======
+    // WhatsApp
+    const wa = store.get('whatsappSettings') || {};
+    if (!wanted('whatsapp')) {
+      status.whatsapp = 'skipped';
+    } else if (!order.customerPhone) {
+      status.whatsapp = 'no customer phone';
+    } else if (wa.mode === 'web') {
+      try {
+        await sendMessageDirect(order.customerPhone, text);
+        status.whatsapp = 'sent';
+      } catch (err) {
+        status.whatsapp = `failed: ${err.message}`;
+      }
+    } else if (wa.phoneNumberId && wa.accessToken) {
+      try {
+        let to = order.customerPhone.replace(/[^0-9]/g, '');
+        if (to.startsWith('0')) to = '92' + to.substring(1);
+        const res = await nodeFetch(`https://graph.facebook.com/v18.0/${wa.phoneNumberId}/messages`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${wa.accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
+        });
+        const json = await res.json().catch(() => ({}));
+        status.whatsapp = res.ok ? 'sent' : `failed: ${json?.error?.message || `HTTP ${res.status}`}`;
+      } catch (err) {
+        status.whatsapp = `failed: ${err.message}`;
+      }
+    } else {
+      status.whatsapp = 'WhatsApp not configured';
+    }
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
 
     console.log(`[ORDER-CONFIRM] #${order.orderNumber} (invoice ${order.invoiceNo}) → email: ${status.email}, whatsapp: ${status.whatsapp}`);
     return status;
