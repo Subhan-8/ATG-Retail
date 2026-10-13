@@ -212,7 +212,11 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                                     </thead>
                                     <tbody>
                                         {returnItems.map((item, i) => {
-                                            const isWeb = Boolean(item.is_web_sale === 1 || item.is_web_sale === true || (item.web_price && item.web_price === item.price) || (selectedReturn.invoice_no && selectedReturn.invoice_no.toUpperCase().startsWith('ATG-')));
+                                            const isWeb = Boolean(
+                                                (selectedReturn.invoice_no && (selectedReturn.invoice_no.toUpperCase().startsWith('ATG-') || selectedReturn.invoice_no.toLowerCase().includes('web'))) ||
+                                                (item.sold_invoice_no && (item.sold_invoice_no.toUpperCase().startsWith('ATG-') || item.sold_invoice_no.toLowerCase().includes('web'))) ||
+                                                (item.is_web_sale === 1 && !selectedReturn.invoice_no)
+                                            );
                                             return (
                                                 <tr key={i}>
                                                     <td className="item-no-cell">

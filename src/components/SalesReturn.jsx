@@ -93,15 +93,24 @@ function SalesReturn({ onExit, onSaveSuccess, onViewList, returnToEdit, currentU
                             const webPrice = found ? (found.web_price || found.sale_rate || 0) : (item.web_price || item.price || 0);
 
                             // Determine if this item was sold on website
-                            const isWebSale = Boolean(
-                                item.is_web_sale === 1 ||
-                                item.is_web_sale === true ||
-                                (soldInfo && soldInfo.isWebSale) ||
-                                (item.sold_invoice_no && (item.sold_invoice_no.toUpperCase().startsWith('ATG-') || item.sold_invoice_no.toLowerCase().includes('web'))) ||
+                            const isReturnFromWeb = Boolean(
                                 (data.invoice_no && (data.invoice_no.toUpperCase().startsWith('ATG-') || data.invoice_no.toLowerCase().includes('web'))) ||
-                                (returnToEdit.invoice_no && (returnToEdit.invoice_no.toUpperCase().startsWith('ATG-') || returnToEdit.invoice_no.toLowerCase().includes('web'))) ||
-                                (item.web_price && item.web_price === item.price && item.price !== desktopRate)
+                                (returnToEdit.invoice_no && (returnToEdit.invoice_no.toUpperCase().startsWith('ATG-') || returnToEdit.invoice_no.toLowerCase().includes('web')))
                             );
+                            const isItemInvWeb = Boolean(
+                                item.sold_invoice_no && (item.sold_invoice_no.toUpperCase().startsWith('ATG-') || item.sold_invoice_no.toLowerCase().includes('web'))
+                            );
+
+                            let isWebSale = false;
+                            if (isReturnFromWeb || isItemInvWeb) {
+                                isWebSale = true;
+                            } else if (soldInfo && soldInfo.found) {
+                                // If soldInfo queried the sale, its isWebSale flag is authoritative
+                                isWebSale = Boolean(soldInfo.isWebSale);
+                            } else {
+                                // Fallback: only if explicitly flagged as web sale
+                                isWebSale = Boolean(item.is_web_sale === 1 || item.is_web_sale === true);
+                            }
 
                             const soldRate = (item.sold_rate !== null && item.sold_rate !== undefined)
                                 ? item.sold_rate
