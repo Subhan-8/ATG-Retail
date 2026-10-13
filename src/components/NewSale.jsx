@@ -334,12 +334,71 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             rateField.select();
           }
         } else {
-          codeRefs.current[newIndex]?.focus();
+          // Focus scan input for rapid next item entry
+          inputRef.current?.focus();
+          inputRef.current?.select();
         }
-      }, 120);
+      }, 50);
     });
   };
 
+<<<<<<< HEAD
+  // The item is on hold in a website checkout, in a website order waiting for confirmation,
+  // or a live item with 0 stock / on hold:
+  // native alert popup the cashier must press OK on
+  const alertWebActivity = async (code, found, effectiveRemaining) => {
+    if (!found) return;
+    const activity = Array.isArray(found?.web_activity) ? found.web_activity : [];
+    const isLiveOnWeb = Boolean(found.is_live);
+    const isHeldOnline = (found.reserved_stock || 0) > 0 || activity.some(a => a.type === 'hold');
+    const isZeroStock = effectiveRemaining !== null && effectiveRemaining !== undefined && effectiveRemaining <= 0;
+
+    // Case 1: Website activity present (pending orders or active reservations)
+    if (activity.length > 0) {
+      const lines = activity.map((a) => {
+        const who = a.customerName ? ` (${a.customerName})` : '';
+        if (a.type === 'hold') {
+          const until = a.expiresAt ? new Date(a.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+          return `• ON HOLD: ${a.quantity} pc for ${a.orderNumber}${who}, paying on the website${until ? ` until ${until}` : ''}`;
+        }
+        return `• SOLD ON WEBSITE: ${a.quantity} pc in ${a.orderNumber}${who}, waiting for confirmation on the Web Orders page`;
+      });
+      await ipcRenderer.invoke('show-alert-dialog', {
+        title: 'Website order / hold on this item',
+        message: isZeroStock
+          ? `${code}: no piece left to sell. It is on hold / sold on the website.`
+          : `${code} is on hold / sold on the website`,
+        detail: `${lines.join('\n')}\n\n${isZeroStock
+          ? 'Keep the piece for the website customer.'
+          : `${effectiveRemaining} piece(s) free to sell here. Keep the website customer's piece(s) aside.`}`,
+      }).catch(() => {});
+      return;
+    }
+
+    // Case 2: Held in online checkout (reserved_stock > 0) without web_activity rows
+    if (isHeldOnline) {
+      await ipcRenderer.invoke('show-alert-dialog', {
+        title: 'Website Hold on this item',
+        message: isZeroStock
+          ? `❌ Cannot add ${code}: Temporarily held in an online checkout (${found.reserved_stock} reserved)!`
+          : `⚠️ ${code} is on hold on website (${found.reserved_stock} reserved)`,
+        detail: isZeroStock
+          ? 'A customer is currently checking out with this item on the website.\nNo pieces left to sell in-store.'
+          : `${effectiveRemaining} piece(s) free to sell here. Keep the online customer's piece(s) aside.`,
+      }).catch(() => {});
+      return;
+    }
+
+    // Case 3: Live on website with 0 stock
+    if (isLiveOnWeb && isZeroStock) {
+      await ipcRenderer.invoke('show-alert-dialog', {
+        title: 'Live Item - Zero Stock',
+        message: `❌ Cannot add ${code}: Item is LIVE on website with 0 stock!`,
+        detail: `Available stock is 0. This item is active on the website and cannot be sold in-store with zero stock.`,
+      }).catch(() => {});
+      return;
+    }
+=======
   // The item is on hold in a website checkout, or in a website order waiting for confirmation:
   // native alert the cashier must press OK on (find-item-by-code → web_activity)
   const alertWebActivity = async (code, found, effectiveRemaining) => {
@@ -363,6 +422,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         ? 'Keep the piece for the website customer.'
         : `${effectiveRemaining} piece(s) free to sell here. Keep the website customer's piece(s) aside.`}`,
     }).catch(() => {});
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
   };
 
   const addItemByCode = async (code) => {
@@ -371,6 +431,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     const found = await ipcRenderer.invoke('find-item-by-code', cleaned);
     if (!found) {
       setMessage(`Item ${cleaned} not found`);
+      setDraftCode('');
+      setTimeout(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }, 50);
       return;
     }
 
@@ -387,11 +452,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
       await alertWebActivity(cleaned, found, effectiveRemaining);
 
       const isLiveOnWeb = Boolean(found.is_live);
-      const isHeldOnline = found.reserved_stock > 0;
+      const isHeldOnline = (found.reserved_stock || 0) > 0;
 
       // LIVE-on-website items, and items held in an online checkout, MUST NOT be added when stock is 0
       if ((isLiveOnWeb || isHeldOnline) && effectiveRemaining !== null && effectiveRemaining <= 0) {
-        const isReserved = found.reserved_stock > 0;
+        const isReserved = (found.reserved_stock || 0) > 0;
         setMessage(
           isReserved
             ? `❌ Cannot add ${cleaned}: Temporarily held in an online checkout (${found.reserved_stock} reserved)!`
@@ -399,6 +464,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         );
         setTimeout(() => setMessage(''), 4500);
         setDraftCode('');
+        setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 50);
         return;
       }
 
@@ -770,6 +839,10 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
             ? `❌ Cannot change to ${currentCode}: Temporarily held in an online checkout (${found.reserved_stock} reserved)!`
             : `❌ Cannot change to ${currentCode}: Item is LIVE on website with 0 stock!`);
           setTimeout(() => setMessage(''), 4000);
+          setTimeout(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }, 80);
           return;
         }
 
@@ -930,14 +1003,18 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
 
   const addFromDraft = async () => {
     const code = String(draftCode || '').trim().toUpperCase();
+    if (!code) return;
     const isN = code === 'N';
-    await addItemByCode(draftCode);
-    // For N item, don't focus back to input - let addItemToList handle focus
-    // Add a small delay to ensure addItemToList has finished its focus operation
-    if (!isN) {
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 200);
+    try {
+      await addItemByCode(code);
+    } finally {
+      // For N item, don't focus back to input - let addItemToList handle focus to rate
+      if (!isN) {
+        setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 60);
+      }
     }
   };
 

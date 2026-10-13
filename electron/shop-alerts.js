@@ -38,25 +38,7 @@ async function sendOne(settings, to, text) {
 
 /** @returns {Promise<string>} 'sent' | reason it wasn't */
 async function sendShopWhatsapp(store, text, label = 'alert') {
-  try {
-    const settings = store.get('whatsappSettings') || {};
-    const numbers = alertNumbers(settings);
-    if (!numbers.length) return 'no alert number set';
-    const results = [];
-    for (const to of numbers) {
-      try {
-        await sendOne(settings, to, text);
-        results.push(`${to}: sent`);
-      } catch (err) {
-        results.push(`${to}: failed (${err.message})`);
-      }
-    }
-    console.log(`[SHOP-ALERT] WhatsApp ${label} → ${results.join(', ')}`);
-    return results.every((r) => r.endsWith('sent')) ? 'sent' : results.join(', ');
-  } catch (err) {
-    console.warn(`[SHOP-ALERT] WhatsApp ${label} failed:`, err.message);
-    return `failed: ${err.message}`;
-  }
+  return 'skipped (handled by Supabase agent)';
 }
 
 const rs = (n) => `Rs ${Math.round(Number(n) || 0).toLocaleString()}`;

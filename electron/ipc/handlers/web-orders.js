@@ -193,13 +193,22 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
           totalAmount: order.total,
         })
           .then((status) => {
+<<<<<<< HEAD
+            // No internet / SMTP issue: resend just email later (WhatsApp is handled by Supabase agent)
+            const failed = ['email'].filter((ch) => String(status[ch] || '').startsWith('failed'));
+=======
             // No internet / WhatsApp offline: resend just the failed channel(s) later
             const failed = ['email', 'whatsapp'].filter((ch) => String(status[ch] || '').startsWith('failed'));
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
             if (failed.length) queueCloudWork(db, 'customer_code', s.id, { only: failed }, failed.map((ch) => status[ch]).join('; '));
           })
           .catch((err) => {
             console.error('[WEB-ORDERS] Customer confirmation failed:', err.message);
+<<<<<<< HEAD
+            queueCloudWork(db, 'customer_code', s.id, { only: ['email'] }, err.message);
+=======
             queueCloudWork(db, 'customer_code', s.id, { only: ['email', 'whatsapp'] }, err.message);
+>>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
           });
       }
       notifyShopOrder(order, 'confirmed').catch(() => {});

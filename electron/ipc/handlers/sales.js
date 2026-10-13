@@ -882,6 +882,14 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
         insertItem.free();
   
         saveDatabase();
+
+        // Instant cloud stock sync for updated items
+        const updatedItemCodes = items.map(it => it.item_code).filter(Boolean);
+        if (updatedItemCodes.length > 0) {
+          syncStockInstant(db, { itemCodes: updatedItemCodes }).catch(err => {
+            console.warn('[CLOUD-SYNC] Failed instant stock sync on update-sale:', err.message);
+          });
+        }
   
         // Send updated invoice email if enabled
         // Enrich items with images for PDF
@@ -895,7 +903,7 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
                 const product = productStmt.getAsObject();
                 if (product.photo_path && fs.existsSync(product.photo_path)) {
                   const buffer = fs.readFileSync(product.photo_path);
-                  item.image = `data: image / png; base64, ${buffer.toString('base64')} `;
+                  item.image = `data:image/png;base64,${buffer.toString('base64')}`;
                 }
               }
               productStmt.free();
