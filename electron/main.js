@@ -14,12 +14,12 @@ if (typeof global.WebSocket === 'undefined') global.WebSocket = WebSocket;
 const { initWhatsApp } = require('./whatsapp-bridge');
 const { resolveMediaRequest } = require('./media-files');
 const { exec } = require('child_process');
-const { 
-  syncSingleProduct, 
-  syncStockInstant, 
-  syncAllProductsToCloud, 
-  startRealtimeOrderListener, 
-  processWebOrderToSale, 
+const {
+  syncSingleProduct,
+  syncStockInstant,
+  syncAllProductsToCloud,
+  startRealtimeOrderListener,
+  processWebOrderToSale,
   syncPendingWebOrders,
   getCloudConfig,
   DEFAULT_CLOUD_SETTINGS,
@@ -693,7 +693,7 @@ app.whenReady().then(async () => {
   // Emails the shop the full details of a newly arrived order (awaiting confirmation on the Web
   // Orders page); assigned once the handlers are registered below (always before any import
   // promise resolves). The customer gets their code only when the shop confirms.
-  let notifyNewWebOrder = () => {};
+  let notifyNewWebOrder = () => { };
   // Orders/holds picked up by syncPendingWebOrders: save, refresh every PC, alert, push stock
   const handleImportedWebOrders = (imported) => {
     if (!imported || imported.length === 0) return;
@@ -800,7 +800,7 @@ app.whenReady().then(async () => {
           broadcastChange('products');
           console.log(`[MAIN] ⏰ Released ${expired.length} expired reservations back to inventory.`);
         }
-      }).catch(() => {});
+      }).catch(() => { });
 
       syncPendingWebOrders(db).then(handleImportedWebOrders).catch(() => { });
     }, 30000);
@@ -850,13 +850,13 @@ app.whenReady().then(async () => {
   notifyNewWebOrder = (imported) => {
     try {
       const order = imported && imported.saleId ? webOrders.loadWebOrder(imported.saleId) : null;
-      if (order) invoiceSenders.notifyShopOrder(order, 'new', { skip: imported.webAlerts || [] }).catch(() => {});
+      if (order) invoiceSenders.notifyShopOrder(order, 'new', { skip: imported.webAlerts || [] }).catch(() => { });
     } catch (err) {
       console.error('[WEB-ORDERS] New order email failed:', err.message);
     }
   };
   // Keep the website's copy of the alert settings current (it alerts the shop while this PC is off)
-  if (isServerMode) invoiceSenders.pushShopNotifySettings().catch(() => {});
+  if (isServerMode) invoiceSenders.pushShopNotifySettings().catch(() => { });
 
   // ── Website catch-up queue (server PC only) ───────────────────────────────
   // Website updates that failed while offline are kept in cloud_outbox and retried every
@@ -864,7 +864,6 @@ app.whenReady().then(async () => {
   // stock of every live product is re-sent (see runCloudCatchUp in cloud-sync.js).
   if (isServerMode) {
     setCloudQueueSaver(saveDatabase);
-<<<<<<< HEAD
     // Customer's confirmation code (email only; WhatsApp is handled directly by external Supabase WhatsApp agent)
     registerCloudQueueHandler('customer_code', async (saleId, payload) => {
       const order = webOrders.loadWebOrder(parseInt(saleId, 10));
@@ -874,13 +873,6 @@ app.whenReady().then(async () => {
         // WhatsApp was in the queued payload; clear it since Supabase agent handles WhatsApp texts
         return true;
       }
-=======
-    // Customer's confirmation code (email / WhatsApp) that couldn't be sent when the order was confirmed
-    registerCloudQueueHandler('customer_code', async (saleId, payload) => {
-      const order = webOrders.loadWebOrder(parseInt(saleId, 10));
-      if (!order || order.status !== 'confirmed' || !order.orderCode) return true; // nothing to send any more
-      const channels = Array.isArray(payload.only) && payload.only.length ? payload.only : ['email', 'whatsapp'];
->>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
       const status = await invoiceSenders.sendOrderConfirmation({
         orderCode: order.orderCode,
         orderNumber: order.orderNumber,
@@ -897,11 +889,7 @@ app.whenReady().then(async () => {
         return true;
       }
       // Only resend what still failed next time
-<<<<<<< HEAD
       queueCloudWork(dbProxy, 'customer_code', saleId, { only: failed }, failed.map((ch) => status[ch]).join('; '));
-=======
-      if (failed.length < channels.length) queueCloudWork(dbProxy, 'customer_code', saleId, { only: failed }, failed.map((ch) => status[ch]).join('; '));
->>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
       return false;
     });
 
@@ -940,7 +928,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   try {
     saveDatabase();
-  } catch (_) {}
+  } catch (_) { }
 });
 
 app.on('window-all-closed', () => {

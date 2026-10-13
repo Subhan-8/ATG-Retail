@@ -11,543 +11,543 @@ const { getCloudConfig, DEFAULT_CLOUD_SETTINGS, testCloudConnection, fetchWebOrd
 const { sendShopWhatsapp, rs: rsShort } = require('../../shop-alerts');
 
 module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSettings, db, saveDatabase, getWebOrderHandler = () => null) {
-    /**
-     * Copies Email Settings + WhatsApp Settings → "Website alerts (CallMeBot)" to the private
-     * Supabase table shop_notify_settings (supabase/migrations/shop_notifications.sql), so the
-     * website can alert the shop about holds and new orders while this PC is off
-     * (web/src/lib/shop-alerts.ts). Only the server PC calls this (save handlers run there).
-     */
-    async function pushShopNotifySettings() {
-      try {
-        const cloud = getCloudConfig();
-        if (!cloud.supabaseUrl || !cloud.supabaseServiceKey) return { pushed: false, reason: 'Cloud settings missing' };
-        const email = store.get('emailSettings') || {};
-        const wa = store.get('whatsappSettings') || {};
-        const row = {
-          id: 1,
-          smtp_host: email.smtpHost || null,
-          smtp_port: parseInt(email.smtpPort || '587', 10) || 587,
-          smtp_secure: Boolean(email.smtpSecure),
-          smtp_user: email.smtpUser || null,
-          smtp_pass: email.smtpPass || null,
-          sender_name: email.senderName || null,
-          recipient_email: email.recipientEmail || null,
-          callmebot_phone: null,
-          callmebot_apikey: null,
-          shop_name: (store.get('receiptSettings') || {}).businessName || null,
-          updated_at: new Date().toISOString(),
-        };
-        const { error } = await cloudSupabase.from('shop_notify_settings').upsert(row, { onConflict: 'id' });
-        if (error) {
-          const missing = /shop_notify_settings/i.test(error.message || '') || ['42P01', 'PGRST205'].includes(error.code);
-          const reason = missing ? 'Run supabase/migrations/shop_notifications.sql in Supabase to turn on website alerts.' : error.message;
-          console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', reason);
-          return { pushed: false, reason };
-        }
-        console.log('[SHOP-ALERT] Alert settings copied to the website');
-        return { pushed: true, email: Boolean(row.smtp_host && row.smtp_user && row.smtp_pass), whatsapp: false };
-      } catch (err) {
-        console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', err.message);
-        return { pushed: false, reason: err.message };
+  /**
+   * Copies Email Settings + WhatsApp Settings → "Website alerts (CallMeBot)" to the private
+   * Supabase table shop_notify_settings (supabase/migrations/shop_notifications.sql), so the
+   * website can alert the shop about holds and new orders while this PC is off
+   * (web/src/lib/shop-alerts.ts). Only the server PC calls this (save handlers run there).
+   */
+  async function pushShopNotifySettings() {
+    try {
+      const cloud = getCloudConfig();
+      if (!cloud.supabaseUrl || !cloud.supabaseServiceKey) return { pushed: false, reason: 'Cloud settings missing' };
+      const email = store.get('emailSettings') || {};
+      const wa = store.get('whatsappSettings') || {};
+      const row = {
+        id: 1,
+        smtp_host: email.smtpHost || null,
+        smtp_port: parseInt(email.smtpPort || '587', 10) || 587,
+        smtp_secure: Boolean(email.smtpSecure),
+        smtp_user: email.smtpUser || null,
+        smtp_pass: email.smtpPass || null,
+        sender_name: email.senderName || null,
+        recipient_email: email.recipientEmail || null,
+        callmebot_phone: null,
+        callmebot_apikey: null,
+        shop_name: (store.get('receiptSettings') || {}).businessName || null,
+        updated_at: new Date().toISOString(),
+      };
+      const { error } = await cloudSupabase.from('shop_notify_settings').upsert(row, { onConflict: 'id' });
+      if (error) {
+        const missing = /shop_notify_settings/i.test(error.message || '') || ['42P01', 'PGRST205'].includes(error.code);
+        const reason = missing ? 'Run supabase/migrations/shop_notifications.sql in Supabase to turn on website alerts.' : error.message;
+        console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', reason);
+        return { pushed: false, reason };
       }
+      console.log('[SHOP-ALERT] Alert settings copied to the website');
+      return { pushed: true, email: Boolean(row.smtp_host && row.smtp_user && row.smtp_pass), whatsapp: false };
+    } catch (err) {
+      console.warn('[SHOP-ALERT] Could not copy alert settings to the website:', err.message);
+      return { pushed: false, reason: err.message };
     }
+  }
 
-    // ==================== PAYMENT ACCOUNTS HANDLERS ====================
-    // Stored in the server's electron-store so all PCs share the same saved
-    // JazzCash/EasyPaisa account numbers and per-method defaults.
-  
-    ipcMain.handle('get-payment-accounts', async () => {
-      return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
-    });
-  
-    ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {
-      store.set('paymentAccounts', { savedAccounts, defaultAccounts });
-      return { success: true };
-    });
-  
-    // ==================== RECEIPT SETTINGS HANDLERS ====================
-    // Stored in the server's electron-store so both PCs print receipts with
-    // the same business name / address / phone / footer and QR code.
-  
-    ipcMain.handle('get-receipt-settings', async () => {
-      try {
-        const settings = store.get('receiptSettings') || {};
-        const cloud = getCloudConfig();
-        const websiteUrl = settings.websiteUrl || cloud.websiteUrl || 'https://atg-brown.vercel.app/';
-        const showWebsiteQr = settings.showWebsiteQr !== undefined ? settings.showWebsiteQr : true;
-        let websiteQrCode = '';
-        try {
-          websiteQrCode = await QRCode.toDataURL(websiteUrl, { margin: 1, width: 140 });
-        } catch (_) {}
-  
-        return {
-          businessName: settings.businessName || 'AL-TOUHEED GARMENTS',
-          address: settings.address || 'Your Address Here',
-          phone: settings.phone || 'Contact: 03XX-XXXXXXX',
-          footerText: settings.footerText || 'Visit Again!',
-          printer: settings.printer || '',
-          websiteUrl,
-          showWebsiteQr,
-          websiteQrCode
-        };
-      } catch (error) {
-        console.error('Error getting receipt settings:', error);
-        return null;
-      }
-    });
-  
-    ipcMain.handle('save-receipt-settings', async (event, settings) => {
-      try {
-        store.set('receiptSettings', settings);
-        let websiteQrCode = '';
-        if (settings.websiteUrl) {
-          try {
-            websiteQrCode = await QRCode.toDataURL(settings.websiteUrl, { margin: 1, width: 140 });
-          } catch (_) {}
-        }
-        return { success: true, websiteQrCode };
-      } catch (error) {
-        console.error('Error saving receipt settings:', error);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    // ==================== CLOUD / SUPABASE SETTINGS HANDLERS ====================
-  
-    ipcMain.handle('get-cloud-settings', async () => {
-      try {
-        const config = getCloudConfig();
-        let websiteQrCode = '';
-        try {
-          websiteQrCode = await QRCode.toDataURL(config.websiteUrl || 'https://atg-brown.vercel.app/', { margin: 1, width: 160 });
-        } catch (_) {}
-        return { ...config, websiteQrCode };
-      } catch (error) {
-        console.error('Error getting cloud settings:', error);
-        return DEFAULT_CLOUD_SETTINGS;
-      }
-    });
-  
-    ipcMain.handle('save-cloud-settings', async (event, settings) => {
-      try {
-        store.set('cloudSettings', {
-          supabaseUrl: (settings.supabaseUrl || '').trim(),
-          supabaseAnonKey: (settings.supabaseAnonKey || '').trim(),
-          supabaseServiceKey: (settings.supabaseServiceKey || '').trim(),
-          websiteUrl: (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/'
-        });
-  
-        // Also sync websiteUrl to receiptSettings so thermal invoices get the updated URL
-        const rSettings = store.get('receiptSettings') || {};
-        rSettings.websiteUrl = (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/';
-        store.set('receiptSettings', rSettings);
-  
-        // Re-initialize cloud sync with new credentials & restart order listener
-        reloadCloudSettings(db, getWebOrderHandler());
-  
-        let websiteQrCode = '';
-        try {
-          websiteQrCode = await QRCode.toDataURL(rSettings.websiteUrl, { margin: 1, width: 160 });
-        } catch (_) {}
-  
-        return { success: true, websiteQrCode };
-      } catch (error) {
-        console.error('Error saving cloud settings:', error);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    ipcMain.handle('test-cloud-settings', async (event, settings) => {
-      try {
-        return await testCloudConnection(settings);
-      } catch (error) {
-        return { success: false, error: error.message };
-      }
-    });
-  
-    ipcMain.handle('generate-qr-code', async (event, text, options = {}) => {
-      try {
-        const dataUrl = await QRCode.toDataURL(text || 'https://atg-brown.vercel.app/', {
-          margin: options.margin !== undefined ? options.margin : 1,
-          width: options.width || 160
-        });
-        return { success: true, dataUrl };
-      } catch (err) {
-        return { success: false, error: err.message };
-      }
-    });
-  
-    ipcMain.handle('get-web-order-receipt', async (event, payload = {}) => {
-      try {
-        const res = await fetchWebOrderReceipt(db, payload.webOrderNumber, payload.saleId);
-        if (res && res.success) {
-          saveDatabase();
-        }
-        return res;
-      } catch (err) {
-        return { success: false, error: err.message };
-      }
-    });
-  
-    // ==================== EMAIL SETTINGS HANDLERS ====================
-  
-    ipcMain.handle('get-email-settings', async () => {
-      try {
-        const settings = store.get('emailSettings');
-        return settings || {
-          enabled: false,
-          smtpHost: 'smtp.gmail.com',
-          smtpPort: '587',
-          smtpSecure: false,
-          smtpUser: '',
-          smtpPass: '',
-          recipientEmail: '',
-          senderName: 'Al-Touheed Garments'
-        };
-      } catch (error) {
-        console.error('Error getting email settings:', error);
-        return null;
-      }
-    });
-  
-    ipcMain.handle('save-email-settings', async (event, settings) => {
-      try {
-        store.set('emailSettings', settings);
-        // The website sends order alerts with these too (works when this PC is off)
-        const website = await pushShopNotifySettings();
-        return { success: true, website };
-      } catch (error) {
-        console.error('Error saving email settings:', error);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    ipcMain.handle('test-email', async (event, settings) => {
-      try {
-        const transporter = nodemailer.createTransport({
-          host: settings.smtpHost,
-          port: parseInt(settings.smtpPort),
-          secure: settings.smtpSecure,
-          auth: {
-            user: settings.smtpUser,
-            pass: settings.smtpPass
-          }
-        });
-  
-        await transporter.sendMail({
-          from: `"${settings.senderName}" < ${settings.smtpUser}> `,
-          to: settings.recipientEmail || settings.smtpUser,
-          subject: 'Test Email - Al-Touheed Garments',
-          text: 'This is a test email from Al-Touheed Garments billing system.',
-          html: '<p>This is a <b>test email</b> from Al-Touheed Garments billing system.</p><p>Your email settings are working correctly!</p>'
-        });
-  
-        return { success: true };
-      } catch (error) {
-        console.error('Error sending test email:', error);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    // ==================== WHATSAPP SETTINGS HANDLERS ====================
-  
-    ipcMain.handle('get-whatsapp-settings', async () => {
-      try {
-        const settings = store.get('whatsappSettings');
-        return settings || {
-          enabled: false,
-          phoneNumberId: '',
-          accessToken: '',
-          alwaysSendTo: ''
-        };
-      } catch (error) {
-        console.error('Error getting whatsapp settings:', error);
-        return null;
-      }
-    });
-  
-    // WhatsApp Settings → "Website alerts (CallMeBot)" → Send Test (form values, not yet saved)
-    ipcMain.handle('test-callmebot', async (event, { phone, apiKey } = {}) => {
-      try {
-        let to = String(phone || '').replace(/[^\d+]/g, '');
-        if (to.startsWith('0')) to = `+92${to.slice(1)}`;
-        if (!to.startsWith('+')) to = `+${to}`;
-        if (to.replace(/\D/g, '').length < 10 || !apiKey) return { success: false, error: 'Enter your WhatsApp number and the CallMeBot API key first.' };
-        const url = `https://api.callmebot.com/whatsapp.php?${new URLSearchParams({ phone: to, text: '✅ Test from ATG — website order alerts will arrive here, even when the shop PC is off.', apikey: String(apiKey).trim() })}`;
-        const res = await nodeFetch(url, { timeout: 15000 });
-        const body = await res.text();
-        if (!res.ok || /APIKey is invalid|not allowed|ERROR:/i.test(body.slice(0, 600))) {
-          return { success: false, error: body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || `HTTP ${res.status}` };
-        }
-        return { success: true };
-      } catch (err) {
-        return { success: false, error: err.message };
-      }
-    });
+  // ==================== PAYMENT ACCOUNTS HANDLERS ====================
+  // Stored in the server's electron-store so all PCs share the same saved
+  // JazzCash/EasyPaisa account numbers and per-method defaults.
 
-    // WhatsApp Settings → "Web Order Alerts To" → Send Test (uses the form's unsaved values)
-    ipcMain.handle('test-shop-whatsapp', async (event, settings) => {
-      const formStore = { get: (key) => (key === 'whatsappSettings' ? { ...(store.get('whatsappSettings') || {}), ...(settings || {}) } : store.get(key)) };
-      return sendShopWhatsapp(formStore, '✅ Test alert from ATG — web order alerts will arrive on this number.', 'test');
-    });
+  ipcMain.handle('get-payment-accounts', async () => {
+    return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
+  });
 
-    ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
+  ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {
+    store.set('paymentAccounts', { savedAccounts, defaultAccounts });
+    return { success: true };
+  });
+
+  // ==================== RECEIPT SETTINGS HANDLERS ====================
+  // Stored in the server's electron-store so both PCs print receipts with
+  // the same business name / address / phone / footer and QR code.
+
+  ipcMain.handle('get-receipt-settings', async () => {
+    try {
+      const settings = store.get('receiptSettings') || {};
+      const cloud = getCloudConfig();
+      const websiteUrl = settings.websiteUrl || cloud.websiteUrl || 'https://atg-brown.vercel.app/';
+      const showWebsiteQr = settings.showWebsiteQr !== undefined ? settings.showWebsiteQr : true;
+      let websiteQrCode = '';
       try {
-        store.set('whatsappSettings', settings);
-        if (settings && settings.enabled && settings.mode === 'web') {
-          startWhatsAppEngine();
-        } else {
-          stopWhatsAppEngine();
-        }
-        const website = await pushShopNotifySettings();
-        return { success: true, website };
-      } catch (error) {
-        console.error('Error saving whatsapp settings:', error);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
-      try {
-        if (settings.mode === 'web') {
-          return { success: true };
-        }
-  
-        console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
-        const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
-          headers: {
-            'Authorization': `Bearer ${settings.accessToken}`
-          }
-        });
-  
-        if (!res.ok) {
-          const errorText = await res.text();
-          let parsed;
-          try { parsed = JSON.parse(errorText); } catch (e) { parsed = { error: { message: errorText } }; }
-  
-          const errMsg = parsed.error?.message || errorText;
-          const errCode = parsed.error?.code;
-  
-          if (errCode === 190) {
-            throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
-          } else if (errCode === 100) {
-            throw new Error('Invalid Phone Number ID. Please ensure you are using the ID from the "WhatsApp Setup" page.');
-          }
-          throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
-        }
-  
-        const data = await res.json();
-        return { success: true, phone: data.display_phone_number };
-      } catch (error) {
-        console.error('[WHATSAPP] Connection test failed:', error.message);
-        return { success: false, error: error.message };
-      }
-    });
-  
-    // ==================== PDF GENERATION & EMAIL/WHATSAPP SENDING ====================
-  
-    async function generateInvoicePDF(saleId, saleData, items) {
-      return new Promise((resolve, reject) => {
+        websiteQrCode = await QRCode.toDataURL(websiteUrl, { margin: 1, width: 140 });
+      } catch (_) { }
+
+      return {
+        businessName: settings.businessName || 'AL-TOUHEED GARMENTS',
+        address: settings.address || 'Your Address Here',
+        phone: settings.phone || 'Contact: 03XX-XXXXXXX',
+        footerText: settings.footerText || 'Visit Again!',
+        printer: settings.printer || '',
+        websiteUrl,
+        showWebsiteQr,
+        websiteQrCode
+      };
+    } catch (error) {
+      console.error('Error getting receipt settings:', error);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-receipt-settings', async (event, settings) => {
+    try {
+      store.set('receiptSettings', settings);
+      let websiteQrCode = '';
+      if (settings.websiteUrl) {
         try {
-          const doc = new PDFDocument({ size: 'A4', margin: 50 });
-          const chunks = [];
-  
-          doc.on('data', chunk => chunks.push(chunk));
-          doc.on('end', () => resolve(Buffer.concat(chunks)));
-          doc.on('error', reject);
-  
-          // Header
-          doc.fontSize(24).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
-          doc.fontSize(12).font('Helvetica-Bold').text('Invoice', { align: 'center' });
-          doc.moveDown();
-  
-          // Invoice Details
-          doc.fontSize(12);
-          doc.font('Helvetica-Bold').text('Invoice #:', 50, 120);
-          doc.font('Helvetica').text(`${saleData.invoiceNo} `, 120, 120);
-  
-          // Fetch the actual save time from database to avoid timezone issues
-          let displayDate = saleData.saleDate;
-          if (saleId) {
-            try {
-              const timeStmt = db.prepare('SELECT created_at FROM sales WHERE id = ?');
-              timeStmt.bind([saleId]);
-              if (timeStmt.step()) {
-                displayDate = timeStmt.getAsObject().created_at;
-              }
-              timeStmt.free();
-            } catch (e) {
-              console.error('Failed to fetch sale time:', e);
-            }
-          }
-  
-          // Format date/time
-          const formattedDate = new Date(displayDate.replace(' ', 'T')).toLocaleString('en-GB', {
-            day: '2-digit',
-            month: '2-digit',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true
-          }).toUpperCase();
-  
-          doc.font('Helvetica-Bold').text('Date:', 50, 140);
-          doc.font('Helvetica').text(formattedDate, 120, 140);
-  
-          if (saleData.customerName) {
-            doc.font('Helvetica-Bold').text('Customer:', 50, 160);
-            doc.font('Helvetica').text(saleData.customerName, 120, 160);
-            if (saleData.customerPhone) {
-              doc.font('Helvetica-Bold').text('Phone:', 50, 180);
-              doc.font('Helvetica').text(saleData.customerPhone, 120, 180);
-            }
-          }
-  
-          // Items Table Header
-          const tableTop = saleData.customerName ? 220 : 180;
-          doc.moveDown();
-          doc.fontSize(12).font('Helvetica-Bold');
-  
-          const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
-          const lineY = tableTop - 5;
-  
-          doc.text('#', colX.no, tableTop);
-          doc.text('Code', colX.code, tableTop);
-          doc.text('Description', colX.desc, tableTop);
-          doc.text('Qty', colX.qty, tableTop);
-          doc.text('Rate', colX.rate, tableTop);
-          doc.text('Total', colX.total, tableTop);
-  
-          doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
-  
-          // Items
-          doc.font('Helvetica').fontSize(11);
-          let yPos = tableTop + 25;
-          const lineHeight = 20;
-  
-          items.forEach((item, index) => {
-            // Check if we need a new page
-            if (yPos > 700) {
-              doc.addPage();
-              yPos = 50;
-              doc.fontSize(11).font('Helvetica');
-            }
-  
-            const total = (item.quantity || 0) * (item.sale_rate || 0);
-  
-            doc.text(`${index + 1} `, colX.no, yPos, { width: 25 });
-            doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
-            doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
-            doc.text(`${item.quantity} `, colX.qty, yPos, { width: 55 });
-            doc.text(`${item.sale_rate} `, colX.rate, yPos, { width: 65 });
-            doc.text(`${total.toFixed(0)} `, colX.total, yPos, { width: 65 });
-  
-            yPos += lineHeight;
-  
-            // Add image if available
-            if (item.image && item.image.startsWith('data:image')) {
-              try {
-                // Extract base64 data
-                const base64Data = item.image.split(',')[1];
-                const imgBuffer = Buffer.from(base64Data, 'base64');
-  
-                // Check if we need a new page for image
-                if (yPos > 650) {
-                  doc.addPage();
-                  yPos = 50;
-                  doc.fontSize(11).font('Helvetica');
-                }
-  
-                doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
-                yPos += 90;
-              } catch (imgError) {
-                console.error('Error adding image to PDF:', imgError);
-              }
-            }
-          });
-  
-          // Totals Section
-          yPos += 20;
-          if (yPos > 680) {
-            doc.addPage();
-            yPos = 50;
-          }
-  
-          doc.moveTo(350, yPos).lineTo(550, yPos).stroke();
-          yPos += 10;
-  
-          const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0);
-          const discount = parseFloat(saleData.discount) || 0;
-          const grandTotal = subtotal - discount;
-  
-          doc.fontSize(12).font('Helvetica-Bold');
-          doc.text('Subtotal:', 350, yPos);
-          doc.font('Helvetica').text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
-  
-          if (discount > 0) {
-            yPos += 20;
-            doc.font('Helvetica-Bold').text('Discount:', 350, yPos);
-            doc.font('Helvetica').text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
-          }
-  
-          yPos += 20;
-          doc.fontSize(14).font('Helvetica-Bold');
-          doc.text('Grand Total:', 350, yPos);
-          doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
-  
-          if (saleData.paymentMethod) {
-            yPos += 25;
-            doc.fontSize(11).font('Helvetica-Bold');
-            doc.text('Payment:', 350, yPos);
-            doc.font('Helvetica').text(saleData.paymentMethod, 450, yPos);
-          }
-  
-          // Footer
-          doc.fontSize(10).font('Helvetica-Oblique');
-          doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
-  
-          doc.end();
-        } catch (error) {
-          reject(error);
+          websiteQrCode = await QRCode.toDataURL(settings.websiteUrl, { margin: 1, width: 140 });
+        } catch (_) { }
+      }
+      return { success: true, websiteQrCode };
+    } catch (error) {
+      console.error('Error saving receipt settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // ==================== CLOUD / SUPABASE SETTINGS HANDLERS ====================
+
+  ipcMain.handle('get-cloud-settings', async () => {
+    try {
+      const config = getCloudConfig();
+      let websiteQrCode = '';
+      try {
+        websiteQrCode = await QRCode.toDataURL(config.websiteUrl || 'https://atg-brown.vercel.app/', { margin: 1, width: 160 });
+      } catch (_) { }
+      return { ...config, websiteQrCode };
+    } catch (error) {
+      console.error('Error getting cloud settings:', error);
+      return DEFAULT_CLOUD_SETTINGS;
+    }
+  });
+
+  ipcMain.handle('save-cloud-settings', async (event, settings) => {
+    try {
+      store.set('cloudSettings', {
+        supabaseUrl: (settings.supabaseUrl || '').trim(),
+        supabaseAnonKey: (settings.supabaseAnonKey || '').trim(),
+        supabaseServiceKey: (settings.supabaseServiceKey || '').trim(),
+        websiteUrl: (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/'
+      });
+
+      // Also sync websiteUrl to receiptSettings so thermal invoices get the updated URL
+      const rSettings = store.get('receiptSettings') || {};
+      rSettings.websiteUrl = (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/';
+      store.set('receiptSettings', rSettings);
+
+      // Re-initialize cloud sync with new credentials & restart order listener
+      reloadCloudSettings(db, getWebOrderHandler());
+
+      let websiteQrCode = '';
+      try {
+        websiteQrCode = await QRCode.toDataURL(rSettings.websiteUrl, { margin: 1, width: 160 });
+      } catch (_) { }
+
+      return { success: true, websiteQrCode };
+    } catch (error) {
+      console.error('Error saving cloud settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-cloud-settings', async (event, settings) => {
+    try {
+      return await testCloudConnection(settings);
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('generate-qr-code', async (event, text, options = {}) => {
+    try {
+      const dataUrl = await QRCode.toDataURL(text || 'https://atg-brown.vercel.app/', {
+        margin: options.margin !== undefined ? options.margin : 1,
+        width: options.width || 160
+      });
+      return { success: true, dataUrl };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('get-web-order-receipt', async (event, payload = {}) => {
+    try {
+      const res = await fetchWebOrderReceipt(db, payload.webOrderNumber, payload.saleId);
+      if (res && res.success) {
+        saveDatabase();
+      }
+      return res;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ==================== EMAIL SETTINGS HANDLERS ====================
+
+  ipcMain.handle('get-email-settings', async () => {
+    try {
+      const settings = store.get('emailSettings');
+      return settings || {
+        enabled: false,
+        smtpHost: 'smtp.gmail.com',
+        smtpPort: '587',
+        smtpSecure: false,
+        smtpUser: '',
+        smtpPass: '',
+        recipientEmail: '',
+        senderName: 'Al-Touheed Garments'
+      };
+    } catch (error) {
+      console.error('Error getting email settings:', error);
+      return null;
+    }
+  });
+
+  ipcMain.handle('save-email-settings', async (event, settings) => {
+    try {
+      store.set('emailSettings', settings);
+      // The website sends order alerts with these too (works when this PC is off)
+      const website = await pushShopNotifySettings();
+      return { success: true, website };
+    } catch (error) {
+      console.error('Error saving email settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-email', async (event, settings) => {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: settings.smtpHost,
+        port: parseInt(settings.smtpPort),
+        secure: settings.smtpSecure,
+        auth: {
+          user: settings.smtpUser,
+          pass: settings.smtpPass
         }
       });
+
+      await transporter.sendMail({
+        from: `"${settings.senderName}" < ${settings.smtpUser}> `,
+        to: settings.recipientEmail || settings.smtpUser,
+        subject: 'Test Email - Al-Touheed Garments',
+        text: 'This is a test email from Al-Touheed Garments billing system.',
+        html: '<p>This is a <b>test email</b> from Al-Touheed Garments billing system.</p><p>Your email settings are working correctly!</p>'
+      });
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending test email:', error);
+      return { success: false, error: error.message };
     }
-  
-    async function sendInvoiceEmail(saleId, saleData, items) {
+  });
+
+  // ==================== WHATSAPP SETTINGS HANDLERS ====================
+
+  ipcMain.handle('get-whatsapp-settings', async () => {
+    try {
+      const settings = store.get('whatsappSettings');
+      return settings || {
+        enabled: false,
+        phoneNumberId: '',
+        accessToken: '',
+        alwaysSendTo: ''
+      };
+    } catch (error) {
+      console.error('Error getting whatsapp settings:', error);
+      return null;
+    }
+  });
+
+  // WhatsApp Settings → "Website alerts (CallMeBot)" → Send Test (form values, not yet saved)
+  ipcMain.handle('test-callmebot', async (event, { phone, apiKey } = {}) => {
+    try {
+      let to = String(phone || '').replace(/[^\d+]/g, '');
+      if (to.startsWith('0')) to = `+92${to.slice(1)}`;
+      if (!to.startsWith('+')) to = `+${to}`;
+      if (to.replace(/\D/g, '').length < 10 || !apiKey) return { success: false, error: 'Enter your WhatsApp number and the CallMeBot API key first.' };
+      const url = `https://api.callmebot.com/whatsapp.php?${new URLSearchParams({ phone: to, text: '✅ Test from ATG — website order alerts will arrive here, even when the shop PC is off.', apikey: String(apiKey).trim() })}`;
+      const res = await nodeFetch(url, { timeout: 15000 });
+      const body = await res.text();
+      if (!res.ok || /APIKey is invalid|not allowed|ERROR:/i.test(body.slice(0, 600))) {
+        return { success: false, error: body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || `HTTP ${res.status}` };
+      }
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // WhatsApp Settings → "Web Order Alerts To" → Send Test (uses the form's unsaved values)
+  ipcMain.handle('test-shop-whatsapp', async (event, settings) => {
+    const formStore = { get: (key) => (key === 'whatsappSettings' ? { ...(store.get('whatsappSettings') || {}), ...(settings || {}) } : store.get(key)) };
+    return sendShopWhatsapp(formStore, '✅ Test alert from ATG — web order alerts will arrive on this number.', 'test');
+  });
+
+  ipcMain.handle('save-whatsapp-settings', async (event, settings) => {
+    try {
+      store.set('whatsappSettings', settings);
+      if (settings && settings.enabled && settings.mode === 'web') {
+        startWhatsAppEngine();
+      } else {
+        stopWhatsAppEngine();
+      }
+      const website = await pushShopNotifySettings();
+      return { success: true, website };
+    } catch (error) {
+      console.error('Error saving whatsapp settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('test-whatsapp-connection', async (event, settings) => {
+    try {
+      if (settings.mode === 'web') {
+        return { success: true };
+      }
+
+      console.log(`[WHATSAPP] Testing connection for Phone ID: ${settings.phoneNumberId}`);
+      const res = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}?fields=display_phone_number,quality_rating`, {
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`
+        }
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        let parsed;
+        try { parsed = JSON.parse(errorText); } catch (e) { parsed = { error: { message: errorText } }; }
+
+        const errMsg = parsed.error?.message || errorText;
+        const errCode = parsed.error?.code;
+
+        if (errCode === 190) {
+          throw new Error('Access Token is invalid or expired. Please check your Meta App System User settings.');
+        } else if (errCode === 100) {
+          throw new Error('Invalid Phone Number ID. Please ensure you are using the ID from the "WhatsApp Setup" page.');
+        }
+        throw new Error(`WhatsApp API Error (${res.status}): ${errMsg}`);
+      }
+
+      const data = await res.json();
+      return { success: true, phone: data.display_phone_number };
+    } catch (error) {
+      console.error('[WHATSAPP] Connection test failed:', error.message);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // ==================== PDF GENERATION & EMAIL/WHATSAPP SENDING ====================
+
+  async function generateInvoicePDF(saleId, saleData, items) {
+    return new Promise((resolve, reject) => {
       try {
-        const settings = store.get('emailSettings');
-  
-        if (!settings || !settings.enabled) {
-          console.log('Email sending is disabled');
-          return { success: false, reason: 'disabled' };
+        const doc = new PDFDocument({ size: 'A4', margin: 50 });
+        const chunks = [];
+
+        doc.on('data', chunk => chunks.push(chunk));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        // Header
+        doc.fontSize(24).font('Helvetica-Bold').text('AL-TOUHEED GARMENTS', { align: 'center' });
+        doc.fontSize(12).font('Helvetica-Bold').text('Invoice', { align: 'center' });
+        doc.moveDown();
+
+        // Invoice Details
+        doc.fontSize(12);
+        doc.font('Helvetica-Bold').text('Invoice #:', 50, 120);
+        doc.font('Helvetica').text(`${saleData.invoiceNo} `, 120, 120);
+
+        // Fetch the actual save time from database to avoid timezone issues
+        let displayDate = saleData.saleDate;
+        if (saleId) {
+          try {
+            const timeStmt = db.prepare('SELECT created_at FROM sales WHERE id = ?');
+            timeStmt.bind([saleId]);
+            if (timeStmt.step()) {
+              displayDate = timeStmt.getAsObject().created_at;
+            }
+            timeStmt.free();
+          } catch (e) {
+            console.error('Failed to fetch sale time:', e);
+          }
         }
-  
-        if (!settings.recipientEmail) {
-          console.log('No recipient email configured');
-          return { success: false, reason: 'no-recipient' };
+
+        // Format date/time
+        const formattedDate = new Date(displayDate.replace(' ', 'T')).toLocaleString('en-GB', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        }).toUpperCase();
+
+        doc.font('Helvetica-Bold').text('Date:', 50, 140);
+        doc.font('Helvetica').text(formattedDate, 120, 140);
+
+        if (saleData.customerName) {
+          doc.font('Helvetica-Bold').text('Customer:', 50, 160);
+          doc.font('Helvetica').text(saleData.customerName, 120, 160);
+          if (saleData.customerPhone) {
+            doc.font('Helvetica-Bold').text('Phone:', 50, 180);
+            doc.font('Helvetica').text(saleData.customerPhone, 120, 180);
+          }
         }
-  
-        // Generate PDF
-        const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
-  
-        // Create transporter
-        const transporter = nodemailer.createTransport({
-          host: settings.smtpHost,
-          port: parseInt(settings.smtpPort),
-          secure: settings.smtpSecure,
-          auth: {
-            user: settings.smtpUser,
-            pass: settings.smtpPass
+
+        // Items Table Header
+        const tableTop = saleData.customerName ? 220 : 180;
+        doc.moveDown();
+        doc.fontSize(12).font('Helvetica-Bold');
+
+        const colX = { no: 50, code: 80, desc: 150, qty: 350, rate: 410, total: 480 };
+        const lineY = tableTop - 5;
+
+        doc.text('#', colX.no, tableTop);
+        doc.text('Code', colX.code, tableTop);
+        doc.text('Description', colX.desc, tableTop);
+        doc.text('Qty', colX.qty, tableTop);
+        doc.text('Rate', colX.rate, tableTop);
+        doc.text('Total', colX.total, tableTop);
+
+        doc.moveTo(50, lineY + 20).lineTo(550, lineY + 20).stroke();
+
+        // Items
+        doc.font('Helvetica').fontSize(11);
+        let yPos = tableTop + 25;
+        const lineHeight = 20;
+
+        items.forEach((item, index) => {
+          // Check if we need a new page
+          if (yPos > 700) {
+            doc.addPage();
+            yPos = 50;
+            doc.fontSize(11).font('Helvetica');
+          }
+
+          const total = (item.quantity || 0) * (item.sale_rate || 0);
+
+          doc.text(`${index + 1} `, colX.no, yPos, { width: 25 });
+          doc.text(item.item_code || '', colX.code, yPos, { width: 65 });
+          doc.text(item.item_description || '', colX.desc, yPos, { width: 195 });
+          doc.text(`${item.quantity} `, colX.qty, yPos, { width: 55 });
+          doc.text(`${item.sale_rate} `, colX.rate, yPos, { width: 65 });
+          doc.text(`${total.toFixed(0)} `, colX.total, yPos, { width: 65 });
+
+          yPos += lineHeight;
+
+          // Add image if available
+          if (item.image && item.image.startsWith('data:image')) {
+            try {
+              // Extract base64 data
+              const base64Data = item.image.split(',')[1];
+              const imgBuffer = Buffer.from(base64Data, 'base64');
+
+              // Check if we need a new page for image
+              if (yPos > 650) {
+                doc.addPage();
+                yPos = 50;
+                doc.fontSize(11).font('Helvetica');
+              }
+
+              doc.image(imgBuffer, colX.desc, yPos, { width: 80, height: 80 });
+              yPos += 90;
+            } catch (imgError) {
+              console.error('Error adding image to PDF:', imgError);
+            }
           }
         });
-  
-        // Send email with PDF attachment
-        await transporter.sendMail({
-          from: `"${settings.senderName}" < ${settings.smtpUser}> `,
-          to: settings.recipientEmail,
-          subject: `Invoice #${saleData.invoiceNo} - Al - Touheed Garments`,
-          text: `Please find attached invoice #${saleData.invoiceNo} from Al - Touheed Garments.`,
-          html: `
+
+        // Totals Section
+        yPos += 20;
+        if (yPos > 680) {
+          doc.addPage();
+          yPos = 50;
+        }
+
+        doc.moveTo(350, yPos).lineTo(550, yPos).stroke();
+        yPos += 10;
+
+        const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.sale_rate), 0);
+        const discount = parseFloat(saleData.discount) || 0;
+        const grandTotal = subtotal - discount;
+
+        doc.fontSize(12).font('Helvetica-Bold');
+        doc.text('Subtotal:', 350, yPos);
+        doc.font('Helvetica').text(`PKR ${subtotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+
+        if (discount > 0) {
+          yPos += 20;
+          doc.font('Helvetica-Bold').text('Discount:', 350, yPos);
+          doc.font('Helvetica').text(`PKR ${discount.toFixed(0)} `, 480, yPos, { align: 'right' });
+        }
+
+        yPos += 20;
+        doc.fontSize(14).font('Helvetica-Bold');
+        doc.text('Grand Total:', 350, yPos);
+        doc.text(`PKR ${grandTotal.toFixed(0)} `, 480, yPos, { align: 'right' });
+
+        if (saleData.paymentMethod) {
+          yPos += 25;
+          doc.fontSize(11).font('Helvetica-Bold');
+          doc.text('Payment:', 350, yPos);
+          doc.font('Helvetica').text(saleData.paymentMethod, 450, yPos);
+        }
+
+        // Footer
+        doc.fontSize(10).font('Helvetica-Oblique');
+        doc.text('Thank you for your business!', 50, 750, { align: 'center', width: 500 });
+
+        doc.end();
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  async function sendInvoiceEmail(saleId, saleData, items) {
+    try {
+      const settings = store.get('emailSettings');
+
+      if (!settings || !settings.enabled) {
+        console.log('Email sending is disabled');
+        return { success: false, reason: 'disabled' };
+      }
+
+      if (!settings.recipientEmail) {
+        console.log('No recipient email configured');
+        return { success: false, reason: 'no-recipient' };
+      }
+
+      // Generate PDF
+      const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+      // Create transporter
+      const transporter = nodemailer.createTransport({
+        host: settings.smtpHost,
+        port: parseInt(settings.smtpPort),
+        secure: settings.smtpSecure,
+        auth: {
+          user: settings.smtpUser,
+          pass: settings.smtpPass
+        }
+      });
+
+      // Send email with PDF attachment
+      await transporter.sendMail({
+        from: `"${settings.senderName}" < ${settings.smtpUser}> `,
+        to: settings.recipientEmail,
+        subject: `Invoice #${saleData.invoiceNo} - Al - Touheed Garments`,
+        text: `Please find attached invoice #${saleData.invoiceNo} from Al - Touheed Garments.`,
+        html: `
         < div style = "font-family: Arial, sans-serif; padding: 20px;" >
             <h2>Invoice #${saleData.invoiceNo}</h2>
             <p>Date: ${new Date(saleData.saleDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
@@ -558,264 +558,264 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
             <p style="color: #666; font-size: 12px;">Al-Touheed Garments</p>
           </div >
         `,
-          attachments: [
-            {
-              filename: `Invoice - ${saleData.invoiceNo}.pdf`,
-              content: pdfBuffer,
-              contentType: 'application/pdf'
-            }
-          ]
-        });
-  
-        console.log(`Invoice email sent successfully for sale #${saleId}`);
-        return { success: true };
-      } catch (error) {
-        console.error('Error sending invoice email:', error);
-        return { success: false, error: error.message };
-      }
-    }
-  
-    async function sendInvoiceWhatsapp(saleId, saleData, items) {
-      try {
-        const settings = store.get('whatsappSettings');
-  
-        if (!settings || !settings.enabled) {
-          console.log('WhatsApp sending is disabled');
-          return { success: false, reason: 'disabled' };
-        }
-  
-        const recipient = settings.alwaysSendTo || saleData.customerPhone;
-        if (!recipient) {
-          console.log('No recipient phone number provided');
-          return { success: false, reason: 'no-phone' };
-        }
-  
-        // --- MODE 1: WhatsApp Web (Direct Internal Engine) ---
-        if (settings.mode === 'web') {
-          console.log('[WHATSAPP-WEB] Sending via internal engine...');
-  
-          // Generate PDF
-          const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
-  
-          // Call bridge directly
-          const result = await sendPDFDirect(
-            recipient,
-            pdfBuffer,
-            `Invoice-${saleData.invoiceNo}.pdf`,
-            `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`
-          );
-  
-          if (result) {
-            console.log(`Invoice sent via WhatsApp Web for sale #${saleId}`);
-            return { success: true };
-          } else {
-            throw new Error('Failed to send via internal WhatsApp engine');
+        attachments: [
+          {
+            filename: `Invoice - ${saleData.invoiceNo}.pdf`,
+            content: pdfBuffer,
+            contentType: 'application/pdf'
           }
-        }
-  
-        // --- MODE 2: WhatsApp Cloud API (Existing Meta implementation) ---
-        if (!settings.phoneNumberId || !settings.accessToken) {
-          console.log('WhatsApp API details missing');
-          return { success: false, reason: 'no-credentials' };
-        }
-  
+        ]
+      });
+
+      console.log(`Invoice email sent successfully for sale #${saleId}`);
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending invoice email:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
+  async function sendInvoiceWhatsapp(saleId, saleData, items) {
+    try {
+      const settings = store.get('whatsappSettings');
+
+      if (!settings || !settings.enabled) {
+        console.log('WhatsApp sending is disabled');
+        return { success: false, reason: 'disabled' };
+      }
+
+      const recipient = settings.alwaysSendTo || saleData.customerPhone;
+      if (!recipient) {
+        console.log('No recipient phone number provided');
+        return { success: false, reason: 'no-phone' };
+      }
+
+      // --- MODE 1: WhatsApp Web (Direct Internal Engine) ---
+      if (settings.mode === 'web') {
+        console.log('[WHATSAPP-WEB] Sending via internal engine...');
+
         // Generate PDF
         const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
-  
-        // Format phone for Meta API (No plus, no leading zero for Pak)
-        let phoneStr = recipient.replace(/[^0-9]/g, '');
-        if (phoneStr.startsWith('0')) {
-          phoneStr = '92' + phoneStr.substring(1);
+
+        // Call bridge directly
+        const result = await sendPDFDirect(
+          recipient,
+          pdfBuffer,
+          `Invoice-${saleData.invoiceNo}.pdf`,
+          `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`
+        );
+
+        if (result) {
+          console.log(`Invoice sent via WhatsApp Web for sale #${saleId}`);
+          return { success: true };
+        } else {
+          throw new Error('Failed to send via internal WhatsApp engine');
         }
-  
-        // 1. Upload Media Document
-        const formData = new FormData();
-        formData.append('messaging_product', 'whatsapp');
-        formData.append('file', pdfBuffer, {
-          filename: `Invoice-${saleData.invoiceNo}.pdf`,
-          contentType: 'application/pdf'
-        });
-  
-        const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
-          method: 'POST',
-          body: formData,
-          headers: {
-            'Authorization': `Bearer ${settings.accessToken}`
-          }
-        });
-  
-        if (!uploadRes.ok) {
-          const respText = await uploadRes.text();
-          throw new Error(`Media upload error ${uploadRes.status}: ${respText}`);
-        }
-  
-        const uploadData = await uploadRes.json();
-        const mediaId = uploadData.id;
-  
-        // 2. Send Message Payload
-        const payload = {
-          messaging_product: "whatsapp",
-          recipient_type: "individual",
-          to: phoneStr,
-          type: "document",
-          document: {
-            id: mediaId,
-            caption: `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
-            filename: `Invoice-${saleData.invoiceNo}.pdf`
-          }
-        };
-  
-        const sendRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${settings.accessToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload)
-        });
-  
-        if (!sendRes.ok) {
-          const respText = await sendRes.text();
-          throw new Error(`Message send error ${sendRes.status}: ${respText}`);
-        }
-  
-        return { success: true };
-      } catch (error) {
-        console.error('Error sending invoice whatsapp:', error);
-        return { success: false, error: error.message };
       }
+
+      // --- MODE 2: WhatsApp Cloud API (Existing Meta implementation) ---
+      if (!settings.phoneNumberId || !settings.accessToken) {
+        console.log('WhatsApp API details missing');
+        return { success: false, reason: 'no-credentials' };
+      }
+
+      // Generate PDF
+      const pdfBuffer = await generateInvoicePDF(saleId, saleData, items);
+
+      // Format phone for Meta API (No plus, no leading zero for Pak)
+      let phoneStr = recipient.replace(/[^0-9]/g, '');
+      if (phoneStr.startsWith('0')) {
+        phoneStr = '92' + phoneStr.substring(1);
+      }
+
+      // 1. Upload Media Document
+      const formData = new FormData();
+      formData.append('messaging_product', 'whatsapp');
+      formData.append('file', pdfBuffer, {
+        filename: `Invoice-${saleData.invoiceNo}.pdf`,
+        contentType: 'application/pdf'
+      });
+
+      const uploadRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/media`, {
+        method: 'POST',
+        body: formData,
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`
+        }
+      });
+
+      if (!uploadRes.ok) {
+        const respText = await uploadRes.text();
+        throw new Error(`Media upload error ${uploadRes.status}: ${respText}`);
+      }
+
+      const uploadData = await uploadRes.json();
+      const mediaId = uploadData.id;
+
+      // 2. Send Message Payload
+      const payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: phoneStr,
+        type: "document",
+        document: {
+          id: mediaId,
+          caption: `Here is your invoice #${saleData.invoiceNo} from Al-Touheed Garments.`,
+          filename: `Invoice-${saleData.invoiceNo}.pdf`
+        }
+      };
+
+      const sendRes = await fetch(`https://graph.facebook.com/v18.0/${settings.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${settings.accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      if (!sendRes.ok) {
+        const respText = await sendRes.text();
+        throw new Error(`Message send error ${sendRes.status}: ${respText}`);
+      }
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error sending invoice whatsapp:', error);
+      return { success: false, error: error.message };
     }
-  
-    // Note: Local WhatsApp Service Handlers moved to electron/whatsapp-bridge.js
-  
-    // ==================== STORE SETTINGS HANDLERS ====================
-    // Delivery charges, free delivery threshold, bank account details, and store info.
-    // Stored in electron-store AND synced to Supabase `store_settings` table so the
-    // web store can read them dynamically (no hardcoded values in the web frontend).
+  }
 
-    // Bank/WhatsApp defaults are blank on purpose: saving the form must never publish an
-    // example account number that isn't the shop's (the website shows these to customers).
-    const STORE_SETTINGS_DEFAULTS = {
-      deliveryCharges: 250,
-      freeDeliveryThreshold: 3000,
-      // Per-city delivery offers (website: web/src/lib/delivery.ts). Lahore: free delivery.
-      cityDeliveryRules: [{ city: 'Lahore', free: true, charge: '', freeAbove: '', discountType: 'none', discountValue: '' }],
-      bankName: '',
-      accountTitle: 'Al-Touheed Garments',
-      accountNumber: '',
-      iban: '',
-      raastId: '',
-      branchName: '',
-      whatsappNumber: '',
-      paymentInstructions: 'Transfer the payable amount to our bank account and send the payment screenshot with your Order ID via WhatsApp to confirm your order.',
-      storeName: 'Al-Touheed Garments',
-      storeAddress: '',
-      storePhone: '',
-      storeEmail: '',
-      storeInstagram: '',
-      storeFacebook: '',
-    };
+  // Note: Local WhatsApp Service Handlers moved to electron/whatsapp-bridge.js
 
-    // Same shape the website reads (web/src/lib/delivery.ts → normalizeCityRules)
-    const normalizeCityRules = (rules) => {
-      const num = (v) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Math.round(Number(v)));
-      const seen = new Set();
-      return (Array.isArray(rules) ? rules : [])
-        .filter((r) => r && String(r.city || '').trim())
-        .filter((r) => { const k = String(r.city).trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
-        .map((r) => {
-          const type = ['delivery_rs', 'order_pct', 'order_rs'].includes(r.discountType) ? r.discountType : 'none';
-          let value = num(r.discountValue) || 0;
-          if (type === 'order_pct') value = Math.min(100, value);
-          return {
-            city: String(r.city).trim(),
-            free: Boolean(r.free),
-            charge: num(r.charge),
-            freeAbove: num(r.freeAbove),
-            discountType: type,
-            discountValue: type === 'none' ? 0 : value,
-          };
-        });
-    };
+  // ==================== STORE SETTINGS HANDLERS ====================
+  // Delivery charges, free delivery threshold, bank account details, and store info.
+  // Stored in electron-store AND synced to Supabase `store_settings` table so the
+  // web store can read them dynamically (no hardcoded values in the web frontend).
 
-    ipcMain.handle('get-store-settings', async () => {
-      const saved = store.get('storeSettings', {});
-      return { ...STORE_SETTINGS_DEFAULTS, ...saved };
-    });
+  // Bank/WhatsApp defaults are blank on purpose: saving the form must never publish an
+  // example account number that isn't the shop's (the website shows these to customers).
+  const STORE_SETTINGS_DEFAULTS = {
+    deliveryCharges: 250,
+    freeDeliveryThreshold: 3000,
+    // Per-city delivery offers (website: web/src/lib/delivery.ts). Lahore: free delivery.
+    cityDeliveryRules: [{ city: 'Lahore', free: true, charge: '', freeAbove: '', discountType: 'none', discountValue: '' }],
+    bankName: '',
+    accountTitle: 'Al-Touheed Garments',
+    accountNumber: '',
+    iban: '',
+    raastId: '',
+    branchName: '',
+    whatsappNumber: '',
+    paymentInstructions: 'Transfer the payable amount to our bank account and send the payment screenshot with your Order ID via WhatsApp to confirm your order.',
+    storeName: 'Al-Touheed Garments',
+    storeAddress: '',
+    storePhone: '',
+    storeEmail: '',
+    storeInstagram: '',
+    storeFacebook: '',
+  };
 
-    ipcMain.handle('save-store-settings', async (event, settings) => {
-      let cloudWarning = null;
+  // Same shape the website reads (web/src/lib/delivery.ts → normalizeCityRules)
+  const normalizeCityRules = (rules) => {
+    const num = (v) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Math.round(Number(v)));
+    const seen = new Set();
+    return (Array.isArray(rules) ? rules : [])
+      .filter((r) => r && String(r.city || '').trim())
+      .filter((r) => { const k = String(r.city).trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+      .map((r) => {
+        const type = ['delivery_rs', 'order_pct', 'order_rs'].includes(r.discountType) ? r.discountType : 'none';
+        let value = num(r.discountValue) || 0;
+        if (type === 'order_pct') value = Math.min(100, value);
+        return {
+          city: String(r.city).trim(),
+          free: Boolean(r.free),
+          charge: num(r.charge),
+          freeAbove: num(r.freeAbove),
+          discountType: type,
+          discountValue: type === 'none' ? 0 : value,
+        };
+      });
+  };
+
+  ipcMain.handle('get-store-settings', async () => {
+    const saved = store.get('storeSettings', {});
+    return { ...STORE_SETTINGS_DEFAULTS, ...saved };
+  });
+
+  ipcMain.handle('save-store-settings', async (event, settings) => {
+    let cloudWarning = null;
+    try {
+      // Persist locally
+      store.set('storeSettings', settings);
+
+      // Also sync store name/phone/address into receiptSettings so thermal receipts stay in sync
+      const rSettings = store.get('receiptSettings') || {};
+      if (settings.storeName) rSettings.businessName = settings.storeName;
+      if (settings.storeAddress) rSettings.address = settings.storeAddress;
+      if (settings.storePhone) rSettings.phone = settings.storePhone;
+      store.set('receiptSettings', rSettings);
+
+      // Sync to Supabase `store_settings` table
       try {
-        // Persist locally
-        store.set('storeSettings', settings);
+        const { createClient } = require('@supabase/supabase-js');
+        const cloud = getCloudConfig();
+        const supabase = createClient(cloud.supabaseUrl, cloud.supabaseServiceKey);
 
-        // Also sync store name/phone/address into receiptSettings so thermal receipts stay in sync
-        const rSettings = store.get('receiptSettings') || {};
-        if (settings.storeName) rSettings.businessName = settings.storeName;
-        if (settings.storeAddress) rSettings.address = settings.storeAddress;
-        if (settings.storePhone) rSettings.phone = settings.storePhone;
-        store.set('receiptSettings', rSettings);
+        const payload = {
+          id: 1, // single-row config
+          // 0 is a real value here (free delivery / free on every order), so no `|| default`
+          delivery_charges: settings.deliveryCharges === '' || !Number.isFinite(Number(settings.deliveryCharges)) ? 250 : Math.max(0, Number(settings.deliveryCharges)),
+          free_delivery_threshold: settings.freeDeliveryThreshold === '' || !Number.isFinite(Number(settings.freeDeliveryThreshold)) ? 3000 : Math.max(0, Number(settings.freeDeliveryThreshold)),
+          bank_name: settings.bankName || '',
+          account_title: settings.accountTitle || '',
+          account_number: settings.accountNumber || '',
+          iban: settings.iban || '',
+          raast_id: settings.raastId || '',
+          branch_name: settings.branchName || '',
+          whatsapp_number: settings.whatsappNumber || '',
+          payment_instructions: settings.paymentInstructions || '',
+          store_name: settings.storeName || '',
+          store_address: settings.storeAddress || '',
+          store_phone: settings.storePhone || '',
+          store_email: settings.storeEmail || '',
+          store_instagram: settings.storeInstagram || '',
+          store_facebook: settings.storeFacebook || '',
+          city_delivery_rules: normalizeCityRules(settings.cityDeliveryRules),
+          updated_at: new Date().toISOString(),
+        };
 
-        // Sync to Supabase `store_settings` table
-        try {
-          const { createClient } = require('@supabase/supabase-js');
-          const cloud = getCloudConfig();
-          const supabase = createClient(cloud.supabaseUrl, cloud.supabaseServiceKey);
+        let { error } = await supabase
+          .from('store_settings')
+          .upsert(payload, { onConflict: 'id' });
 
-          const payload = {
-            id: 1, // single-row config
-            // 0 is a real value here (free delivery / free on every order), so no `|| default`
-            delivery_charges: settings.deliveryCharges === '' || !Number.isFinite(Number(settings.deliveryCharges)) ? 250 : Math.max(0, Number(settings.deliveryCharges)),
-            free_delivery_threshold: settings.freeDeliveryThreshold === '' || !Number.isFinite(Number(settings.freeDeliveryThreshold)) ? 3000 : Math.max(0, Number(settings.freeDeliveryThreshold)),
-            bank_name: settings.bankName || '',
-            account_title: settings.accountTitle || '',
-            account_number: settings.accountNumber || '',
-            iban: settings.iban || '',
-            raast_id: settings.raastId || '',
-            branch_name: settings.branchName || '',
-            whatsapp_number: settings.whatsappNumber || '',
-            payment_instructions: settings.paymentInstructions || '',
-            store_name: settings.storeName || '',
-            store_address: settings.storeAddress || '',
-            store_phone: settings.storePhone || '',
-            store_email: settings.storeEmail || '',
-            store_instagram: settings.storeInstagram || '',
-            store_facebook: settings.storeFacebook || '',
-            city_delivery_rules: normalizeCityRules(settings.cityDeliveryRules),
-            updated_at: new Date().toISOString(),
-          };
-
-          let { error } = await supabase
-            .from('store_settings')
-            .upsert(payload, { onConflict: 'id' });
-
-          // city_delivery_rules needs supabase/migrations/city_delivery.sql — save the rest anyway
-          if (error && (error.code === 'PGRST204' || /city_delivery_rules/i.test(error.message || ''))) {
-            const { city_delivery_rules, ...withoutCities } = payload;
-            ({ error } = await supabase.from('store_settings').upsert(withoutCities, { onConflict: 'id' }));
-            if (!error && city_delivery_rules.length) {
-              cloudWarning = 'Saved, but city offers are not on the website yet: run supabase/migrations/city_delivery.sql in the Supabase SQL Editor, then save again.';
-            }
+        // city_delivery_rules needs supabase/migrations/city_delivery.sql — save the rest anyway
+        if (error && (error.code === 'PGRST204' || /city_delivery_rules/i.test(error.message || ''))) {
+          const { city_delivery_rules, ...withoutCities } = payload;
+          ({ error } = await supabase.from('store_settings').upsert(withoutCities, { onConflict: 'id' }));
+          if (!error && city_delivery_rules.length) {
+            cloudWarning = 'Saved, but city offers are not on the website yet: run supabase/migrations/city_delivery.sql in the Supabase SQL Editor, then save again.';
           }
-
-          if (error) {
-            console.warn('[STORE-SETTINGS] Supabase sync warning:', error.message);
-            // Don't fail the save if cloud sync fails — local save is the source of truth
-            cloudWarning = `Saved on this PC, but the website could not be updated: ${error.message}`;
-          } else {
-            console.log('[STORE-SETTINGS] Synced to Supabase successfully');
-          }
-        } catch (cloudErr) {
-          console.warn('[STORE-SETTINGS] Could not sync to cloud:', cloudErr.message);
-          cloudWarning = `Saved on this PC, but the website could not be updated: ${cloudErr.message}`;
         }
 
-        return { success: true, warning: cloudWarning };
-      } catch (error) {
-        console.error('Error saving store settings:', error);
-        return { success: false, error: error.message };
+        if (error) {
+          console.warn('[STORE-SETTINGS] Supabase sync warning:', error.message);
+          // Don't fail the save if cloud sync fails — local save is the source of truth
+          cloudWarning = `Saved on this PC, but the website could not be updated: ${error.message}`;
+        } else {
+          console.log('[STORE-SETTINGS] Synced to Supabase successfully');
+        }
+      } catch (cloudErr) {
+        console.warn('[STORE-SETTINGS] Could not sync to cloud:', cloudErr.message);
+        cloudWarning = `Saved on this PC, but the website could not be updated: ${cloudErr.message}`;
       }
-    });
+
+      return { success: true, warning: cloudWarning };
+    } catch (error) {
+      console.error('Error saving store settings:', error);
+      return { success: false, error: error.message };
+    }
+  });
 
 
   // ==================== WEBSITE ORDER CONFIRMATION (to the customer) ====================
@@ -893,41 +893,8 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       }
     }
 
-<<<<<<< HEAD
     // WhatsApp is handled directly by the external Supabase WhatsApp agent
     status.whatsapp = 'skipped (handled by Supabase agent)';
-=======
-    // WhatsApp
-    const wa = store.get('whatsappSettings') || {};
-    if (!wanted('whatsapp')) {
-      status.whatsapp = 'skipped';
-    } else if (!order.customerPhone) {
-      status.whatsapp = 'no customer phone';
-    } else if (wa.mode === 'web') {
-      try {
-        await sendMessageDirect(order.customerPhone, text);
-        status.whatsapp = 'sent';
-      } catch (err) {
-        status.whatsapp = `failed: ${err.message}`;
-      }
-    } else if (wa.phoneNumberId && wa.accessToken) {
-      try {
-        let to = order.customerPhone.replace(/[^0-9]/g, '');
-        if (to.startsWith('0')) to = '92' + to.substring(1);
-        const res = await nodeFetch(`https://graph.facebook.com/v18.0/${wa.phoneNumberId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${wa.accessToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
-        });
-        const json = await res.json().catch(() => ({}));
-        status.whatsapp = res.ok ? 'sent' : `failed: ${json?.error?.message || `HTTP ${res.status}`}`;
-      } catch (err) {
-        status.whatsapp = `failed: ${err.message}`;
-      }
-    } else {
-      status.whatsapp = 'WhatsApp not configured';
-    }
->>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
 
     console.log(`[ORDER-CONFIRM] #${order.orderNumber} (invoice ${order.invoiceNo}) → email: ${status.email}, whatsapp: ${status.whatsapp}`);
     return status;
@@ -967,8 +934,8 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
         <h2 style="margin: 0 0 4px; font-size: 20px;">${confirmed ? '✅ Web order confirmed' : '🛒 New web order — please confirm'}: ${escapeHtml(order.orderNumber)}</h2>
         <div style="color: #64748b; font-size: 13px; margin-bottom: 16px;">
           ${confirmed
-            ? `Confirmed${order.statusBy ? ` by ${escapeHtml(order.statusBy)}` : ''}. The confirmation code has been sent to the customer and the amount is now in your reports.`
-            : 'Check the payment, then Confirm or Cancel it on the Web Orders page of the desktop app. Its stock is held until then.'}
+        ? `Confirmed${order.statusBy ? ` by ${escapeHtml(order.statusBy)}` : ''}. The confirmation code has been sent to the customer and the amount is now in your reports.`
+        : 'Check the payment, then Confirm or Cancel it on the Web Orders page of the desktop app. Its stock is held until then.'}
         </div>
 
         <table style="border-collapse: collapse; margin-bottom: 14px;">

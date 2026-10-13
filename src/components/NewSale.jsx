@@ -342,7 +342,6 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     });
   };
 
-<<<<<<< HEAD
   // The item is on hold in a website checkout, in a website order waiting for confirmation,
   // or a live item with 0 stock / on hold:
   // native alert popup the cashier must press OK on
@@ -371,7 +370,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         detail: `${lines.join('\n')}\n\n${isZeroStock
           ? 'Keep the piece for the website customer.'
           : `${effectiveRemaining} piece(s) free to sell here. Keep the website customer's piece(s) aside.`}`,
-      }).catch(() => {});
+      }).catch(() => { });
       return;
     }
 
@@ -385,7 +384,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         detail: isZeroStock
           ? 'A customer is currently checking out with this item on the website.\nNo pieces left to sell in-store.'
           : `${effectiveRemaining} piece(s) free to sell here. Keep the online customer's piece(s) aside.`,
-      }).catch(() => {});
+      }).catch(() => { });
       return;
     }
 
@@ -395,34 +394,9 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         title: 'Live Item - Zero Stock',
         message: `❌ Cannot add ${code}: Item is LIVE on website with 0 stock!`,
         detail: `Available stock is 0. This item is active on the website and cannot be sold in-store with zero stock.`,
-      }).catch(() => {});
+      }).catch(() => { });
       return;
     }
-=======
-  // The item is on hold in a website checkout, or in a website order waiting for confirmation:
-  // native alert the cashier must press OK on (find-item-by-code → web_activity)
-  const alertWebActivity = async (code, found, effectiveRemaining) => {
-    const activity = Array.isArray(found?.web_activity) ? found.web_activity : [];
-    if (!activity.length) return;
-    const lines = activity.map((a) => {
-      const who = a.customerName ? ` (${a.customerName})` : '';
-      if (a.type === 'hold') {
-        const until = a.expiresAt ? new Date(a.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
-        return `• ON HOLD: ${a.quantity} pc for ${a.orderNumber}${who}, paying on the website${until ? ` until ${until}` : ''}`;
-      }
-      return `• SOLD ON WEBSITE: ${a.quantity} pc in ${a.orderNumber}${who}, waiting for confirmation on the Web Orders page`;
-    });
-    const noneLeft = effectiveRemaining !== null && effectiveRemaining !== undefined && effectiveRemaining <= 0;
-    await ipcRenderer.invoke('show-alert-dialog', {
-      title: 'Website order on this item',
-      message: noneLeft
-        ? `${code}: no piece left to sell. It is on hold / sold on the website.`
-        : `${code} is on hold / sold on the website`,
-      detail: `${lines.join('\n')}\n\n${noneLeft
-        ? 'Keep the piece for the website customer.'
-        : `${effectiveRemaining} piece(s) free to sell here. Keep the website customer's piece(s) aside.`}`,
-    }).catch(() => {});
->>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
   };
 
   const addItemByCode = async (code) => {
@@ -1923,7 +1897,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                         try {
                           const qrRes = await ipcRenderer.invoke('generate-qr-code', newUrl);
                           if (qrRes && qrRes.dataUrl) newQr = qrRes.dataUrl;
-                        } catch (_) {}
+                        } catch (_) { }
                         persistReceiptSettings({ ...receiptSettings, websiteUrl: newUrl, websiteQrCode: newQr });
                       }}
                     />
