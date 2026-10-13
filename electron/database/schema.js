@@ -230,13 +230,17 @@ function runMigrations(db) {
     )
   `);
 
-  // Migration for return_no and is_posted in sales_returns
+  // Migration for return_no, is_posted, is_open_return in sales_returns
   const srCols = db.exec("PRAGMA table_info(sales_returns);");
   const srColValues = srCols[0].values;
   if (!srColValues.some(r => r[1] === 'return_no'))  db.run('ALTER TABLE sales_returns ADD COLUMN return_no TEXT;');
   if (!srColValues.some(r => r[1] === 'is_posted')) {
     db.run('ALTER TABLE sales_returns ADD COLUMN is_posted INTEGER DEFAULT 0;');
     console.log('[MIGRATION] Added is_posted column to sales_returns');
+  }
+  if (!srColValues.some(r => r[1] === 'is_open_return')) {
+    db.run('ALTER TABLE sales_returns ADD COLUMN is_open_return INTEGER DEFAULT 0;');
+    console.log('[MIGRATION] Added is_open_return column to sales_returns');
   }
 
   // Re-numbering logic for sales_returns if they have big numbers
@@ -263,15 +267,23 @@ function runMigrations(db) {
       amount REAL,
       discount REAL DEFAULT 0,
       web_price REAL,
+      is_web_sale INTEGER DEFAULT 0,
+      sold_rate REAL,
+      sold_customer_name TEXT,
+      sold_invoice_no TEXT,
       FOREIGN KEY(return_id) REFERENCES sales_returns(id)
     )
   `);
 
-  // Ensure discount and web_price columns exist in sales_return_items
+  // Ensure discount, web_price, is_web_sale, sold_rate, sold_customer_name, sold_invoice_no columns exist in sales_return_items
   const sriCols = db.exec("PRAGMA table_info(sales_return_items);");
   const sriHasCol = (name) => Array.isArray(sriCols) && sriCols.length > 0 && sriCols[0].values.some((row) => row[1] === name);
-  if (!sriHasCol('discount'))  { try { db.run('ALTER TABLE sales_return_items ADD COLUMN discount REAL DEFAULT 0;'); } catch (e) {} }
-  if (!sriHasCol('web_price')) { try { db.run('ALTER TABLE sales_return_items ADD COLUMN web_price REAL;'); } catch (e) {} }
+  if (!sriHasCol('discount'))           { try { db.run('ALTER TABLE sales_return_items ADD COLUMN discount REAL DEFAULT 0;'); } catch (e) {} }
+  if (!sriHasCol('web_price'))          { try { db.run('ALTER TABLE sales_return_items ADD COLUMN web_price REAL;'); } catch (e) {} }
+  if (!sriHasCol('is_web_sale'))        { try { db.run('ALTER TABLE sales_return_items ADD COLUMN is_web_sale INTEGER DEFAULT 0;'); } catch (e) {} }
+  if (!sriHasCol('sold_rate'))          { try { db.run('ALTER TABLE sales_return_items ADD COLUMN sold_rate REAL;'); } catch (e) {} }
+  if (!sriHasCol('sold_customer_name')) { try { db.run('ALTER TABLE sales_return_items ADD COLUMN sold_customer_name TEXT;'); } catch (e) {} }
+  if (!sriHasCol('sold_invoice_no'))    { try { db.run('ALTER TABLE sales_return_items ADD COLUMN sold_invoice_no TEXT;'); } catch (e) {} }
 
   // ── Purchase Return Items ───────────────────────────────────────────────
   db.run(`

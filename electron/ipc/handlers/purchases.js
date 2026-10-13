@@ -321,12 +321,16 @@ module.exports = function registerPurchaseHandlers(ipcMain, db, saveDatabase, sy
   
   ipcMain.handle('save-sales-return', async (event, returnData) => {
     try {
-      // Migration: Add user_id to sales_returns if not exists
-      try {
-        db.exec("ALTER TABLE sales_returns ADD COLUMN user_id INTEGER");
-      } catch (e) { /* Column likely exists */ }
+      // Migration safeguards for sales_returns and sales_return_items
+      try { db.exec("ALTER TABLE sales_returns ADD COLUMN user_id INTEGER"); } catch (e) {}
+      try { db.exec("ALTER TABLE sales_returns ADD COLUMN is_open_return INTEGER DEFAULT 0"); } catch (e) {}
+      try { db.exec("ALTER TABLE sales_return_items ADD COLUMN is_web_sale INTEGER DEFAULT 0"); } catch (e) {}
+      try { db.exec("ALTER TABLE sales_return_items ADD COLUMN sold_rate REAL"); } catch (e) {}
+      try { db.exec("ALTER TABLE sales_return_items ADD COLUMN sold_customer_name TEXT"); } catch (e) {}
+      try { db.exec("ALTER TABLE sales_return_items ADD COLUMN sold_invoice_no TEXT"); } catch (e) {}
   
-      const { id, date, invoiceNo, customerName, items, notes, userId, returnNo } = returnData;
+      const { id, date, invoiceNo, customerName, items, notes, userId, returnNo, isOpenReturn } = returnData;
+      const isOpenVal = (isOpenReturn || returnData.is_open_return) ? 1 : 0;
       let returnId = id;
       const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
   
@@ -341,12 +345,12 @@ module.exports = function registerPurchaseHandlers(ipcMain, db, saveDatabase, sy
       }
   
       if (returnId) {
-        db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ?, return_no = ? WHERE id = ?',
-          [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null, returnId]);
+        db.run('UPDATE sales_returns SET return_date = ?, invoice_no = ?, customer_name = ?, total_amount = ?, notes = ?, user_id = ?, return_no = ?, is_open_return = ? WHERE id = ?',
+          [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null, isOpenVal, returnId]);
         db.run('DELETE FROM sales_return_items WHERE return_id = ?', [returnId]);
       } else {
-        db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id, return_no, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, datetime("now", "localtime"))',
-          [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null]);
+        db.run('INSERT INTO sales_returns (return_date, invoice_no, customer_name, total_amount, notes, user_id, return_no, is_open_return, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime("now", "localtime"))',
+          [date, invoiceNo, customerName, totalAmount, notes, userId || null, returnNo || null, isOpenVal]);
         const idRes = db.exec('SELECT last_insert_rowid() as id');
         returnId = idRes[0].values[0][0];
       }
@@ -355,8 +359,13 @@ module.exports = function registerPurchaseHandlers(ipcMain, db, saveDatabase, sy
         const amount = item.quantity * item.price;
         const discount = item.discount || 0;
         const webPrice = item.webPrice || null;
-        db.run('INSERT INTO sales_return_items (return_id, product_id, item_code, item_description, quantity, price, amount, discount, web_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [returnId, item.productId, item.itemCode, item.description, item.quantity, item.price, amount, discount, webPrice]);
+        const isWebSale = (item.isWebSale || item.is_web_sale) ? 1 : 0;
+        const soldRate = (item.soldRate !== undefined && item.soldRate !== null) ? Number(item.soldRate) : null;
+        const soldCustomer = item.soldCustomerName || item.sold_customer_name || null;
+        const soldInvoice = item.soldInvoiceNo || item.sold_invoice_no || null;
+
+        db.run('INSERT INTO sales_return_items (return_id, product_id, item_code, item_description, quantity, price, amount, discount, web_price, is_web_sale, sold_rate, sold_customer_name, sold_invoice_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [returnId, item.productId, item.itemCode, item.description, item.quantity, item.price, amount, discount, webPrice, isWebSale, soldRate, soldCustomer, soldInvoice]);
       });
   
       saveDatabase();

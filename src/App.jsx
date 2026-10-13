@@ -311,7 +311,7 @@ function App() {
       key === 'sale' ? 'saleToEdit' :
         key === 'new-purchase' ? 'purchaseToEdit' :
           key === 'purchase-return' ? 'returnToEdit' :
-            key === 'sales-return' ? 'returnToEdit' :
+            (key === 'sales-return' || key === 'open-sales-return') ? 'returnToEdit' :
               key === 'new-item' ? 'editItemData' : null;
 
     if (editPropKey && props[editPropKey]?.id) {
@@ -458,7 +458,19 @@ function App() {
 
 
   const handleEditSalesReturn = (ret) => {
-    openWindow('sales-return', { returnToEdit: ret });
+    const isOpen = Boolean(
+      ret?.is_open_return === 1 ||
+      ret?.is_open_return === true ||
+      ret?.isOpenReturn ||
+      (ret?.notes && ret.notes.toLowerCase().includes('open return')) ||
+      (ret?.invoice_no && (ret.invoice_no.toUpperCase().startsWith('ATG-') || ret.invoice_no.toLowerCase().includes('open'))) ||
+      (!ret?.invoice_no)
+    );
+    if (isOpen) {
+      openWindow('open-sales-return', { returnToEdit: ret });
+    } else {
+      openWindow('sales-return', { returnToEdit: ret });
+    }
   };
 
   const handleSalesReturnAction = (action) => {
