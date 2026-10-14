@@ -44,6 +44,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     footerText: 'Visit Again!',
     websiteUrl: 'https://atg-brown.vercel.app/',
     showWebsiteQr: true,
+    qrSize: 48,
+    qrPosition: 'inline-right',
     websiteQrCode: DEFAULT_WEBSITE_QR
   });
 
@@ -53,6 +55,8 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         setReceiptSettings(prev => ({
           ...prev,
           ...s,
+          qrSize: s.qrSize || 48,
+          qrPosition: s.qrPosition || 'inline-right',
           websiteQrCode: s.websiteQrCode || prev.websiteQrCode || DEFAULT_WEBSITE_QR
         }));
       }
@@ -1172,6 +1176,81 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     setShowReceiptPreview(true);
   };
 
+  const renderWebsiteQrSection = (settings) => {
+    if (settings.showWebsiteQr === false) {
+      return `
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="font-size: 16px; text-align: center; margin-top: 4px; font-weight: bold;">${settings.footerText || 'Visit Again!'}</div>
+      `;
+    }
+
+    const qrSrc = settings.websiteQrCode || DEFAULT_WEBSITE_QR;
+    if (!qrSrc) {
+      return `
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="font-size: 16px; text-align: center; margin-top: 4px; font-weight: bold;">${settings.footerText || 'Visit Again!'}</div>
+      `;
+    }
+
+    const size = Number(settings.qrSize) || 48;
+    const pos = settings.qrPosition || 'inline-right';
+    const webUrl = settings.websiteUrl || 'https://atg-brown.vercel.app/';
+    const footer = settings.footerText || 'Visit Again!';
+
+    if (pos === 'inline-right') {
+      return `
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0; padding: 0 2px;">
+          <div style="flex: 1; text-align: left; min-width: 0;">
+            <div style="font-size: 15px; font-weight: bold; line-height: 1.15;">${footer}</div>
+            <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-top: 3px;">ORDER ONLINE</div>
+            <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+          </div>
+          <img src="${qrSrc}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="ATG Website QR" />
+        </div>
+      `;
+    }
+
+    if (pos === 'inline-left') {
+      return `
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0; padding: 0 2px;">
+          <img src="${qrSrc}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="ATG Website QR" />
+          <div style="flex: 1; text-align: left; min-width: 0;">
+            <div style="font-size: 15px; font-weight: bold; line-height: 1.15;">${footer}</div>
+            <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-top: 3px;">ORDER ONLINE</div>
+            <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (pos === 'bottom-compact') {
+      return `
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="font-size: 15px; text-align: center; font-weight: bold;">${footer}</div>
+        <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin: 3px 0 1px;">
+          <img src="${qrSrc}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="ATG Website QR" />
+          <div style="text-align: left; line-height: 1.2;">
+            <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px;">ORDER ONLINE</div>
+            <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Default: small-centered
+    return `
+      <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+      <div style="font-size: 15px; text-align: center; font-weight: bold;">${footer}</div>
+      <div style="text-align: center; margin-top: 3px; padding-bottom: 2px;">
+        <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 2px;">ORDER ONLINE</div>
+        <img src="${qrSrc}" style="width: ${size}px; height: ${size}px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="ATG Website QR" />
+        <div style="font-size: 8.5px; font-weight: bold; margin-top: 2px; word-break: break-all;">${webUrl}</div>
+      </div>
+    `;
+  };
+
   const generateReceiptHTML = (paymentData) => {
     return `
       <!DOCTYPE html>
@@ -1242,16 +1321,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
           <div class="line"></div>
           <div class="row bold"><span>Change:</span><span style="font-size: 22px;">${paymentData.change.toLocaleString()}</span></div>
         </div>
-        <div class="line"></div>
-        <div style="font-size:20px;" class="center footer">${receiptSettings.footerText}</div>
-        ${receiptSettings.showWebsiteQr !== false && (receiptSettings.websiteQrCode || DEFAULT_WEBSITE_QR) ? `
-        <div class="line"></div>
-        <div class="center" style="margin-top: 6px; padding-bottom: 2px;">
-          <div style="font-size: 13px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 3px;">ORDER ONLINE</div>
-          <img src="${receiptSettings.websiteQrCode || DEFAULT_WEBSITE_QR}" style="width: 100px; height: 100px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="ATG Website QR" />
-          <div style="font-size: 10.5px; font-weight: bold; margin-top: 4px; word-break: break-all;">${receiptSettings.websiteUrl || 'https://atg-brown.vercel.app/'}</div>
-        </div>
-        ` : ''}
+        ${renderWebsiteQrSection(receiptSettings)}
       </body>
       </html>
     `;
@@ -1902,6 +1972,30 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                       }}
                     />
                   </div>
+                  <div className="receipt-field">
+                    <label>QR Code Layout & Position</label>
+                    <select
+                      value={receiptSettings.qrPosition || 'inline-right'}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, qrPosition: e.target.value })}
+                    >
+                      <option value="inline-right">Side by Side (QR on Right - Saves most paper)</option>
+                      <option value="inline-left">Side by Side (QR on Left - Saves most paper)</option>
+                      <option value="bottom-compact">Compact Row (Below Footer)</option>
+                      <option value="small-centered">Small Centered</option>
+                    </select>
+                  </div>
+                  <div className="receipt-field">
+                    <label>QR Code Size</label>
+                    <select
+                      value={receiptSettings.qrSize || 48}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, qrSize: Number(e.target.value) })}
+                    >
+                      <option value="40">Extra Small (40px)</option>
+                      <option value="48">Small / Compact (48px - Recommended)</option>
+                      <option value="56">Medium (56px)</option>
+                      <option value="70">Large (70px)</option>
+                    </select>
+                  </div>
                   <div className="receipt-field-checkbox" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
                     <input
                       type="checkbox"
@@ -1912,6 +2006,25 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     <label htmlFor="showWebsiteQr" style={{ margin: 0, cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem' }}>
                       Print Website QR Code at bottom of thermal receipt
                     </label>
+                  </div>
+                  <div style={{ marginTop: '16px', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#475569', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>Live QR & Footer Preview</span>
+                      <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Thermal Width: ~76mm</span>
+                    </div>
+                    <div
+                      style={{
+                        background: '#ffffff',
+                        padding: '8px 10px',
+                        border: '1px dashed #cbd5e1',
+                        borderRadius: '4px',
+                        fontFamily: "'Courier New', Courier, monospace",
+                        fontWeight: 800,
+                        color: '#000',
+                        lineHeight: 1.2
+                      }}
+                      dangerouslySetInnerHTML={{ __html: renderWebsiteQrSection(receiptSettings) }}
+                    />
                   </div>
                 </div>
               </div>

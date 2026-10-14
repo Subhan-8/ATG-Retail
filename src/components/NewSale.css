@@ -1052,16 +1052,19 @@ input[type=number] {
   color: #374151;
 }
 
-.receipt-field input {
+.receipt-field input,
+.receipt-field select {
   padding: 10px 12px;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   font-size: 1rem;
   font-family: inherit;
+  background-color: #fff;
   transition: border-color 0.15s;
 }
 
-.receipt-field input:focus {
+.receipt-field input:focus,
+.receipt-field select:focus {
   outline: none;
   border-color: #4f46e5;
   box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);

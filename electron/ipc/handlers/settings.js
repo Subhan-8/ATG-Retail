@@ -88,6 +88,8 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
         printer: settings.printer || '',
         websiteUrl,
         showWebsiteQr,
+        qrSize: settings.qrSize || 48,
+        qrPosition: settings.qrPosition || 'inline-right',
         websiteQrCode
       };
     } catch (error) {
