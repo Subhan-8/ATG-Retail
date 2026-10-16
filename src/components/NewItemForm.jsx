@@ -860,7 +860,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   useEffect(() => {
     ipcRenderer.invoke('get-network-settings')
       .then((s) => { if (s && s.networkMode) networkModeRef.current = s.networkMode; })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleGalleryAdd = (e) => {
@@ -1587,7 +1587,6 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                 </div>
               </div>
 
-<<<<<<< HEAD
               {/* Extra photos & videos (shown after the main photo on the website) - only when editing item */}
               {isEditing && (
                 <div className="form-group span-full">
@@ -1613,7 +1612,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                               muted
                               playsInline
                               preload="metadata"
-                              onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
+                              onMouseEnter={(e) => e.currentTarget.play().catch(() => { })}
                               onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
                             />
                           ) : (
@@ -1641,59 +1640,6 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                   </div>
                 </div>
               )}
-=======
-              {/* Extra photos & videos (shown after the main photo on the website) */}
-              <div className="form-group span-full">
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>More Photos &amp; Videos <span style={{ fontWeight: 400, color: '#7e8299' }}>({gallery.length}/{GALLERY_MAX})</span></span>
-                  <span style={{ fontWeight: 400, fontSize: '0.72rem', color: '#7e8299' }}>Shown after the main photo on the website · videos up to 50 MB (MP4 best)</span>
-                </label>
-                <input
-                  ref={galleryInputRef}
-                  type="file"
-                  multiple
-                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-                  onChange={handleGalleryAdd}
-                  style={{ display: 'none' }}
-                />
-                <div className="gallery-strip">
-                  {gallery.map((g, i) => (
-                    <div key={g.key} className="gallery-tile" title={g.name || (g.kind === 'video' ? 'Video' : 'Photo')}>
-                      {g.kind === 'video' ? (
-                        g.preview ? (
-                          <video
-                            src={g.preview}
-                            muted
-                            playsInline
-                            preload="metadata"
-                            onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
-                            onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
-                          />
-                        ) : (
-                          <div className="gallery-tile-empty">🎬</div>
-                        )
-                      ) : g.preview ? (
-                        <img src={g.preview} alt="" />
-                      ) : (
-                        <div className="gallery-tile-empty">🖼️</div>
-                      )}
-                      {g.kind === 'video' && <span className="gallery-tile-badge">▶ Video</span>}
-                      <button type="button" className="gallery-tile-remove" onClick={() => handleGalleryRemove(g.key)} title="Remove">✕</button>
-                      <div className="gallery-tile-move">
-                        <button type="button" disabled={i === 0} onClick={() => handleGalleryMove(g.key, -1)} title="Move left">◀</button>
-                        <button type="button" disabled={i === gallery.length - 1} onClick={() => handleGalleryMove(g.key, 1)} title="Move right">▶</button>
-                      </div>
-                    </div>
-                  ))}
-                  {gallery.length < GALLERY_MAX && (
-                    <button type="button" className="gallery-add" onClick={() => galleryInputRef.current && galleryInputRef.current.click()}>
-                      <span style={{ fontSize: '1.2rem' }}>＋</span>
-                      <span>Add photos / videos</span>
-                    </button>
-                  )}
-                </div>
-              </div>
->>>>>>> a2b6607ba875439a71632335fa67d24f53143df0
 
               <div className="form-group span-full">
                 <label>Sale Rate (PKR)</label>
@@ -1918,8 +1864,8 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                           className="right-text"
                           style={{ backgroundColor: bg }}
                         >
-                          {variantOverrideRates[variant.letter] !== undefined 
-                            ? `${variantOverrideRates[variant.letter]}` 
+                          {variantOverrideRates[variant.letter] !== undefined
+                            ? `${variantOverrideRates[variant.letter]}`
                             : (saleRates[variant.size] ? `${saleRates[variant.size]}` : '-')}
                           {webRates[variant.size] && webRates[variant.size] !== saleRates[variant.size] && (
                             <div style={{ fontSize: '0.7rem', color: '#0369a1', fontWeight: 700 }} title="Web sale price">
@@ -2119,68 +2065,68 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
                     {Object.keys(profitSheet.Boy || {})
                       .filter(size => size !== 'XL') // Completely remove XL from Boy display
                       .map(size => (
-                      <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
-                        <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
-                        <td style={{ padding: '6px' }}>
-                          <input
-                            type="number"
-                            value={profitSheet.Boy[size]?.percent ?? 0}
-                            onChange={(e) => handleProfitSheetChange('Boy', size, 'percent', e.target.value)}
-                            onWheel={(e) => e.target.blur()}
-                            onKeyDown={(e) => {
-                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
-                                e.preventDefault();
-                                e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
-                              } else if (e.key === 'ArrowLeft') {
-                                e.preventDefault();
-                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
-                              } else if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                const currentRow = e.target.closest('tr');
-                                const prevRow = currentRow?.previousElementSibling;
-                                prevRow?.querySelector('td:nth-child(2) input')?.focus();
-                              } else if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                const currentRow = e.target.closest('tr');
-                                const nextRow = currentRow?.nextElementSibling;
-                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
-                              }
-                            }}
-                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
-                          />
-                        </td>
-                        <td style={{ padding: '6px' }}>
-                          <input
-                            type="number"
-                            value={profitSheet.Boy[size]?.rs ?? 0}
-                            onChange={(e) => handleProfitSheetChange('Boy', size, 'rs', e.target.value)}
-                            onWheel={(e) => e.target.blur()}
-                            onKeyDown={(e) => {
-                              if (e.key === 'ArrowRight' || e.key === 'Enter') {
-                                e.preventDefault();
-                                const currentRow = e.target.closest('tr');
-                                const nextRow = currentRow?.nextElementSibling;
-                                nextRow?.querySelector('td:nth-child(2) input')?.focus();
-                              } else if (e.key === 'ArrowLeft') {
-                                e.preventDefault();
-                                e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
-                              } else if (e.key === 'ArrowUp') {
-                                e.preventDefault();
-                                const currentRow = e.target.closest('tr');
-                                const prevRow = currentRow?.previousElementSibling;
-                                prevRow?.querySelector('td:nth-child(3) input')?.focus();
-                              } else if (e.key === 'ArrowDown') {
-                                e.preventDefault();
-                                const currentRow = e.target.closest('tr');
-                                const nextRow = currentRow?.nextElementSibling;
-                                nextRow?.querySelector('td:nth-child(3) input')?.focus();
-                              }
-                            }}
-                            style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                        <tr key={size} style={{ borderBottom: '1px solid #e8e8e8' }}>
+                          <td style={{ padding: '8px', fontWeight: '600', color: '#555' }}>{size}</td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.Boy[size]?.percent ?? 0}
+                              onChange={(e) => handleProfitSheetChange('Boy', size, 'percent', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.target.parentElement.nextElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const prevRow = currentRow?.previousElementSibling;
+                                  prevRow?.querySelector('td:nth-child(2) input')?.focus();
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                                }
+                              }}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                          <td style={{ padding: '6px' }}>
+                            <input
+                              type="number"
+                              value={profitSheet.Boy[size]?.rs ?? 0}
+                              onChange={(e) => handleProfitSheetChange('Boy', size, 'rs', e.target.value)}
+                              onWheel={(e) => e.target.blur()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(2) input')?.focus();
+                                } else if (e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  e.target.parentElement.previousElementSibling?.querySelector('input')?.focus();
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const prevRow = currentRow?.previousElementSibling;
+                                  prevRow?.querySelector('td:nth-child(3) input')?.focus();
+                                } else if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  const currentRow = e.target.closest('tr');
+                                  const nextRow = currentRow?.nextElementSibling;
+                                  nextRow?.querySelector('td:nth-child(3) input')?.focus();
+                                }
+                              }}
+                              style={{ width: '100%', padding: '6px', textAlign: 'center', border: '1px solid #ccc', borderRadius: '4px', fontSize: '0.9rem' }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
 

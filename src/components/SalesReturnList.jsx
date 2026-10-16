@@ -140,27 +140,37 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                             {filteredReturns.length === 0 ? (
                                 <tr><td colSpan="7" className="no-data">No returns found</td></tr>
                             ) : (
-                                filteredReturns.map(ret => (
-                                    <tr key={ret.id}>
-                                        <td className="id-cell">#{ret.return_no || ret.id}</td>
-                                        <td>{ret.return_date}</td>
-                                        <td>{ret.invoice_no || '-'}</td>
-                                        <td className="supplier-cell">{ret.customer_name || 'Walk-in'}</td>
-                                        <td className="amount-cell">PKR {ret.total_amount?.toLocaleString()}</td>
-                                        <td>
-                                            <span className={`status-badge ${ret.is_posted ? 'posted' : 'pending'}`}>
-                                                {ret.is_posted ? 'Posted' : 'Pending'}
-                                            </span>
-                                        </td>
-                                        <td className="action-cell">
-                                            <button onClick={() => viewDetails(ret)} className="btn-view" title="View Details">Details</button>
-                                            {!ret.is_posted && onEditReturn && (
-                                                <button onClick={() => handleEdit(ret)} className="btn-edit">✏️ Edit</button>
-                                            )}
-                                        </td>
-                                    </tr>
-                                ))
-                            )}
+                                    filteredReturns.map(ret => {
+                                        const isOpen = Boolean(ret.is_open_return === 1 || ret.isOpenReturn || !ret.invoice_no || (ret.invoice_no && (ret.invoice_no.toUpperCase().startsWith('ATG-') || ret.invoice_no.toLowerCase().includes('open'))));
+                                        return (
+                                            <tr key={ret.id}>
+                                                <td className="id-cell">
+                                                    #{ret.return_no || ret.id}
+                                                    {isOpen && (
+                                                        <span style={{ fontSize: '0.65rem', background: '#fce7f3', color: '#db2777', padding: '1px 5px', borderRadius: '4px', marginLeft: '5px', fontWeight: 700 }}>
+                                                            OPEN
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td>{ret.return_date}</td>
+                                                <td>{ret.invoice_no || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Open Return</span>}</td>
+                                                <td className="supplier-cell">{ret.customer_name || 'Walk-in'}</td>
+                                                <td className="amount-cell">PKR {ret.total_amount?.toLocaleString()}</td>
+                                                <td>
+                                                    <span className={`status-badge ${ret.is_posted ? 'posted' : 'pending'}`}>
+                                                        {ret.is_posted ? 'Posted' : 'Pending'}
+                                                    </span>
+                                                </td>
+                                                <td className="action-cell">
+                                                    <button onClick={() => viewDetails(ret)} className="btn-view" title="View Details">Details</button>
+                                                    {!ret.is_posted && onEditReturn && (
+                                                        <button onClick={() => handleEdit(ret)} className="btn-edit">✏️ Edit</button>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
                         </tbody>
                     </table>
                 </div>
@@ -182,7 +192,7 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                                     <label>Customer:</label> <span>{selectedReturn.customer_name || 'Walk-in'}</span>
                                 </div>
                                 <div className="info-item">
-                                    <label>Ref Invoice:</label> <span>{selectedReturn.invoice_no || '-'}</span>
+                                    <label>Ref Invoice:</label> <span>{selectedReturn.invoice_no || 'Open Return'}</span>
                                 </div>
                                 <div className="info-item">
                                     <label>Total Refund:</label> <span className="amount-highlight">PKR {selectedReturn.total_amount?.toLocaleString()}</span>
@@ -201,15 +211,29 @@ function SalesReturnList({ onEditReturn, currentUser }) {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {returnItems.map((item, i) => (
-                                            <tr key={i}>
-                                                <td className="item-no-cell">{item.item_code}</td>
-                                                <td>{item.item_description}</td>
-                                                <td>{item.quantity}</td>
-                                                <td className="right-text">PKR {item.price}</td>
-                                                <td className="right-text amount-highlight">PKR {item.amount}</td>
-                                            </tr>
-                                        ))}
+                                        {returnItems.map((item, i) => {
+                                            const isWeb = Boolean(
+                                                (selectedReturn.invoice_no && (selectedReturn.invoice_no.toUpperCase().startsWith('ATG-') || selectedReturn.invoice_no.toLowerCase().includes('web'))) ||
+                                                (item.sold_invoice_no && (item.sold_invoice_no.toUpperCase().startsWith('ATG-') || item.sold_invoice_no.toLowerCase().includes('web'))) ||
+                                                (item.is_web_sale === 1 && !selectedReturn.invoice_no)
+                                            );
+                                            return (
+                                                <tr key={i}>
+                                                    <td className="item-no-cell">
+                                                        {item.item_code}
+                                                        {isWeb && (
+                                                            <span style={{ marginLeft: '6px', fontSize: '0.68rem', background: '#0284c7', color: '#ffffff', padding: '1px 5px', borderRadius: '3px', fontWeight: 700 }}>
+                                                                🌐 Web
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td>{item.item_description}</td>
+                                                    <td>{item.quantity}</td>
+                                                    <td className="right-text">{item.price?.toLocaleString()}</td>
+                                                    <td className="right-text amount-highlight">{item.amount?.toLocaleString()}</td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>

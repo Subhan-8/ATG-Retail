@@ -414,6 +414,8 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
             const row = invStmt.getAsObject();
             invStmt.free();
             const isWeb = Boolean(row.web_order_number || (row.notes && row.notes.toLowerCase().includes('online')));
+            const rawCust = String(row.customer_name || '').trim();
+            const isWalkIn = !rawCust || rawCust.toLowerCase() === 'walk-in' || rawCust.toLowerCase() === 'walk-in customer';
             return {
               found: true,
               soldRate: row.sale_rate,
@@ -421,40 +423,14 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
               isWebSale: isWeb,
               invoiceNo: row.invoice_no,
               webOrderNumber: row.web_order_number,
-              customerName: row.customer_name,
+              customerName: isWalkIn ? '' : rawCust,
               saleDate: row.sale_date
             };
           }
           invStmt.free();
         }
   
-        // 2. If no invoiceNo provided or not found, check if this item was sold via web order
-        const webStmt = db.prepare(`
-          SELECT si.sale_rate, si.quantity, s.invoice_no, s.web_order_number, s.customer_name, s.notes, s.sale_date
-          FROM sale_items si
-          JOIN sales s ON si.sale_id = s.id
-          WHERE UPPER(si.item_code) = ?
-            AND (s.web_order_number IS NOT NULL OR s.notes LIKE '%Online%')
-          ORDER BY s.id DESC LIMIT 1
-        `);
-        webStmt.bind([cleanCode]);
-        if (webStmt.step()) {
-          const row = webStmt.getAsObject();
-          webStmt.free();
-          return {
-            found: true,
-            soldRate: row.sale_rate,
-            quantity: row.quantity,
-            isWebSale: true,
-            invoiceNo: row.invoice_no,
-            webOrderNumber: row.web_order_number,
-            customerName: row.customer_name,
-            saleDate: row.sale_date
-          };
-        }
-        webStmt.free();
-  
-        // 3. Fallback: most recent sale of this item
+        // 2. If no invoiceNo provided or not found, query the MOST RECENT sale of this item
         const recentStmt = db.prepare(`
           SELECT si.sale_rate, si.quantity, s.invoice_no, s.web_order_number, s.customer_name, s.notes, s.sale_date
           FROM sale_items si
@@ -467,6 +443,8 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
           const row = recentStmt.getAsObject();
           recentStmt.free();
           const isWeb = Boolean(row.web_order_number || (row.notes && row.notes.toLowerCase().includes('online')));
+          const rawCust = String(row.customer_name || '').trim();
+          const isWalkIn = !rawCust || rawCust.toLowerCase() === 'walk-in' || rawCust.toLowerCase() === 'walk-in customer';
           return {
             found: true,
             soldRate: row.sale_rate,
@@ -474,7 +452,7 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
             isWebSale: isWeb,
             invoiceNo: row.invoice_no,
             webOrderNumber: row.web_order_number,
-            customerName: row.customer_name,
+            customerName: isWalkIn ? '' : rawCust,
             saleDate: row.sale_date
           };
         }

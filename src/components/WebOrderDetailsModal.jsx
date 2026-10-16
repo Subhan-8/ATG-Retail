@@ -249,9 +249,9 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
           ${order.customer_phone ? `<div class="row" style="justify-content: flex-start; gap: 8px;"><span>Phone:</span><span>${order.customer_phone}</span></div>` : ''}
           ${meta.deliveryAddress ? `<div style="margin: 4px 0; font-size: 13px;"><strong>Delivery Address:</strong><br/>${meta.deliveryAddress}</div>` : ''}
           ${locationQr ? `
-            <div class="center" style="margin: 6px 0 2px;">
-              <div style="font-size: 12px; font-weight: 800; margin-bottom: 3px;">SCAN FOR DELIVERY LOCATION</div>
-              <img src="${locationQr}" style="width: 110px; height: 110px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="Location QR" />
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 2px; padding: 2px 0;">
+              <div style="flex: 1; text-align: left; font-size: 11px; font-weight: 800; line-height: 1.2;">SCAN FOR DELIVERY LOCATION (MAPS)</div>
+              <img src="${locationQr}" style="width: 55px; height: 55px; flex-shrink: 0; image-rendering: pixelated;" alt="Location QR" />
             </div>
           ` : ''}
           <div class="line-solid"></div>
@@ -270,16 +270,64 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
           <div class="row total-row"><span>Total:</span><span style="font-size: 22px;">PKR ${Math.round(grandTotal).toLocaleString()}</span></div>
           <div class="row" style="justify-content: flex-start; gap: 10px; font-weight: bold; font-size: 15px;"><span>Total Items:</span><span>${order.total_quantity || items.reduce((s, i) => s + (i.quantity || 0), 0)}</span></div>
           <div class="row" style="justify-content: flex-start; gap: 10px; margin-top: 4px;"><span>Payment:</span><span>${meta.paymentMethod} (${meta.paymentStatus})</span></div>
-          <div class="line"></div>
-          <div style="font-size: 18px;" class="center footer">${receiptSettings.footerText || 'Visit Again!'}</div>
-          ${receiptSettings.websiteQrCode ? `
+          ${receiptSettings.showWebsiteQr !== false && receiptSettings.websiteQrCode ? (() => {
+            const size = Number(receiptSettings.qrSize) || 48;
+            const pos = receiptSettings.qrPosition || 'inline-right';
+            const webUrl = receiptSettings.websiteUrl || 'https://atg-brown.vercel.app/';
+            const footer = receiptSettings.footerText || 'Visit Again!';
+
+            if (pos === 'inline-right') {
+              return `
+                <div class="line"></div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0; padding: 0 2px;">
+                  <div style="flex: 1; text-align: left; min-width: 0;">
+                    <div style="font-size: 15px; font-weight: bold; line-height: 1.15;">${footer}</div>
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-top: 3px;">ORDER ONLINE</div>
+                    <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+                  </div>
+                  <img src="${receiptSettings.websiteQrCode}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="Website QR" />
+                </div>
+              `;
+            }
+            if (pos === 'inline-left') {
+              return `
+                <div class="line"></div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0; padding: 0 2px;">
+                  <img src="${receiptSettings.websiteQrCode}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="Website QR" />
+                  <div style="flex: 1; text-align: left; min-width: 0;">
+                    <div style="font-size: 15px; font-weight: bold; line-height: 1.15;">${footer}</div>
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-top: 3px;">ORDER ONLINE</div>
+                    <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+                  </div>
+                </div>
+              `;
+            }
+            if (pos === 'bottom-compact') {
+              return `
+                <div class="line"></div>
+                <div style="font-size:16px;" class="center footer">${footer}</div>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin: 3px 0 1px;">
+                  <img src="${receiptSettings.websiteQrCode}" style="width: ${size}px; height: ${size}px; flex-shrink: 0; image-rendering: pixelated;" alt="Website QR" />
+                  <div style="text-align: left; line-height: 1.2;">
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px;">ORDER ONLINE</div>
+                    <div style="font-size: 8.5px; font-weight: bold; word-break: break-all; margin-top: 1px;">${webUrl}</div>
+                  </div>
+                </div>
+              `;
+            }
+            return `
+              <div class="line"></div>
+              <div style="font-size:16px;" class="center footer">${footer}</div>
+              <div class="center" style="margin-top: 3px; padding-bottom: 2px;">
+                <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 2px;">ORDER ONLINE</div>
+                <img src="${receiptSettings.websiteQrCode}" style="width: ${size}px; height: ${size}px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="Website QR" />
+                <div style="font-size: 8.5px; font-weight: bold; margin-top: 2px; word-break: break-all;">${webUrl}</div>
+              </div>
+            `;
+          })() : `
             <div class="line"></div>
-            <div class="center" style="margin-top: 6px; padding-bottom: 2px;">
-              <div style="font-size: 13px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 3px;">ORDER ONLINE</div>
-              <img src="${receiptSettings.websiteQrCode}" style="width: 100px; height: 100px; display: block; margin: 0 auto; image-rendering: pixelated;" alt="Website QR" />
-              <div style="font-size: 10.5px; font-weight: bold; margin-top: 4px; word-break: break-all;">${receiptSettings.websiteUrl || 'https://atg-brown.vercel.app/'}</div>
-            </div>
-          ` : ''}
+            <div style="font-size: 18px;" class="center footer">${receiptSettings.footerText || 'Visit Again!'}</div>
+          `}
         </body>
         </html>
       `;
