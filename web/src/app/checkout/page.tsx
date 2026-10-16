@@ -1244,93 +1244,94 @@ export default function CheckoutPage() {
                       )}
                       {formValues.paymentMethod === 'bank_transfer' && hasBankDetails && (
                         <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-neutral-200/80">
-                          {/* Account details box */}
-                          <div className="p-4 rounded-xl bg-neutral-50 border-2 border-neutral-300 space-y-3">
-                            <div className="flex justify-between items-center">
-                              <span className="text-neutral-600 text-xs font-semibold">Bank:</span>
-                              <span className="font-bold text-sm text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
+                          <div className="rounded-xl border border-neutral-200 overflow-hidden divide-y divide-neutral-100">
+                            {/* Bank name — label + value side by side (short, no copy) */}
+                            <div className="flex items-center justify-between px-3.5 py-2.5 bg-white">
+                              <span className="text-[11px] text-neutral-400 font-medium">Bank</span>
+                              <span className="font-semibold text-sm text-neutral-900">{STORE_BANK_CONFIG.bankName}</span>
                             </div>
-                            <div className="flex justify-between items-center">
-                              <span className="text-neutral-600 text-xs font-semibold">Account Title:</span>
-                              <span className="font-bold text-sm text-neutral-900">{STORE_BANK_CONFIG.accountTitle}</span>
+                            {/* Account Title — label + value side by side (no copy) */}
+                            <div className="flex items-center justify-between px-3.5 py-2.5 bg-white">
+                              <span className="text-[11px] text-neutral-400 font-medium">Account Title</span>
+                              <span className="font-semibold text-sm text-neutral-900 text-right">{STORE_BANK_CONFIG.accountTitle}</span>
                             </div>
                             {STORE_BANK_CONFIG.accountNumber && (
-                            <div className="flex justify-between items-center gap-3">
-                              <span className="text-neutral-600 text-xs font-semibold shrink-0">Account Number:</span>
-                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
-                                <span>{STORE_BANK_CONFIG.accountNumber}</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'acc_num');
-                                  }}
-                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                                    copiedField === 'acc_num'
-                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
-                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
-                                  }`}
-                                >
-                                  {copiedField === 'acc_num' ? (
-                                    <><Check size={12} />Copied!</>
-                                  ) : (
-                                    <><Copy size={12} />Copy</>
-                                  )}
-                                </button>
+                              <div className="px-3.5 py-2.5 bg-neutral-50">
+                                <span className="text-[10px] text-neutral-400 font-medium uppercase tracking-wide">Account Number</span>
+                                <div className="flex items-center justify-between gap-2 mt-0.5">
+                                  <span className="font-mono font-bold text-sm text-neutral-900 tracking-wider">{STORE_BANK_CONFIG.accountNumber}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      copyToClipboard(STORE_BANK_CONFIG.accountNumber, 'acc_num');
+                                    }}
+                                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                                      copiedField === 'acc_num'
+                                        ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                        : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-400'
+                                    }`}
+                                  >
+                                    {copiedField === 'acc_num' ? (
+                                      <><Check size={11} /> Copied</>  
+                                    ) : (
+                                      <><Copy size={11} /> Copy</>
+                                    )}
+                                  </button>
+                                </div>
                               </div>
-                            </div>
                             )}
                             {STORE_BANK_CONFIG.iban && (
-                            <div className="flex justify-between items-center gap-3">
-                              <span className="text-neutral-600 text-xs font-semibold shrink-0">IBAN:</span>
-                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
-                                <span className="break-all">{STORE_BANK_CONFIG.iban}</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    copyToClipboard(STORE_BANK_CONFIG.iban, 'iban');
-                                  }}
-                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
-                                    copiedField === 'iban'
-                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
-                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
-                                  }`}
-                                >
-                                  {copiedField === 'iban' ? (
-                                    <><Check size={12} />Copied!</>
-                                  ) : (
-                                    <><Copy size={12} />Copy</>
-                                  )}
-                                </button>
+                              <div className="px-3.5 py-2.5 bg-white">
+                                <span className="text-[10px] text-neutral-400 font-medium uppercase tracking-wide">IBAN</span>
+                                <div className="flex items-center justify-between gap-2 mt-0.5">
+                                  <span className="font-mono font-bold text-sm text-neutral-900 tracking-wider break-all">{STORE_BANK_CONFIG.iban}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      copyToClipboard(STORE_BANK_CONFIG.iban, 'iban');
+                                    }}
+                                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                                      copiedField === 'iban'
+                                        ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                        : 'bg-neutral-50 text-neutral-600 border border-neutral-200 hover:border-neutral-400'
+                                    }`}
+                                  >
+                                    {copiedField === 'iban' ? (
+                                      <><Check size={11} /> Copied</>
+                                    ) : (
+                                      <><Copy size={11} /> Copy</>
+                                    )}
+                                  </button>
+                                </div>
                               </div>
-                            </div>
                             )}
                             {STORE_BANK_CONFIG.raastId && (
-                            <div className="flex justify-between items-center gap-3">
-                              <span className="text-neutral-600 text-xs font-semibold shrink-0">Raast ID:</span>
-                              <div className="flex items-center gap-2 font-mono font-bold text-sm text-neutral-900">
-                                <span>{STORE_BANK_CONFIG.raastId}</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    copyToClipboard(STORE_BANK_CONFIG.raastId, 'raast');
-                                  }}
-                                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                                    copiedField === 'raast'
-                                      ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
-                                      : 'bg-neutral-200 hover:bg-neutral-300 text-neutral-700 border border-neutral-300'
-                                  }`}
-                                >
-                                  {copiedField === 'raast' ? (
-                                    <><Check size={12} />Copied!</>
-                                  ) : (
-                                    <><Copy size={12} />Copy</>
-                                  )}
-                                </button>
+                              <div className="px-3.5 py-2.5 bg-neutral-50">
+                                <span className="text-[10px] text-neutral-400 font-medium uppercase tracking-wide">Raast ID</span>
+                                <div className="flex items-center justify-between gap-2 mt-0.5">
+                                  <span className="font-mono font-bold text-sm text-neutral-900">{STORE_BANK_CONFIG.raastId}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      copyToClipboard(STORE_BANK_CONFIG.raastId, 'raast');
+                                    }}
+                                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                                      copiedField === 'raast'
+                                        ? 'bg-emerald-100 text-emerald-700 border border-emerald-300'
+                                        : 'bg-white text-neutral-600 border border-neutral-200 hover:border-neutral-400'
+                                    }`}
+                                  >
+                                    {copiedField === 'raast' ? (
+                                      <><Check size={11} /> Copied</>
+                                    ) : (
+                                      <><Copy size={11} /> Copy</>
+                                    )}
+                                  </button>
+                                </div>
                               </div>
-                            </div>
                             )}
                           </div>
 
@@ -1349,39 +1350,34 @@ export default function CheckoutPage() {
                                 onClick={() => window.location.reload()}
                                 className="mt-3 px-4 py-2 bg-rose-600 text-white text-xs font-bold rounded-xl hover:bg-rose-700 transition-colors cursor-pointer"
                               >
-                                🔄 Refresh Page & Check Stock
+                                🔄 Refresh Page &amp; Check Stock
                               </button>
                             </div>
                           ) : (
-                            <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50/90 border-2 border-amber-300/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="flex items-start gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                                  <Clock size={18} className="animate-pulse" />
+                            <div className="rounded-2xl border border-amber-200 bg-amber-50 overflow-hidden">
+                              {/* Top header row */}
+                              <div className="flex items-center justify-between px-3.5 py-2.5 bg-amber-100/70 border-b border-amber-200">
+                                <div className="flex items-center gap-2">
+                                  <Clock size={14} className="text-amber-700 animate-pulse" />
+                                  <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">Stock On Hold</span>
+                                  <span className="text-[10px] bg-amber-300/60 text-amber-900 font-bold px-2 py-0.5 rounded-full">20 Min</span>
                                 </div>
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">
-                                      Stock Temporarily Reserved
-                                    </span>
-                                    <span className="text-[10px] bg-amber-200/90 text-amber-900 font-bold px-2 py-0.5 rounded-full">
-                                      20 Min Hold
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] text-amber-900/85 mt-0.5 leading-relaxed">
-                                    Your selected items are on hold for 20 minutes and moved out of store stock so no one else can purchase them. Please upload your transfer screenshot before time expires.
-                                  </p>
-                                  {reservationError && (
-                                    <p className="text-[11px] text-rose-600 font-medium mt-1">
-                                      ⚠️ {reservationError}
-                                    </p>
-                                  )}
+                                {/* Countdown pill */}
+                                <div className="flex items-center gap-1.5 bg-white border border-amber-300 rounded-lg px-2.5 py-1">
+                                  <span className="text-[10px] text-amber-700 font-semibold uppercase tracking-wide">Left:</span>
+                                  <span className="font-mono text-sm font-black text-amber-900">
+                                    {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:{String(secondsLeft % 60).padStart(2, '0')}
+                                  </span>
                                 </div>
                               </div>
-                              <div className="text-right shrink-0 bg-white px-3.5 py-2 rounded-xl border border-amber-200 shadow-xs self-start sm:self-center">
-                                <div className="text-[10px] uppercase font-bold text-amber-800 tracking-wider">Time Left</div>
-                                <div className="font-mono text-xl font-black text-amber-900 tracking-wider">
-                                  {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:{String(secondsLeft % 60).padStart(2, '0')}
-                                </div>
+                              {/* Body */}
+                              <div className="px-3.5 py-2.5">
+                                <p className="text-[11px] text-amber-900/85 leading-relaxed">
+                                  Your selected items are reserved for 20 minutes. No one else can purchase them. Please upload your transfer screenshot before time expires.
+                                </p>
+                                {reservationError && (
+                                  <p className="text-[11px] text-rose-600 font-medium mt-1">⚠️ {reservationError}</p>
+                                )}
                               </div>
                             </div>
                           )}
