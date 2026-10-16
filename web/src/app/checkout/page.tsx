@@ -1243,7 +1243,7 @@ export default function CheckoutPage() {
                         </div>
                       )}
                       {formValues.paymentMethod === 'bank_transfer' && hasBankDetails && (
-                        <div className="mt-3.5 pl-7 space-y-3 pt-3 border-t border-neutral-200/80">
+                        <div className="mt-3.5 space-y-3 pt-3 border-t border-neutral-200/80">
                           <div className="rounded-xl border border-neutral-200 overflow-hidden divide-y divide-neutral-100">
                             {/* Bank name — label + value side by side (short, no copy) */}
                             <div className="flex items-center justify-between px-3.5 py-2.5 bg-white">
@@ -1257,7 +1257,7 @@ export default function CheckoutPage() {
                             </div>
                             {STORE_BANK_CONFIG.accountNumber && (
                               <div className="px-3.5 py-2.5 bg-neutral-50">
-                                <span className="text-[10px] text-neutral-400 font-medium uppercase tracking-wide">Account Number</span>
+                                <span className="text-[10px] text-neutral-500 font-bold uppercase tracking-wide">Account Number</span>
                                 <div className="flex items-center justify-between gap-2 mt-0.5">
                                   <span className="font-mono font-bold text-sm text-neutral-900 tracking-wider">{STORE_BANK_CONFIG.accountNumber}</span>
                                   <button
@@ -1283,7 +1283,7 @@ export default function CheckoutPage() {
                             )}
                             {STORE_BANK_CONFIG.iban && (
                               <div className="px-3.5 py-2.5 bg-white">
-                                <span className="text-[10px] text-neutral-400 font-medium uppercase tracking-wide">IBAN</span>
+                                <span className="text-[10px] text-neutral-500 font-bold uppercase tracking-wide">IBAN</span>
                                 <div className="flex items-center justify-between gap-2 mt-0.5">
                                   <span className="font-mono font-bold text-sm text-neutral-900 tracking-wider break-all">{STORE_BANK_CONFIG.iban}</span>
                                   <button
@@ -1360,7 +1360,7 @@ export default function CheckoutPage() {
                                 <div className="flex items-center gap-2">
                                   <Clock size={14} className="text-amber-700 animate-pulse" />
                                   <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">Stock On Hold</span>
-                                  <span className="text-[10px] bg-amber-300/60 text-amber-900 font-bold px-2 py-0.5 rounded-full">20 Min</span>
+                                  <span className="inline-flex items-center justify-center text-[10px] bg-amber-300/60 text-amber-900 font-bold px-2 py-0.5 rounded-full leading-none h-5">20 Min</span>
                                 </div>
                                 {/* Countdown pill */}
                                 <div className="flex items-center gap-1.5 bg-white border border-amber-300 rounded-lg px-2.5 py-1">
