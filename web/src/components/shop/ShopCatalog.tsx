@@ -58,12 +58,30 @@ export function ShopCatalog({
   const [isLoading, setIsLoading] = useState(!initialProducts || initialProducts.length === 0);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Check URL query parameters (e.g. ?q=summer+clothes or ?search=4470) on mount
+  // Check URL query parameters (e.g. ?q=summer+clothes, ?gender=boys, ?sizes=16,18) on mount
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const q = params.get('q') || params.get('search') || params.get('code') || '';
       if (q) setSearchQuery(q);
+
+      const genderParam = params.get('gender');
+      const sizeParam = params.get('size') || params.get('sizes');
+      const catParam = params.get('category');
+
+      if (genderParam || sizeParam || catParam) {
+        setFilters((prev) => ({
+          ...prev,
+          gender: genderParam ? [genderParam.toLowerCase()] : prev.gender,
+          size: sizeParam
+            ? sizeParam
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : prev.size,
+          category: catParam ? [catParam] : prev.category,
+        }));
+      }
     }
   }, []);
 
@@ -210,9 +228,13 @@ export function ShopCatalog({
 
         // Size filter (size-wise)
         if (filters.size.length > 0) {
+          const lowerTargets = filters.size.map((sz) => sz.trim().toLowerCase());
           const hasSize =
-            product.sizes.some((s) => filters.size.includes(s)) ||
-            product.variants?.some((v) => filters.size.includes(v.size) || filters.size.includes(v.label));
+            product.sizes.some((s) => lowerTargets.includes(s.trim().toLowerCase())) ||
+            product.variants?.some((v) =>
+              lowerTargets.includes((v.size || '').trim().toLowerCase()) ||
+              lowerTargets.includes((v.label || '').trim().toLowerCase())
+            );
           if (!hasSize) return false;
         }
 

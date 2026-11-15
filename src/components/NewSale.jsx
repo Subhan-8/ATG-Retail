@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './NewSale.css';
 import PaymentModal from './PaymentModal';
+import { generateA4InvoiceHTML } from '../utils/orderLabelGenerator';
 
 const { ipcRenderer } = window.require('electron');
 
@@ -42,12 +43,19 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     address: 'Your Address Here',
     phone: 'Contact: 03XX-XXXXXXX',
     footerText: 'Visit Again!',
+    paperSize: 'thermal', // 'thermal' or 'a4'
+    thermalPrinter: '',
+    a4Printer: '',
+    thermalCopies: 2,
+    a4Copies: 1,
     websiteUrl: 'https://atg-brown.vercel.app/',
     showWebsiteQr: true,
     qrSize: 48,
     qrPosition: 'inline-right',
     websiteQrCode: DEFAULT_WEBSITE_QR
   });
+  const [printerList, setPrinterList] = useState([]);
+  const [previewPaperFormat, setPreviewPaperFormat] = useState('thermal');
 
   useEffect(() => {
     ipcRenderer.invoke('get-receipt-settings').then(s => {
@@ -55,12 +63,22 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         setReceiptSettings(prev => ({
           ...prev,
           ...s,
+          paperSize: s.paperSize || 'thermal',
+          thermalPrinter: s.thermalPrinter || s.printer || '',
+          a4Printer: s.a4Printer || '',
+          thermalCopies: s.thermalCopies || 2,
+          a4Copies: s.a4Copies || 1,
           qrSize: s.qrSize || 48,
           qrPosition: s.qrPosition || 'inline-right',
           websiteQrCode: s.websiteQrCode || prev.websiteQrCode || DEFAULT_WEBSITE_QR
         }));
+        setPreviewPaperFormat(s.paperSize || 'thermal');
       }
     });
+
+    ipcRenderer.invoke('get-printers').then(p => {
+      if (p && p.length) setPrinterList(p);
+    }).catch(() => {});
   }, []);
 
   const persistReceiptSettings = async (updated) => {
@@ -1328,12 +1346,36 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   };
 
   const printReceipt = async (paymentData) => {
-    // Create receipt HTML
-    const receiptHTML = generateReceiptHTML(paymentData);
+    const isA4 = receiptSettings.paperSize === 'a4';
+    const invoiceData = {
+      invoiceNo,
+      saleDate,
+      customerName,
+      customerPhone,
+      saleNotes,
+      items,
+      discount,
+      miscCharges,
+      totals
+    };
+
+    // Generate HTML according to chosen paper format
+    const receiptHTML = isA4
+      ? generateA4InvoiceHTML(paymentData, invoiceData, receiptSettings)
+      : generateReceiptHTML(paymentData);
 
     // Use Electron IPC to print
     try {
-      const result = await ipcRenderer.invoke('print-receipt', receiptHTML);
+      const result = await ipcRenderer.invoke('print-receipt', {
+        html: receiptHTML,
+        pageSize: isA4 ? 'A4' : undefined,
+        printer: isA4
+          ? (receiptSettings.a4Printer || receiptSettings.printer || undefined)
+          : (receiptSettings.thermalPrinter || receiptSettings.printer || undefined),
+        silent: true,
+        copies: isA4 ? (receiptSettings.a4Copies || 1) : (receiptSettings.thermalCopies || 2),
+        margins: isA4 ? { marginType: 'printableArea' } : { marginType: 'none' }
+      });
       if (result.mode === 'window') {
         setMessage('✓ Print dialog opened');
       }
@@ -1910,19 +1952,121 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
         <div className="image-modal-overlay" onClick={() => setShowReceiptPreview(false)}>
           <div className="receipt-preview-modal" onClick={e => e.stopPropagation()}>
             <div className="receipt-preview-header">
-              <h3>Receipt Preview</h3>
-              <button
-                className="btn-edit-receipt"
-                onClick={() => setEditingReceipt(!editingReceipt)}
-              >
-                {editingReceipt ? '✓ Done' : '✏️ Edit'}
-              </button>
-              <button className="modal-close-btn" onClick={() => setShowReceiptPreview(false)}>✕</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <h3 style={{ margin: 0 }}>Receipt & Invoice Preview</h3>
+                {!editingReceipt && (
+                  <div style={{ display: 'flex', background: '#e2e8f0', padding: '2px', borderRadius: '6px', gap: '2px' }}>
+                    <button
+                      type="button"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '12px',
+                        fontWeight: previewPaperFormat === 'thermal' ? 700 : 500,
+                        background: previewPaperFormat === 'thermal' ? '#fff' : 'none',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        color: previewPaperFormat === 'thermal' ? '#0f172a' : '#64748b'
+                      }}
+                      onClick={() => setPreviewPaperFormat('thermal')}
+                    >
+                      🧾 Thermal (76mm)
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '12px',
+                        fontWeight: previewPaperFormat === 'a4' ? 700 : 500,
+                        background: previewPaperFormat === 'a4' ? '#fff' : 'none',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        color: previewPaperFormat === 'a4' ? '#0f172a' : '#64748b'
+                      }}
+                      onClick={() => setPreviewPaperFormat('a4')}
+                    >
+                      📄 A4 Sheet
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  className="btn-edit-receipt"
+                  onClick={() => setEditingReceipt(!editingReceipt)}
+                >
+                  {editingReceipt ? '✓ Done' : '⚙️ Print Settings'}
+                </button>
+                <button className="modal-close-btn" onClick={() => setShowReceiptPreview(false)}>✕</button>
+              </div>
             </div>
 
             {editingReceipt ? (
               <div className="receipt-edit-panel">
                 <div className="receipt-edit-form">
+                  <div className="receipt-field" style={{ background: '#f0fdf4', padding: '10px', borderRadius: '8px', border: '1px solid #bbf7d0' }}>
+                    <label style={{ color: '#166534', fontWeight: 800 }}>Default Invoice Paper Format</label>
+                    <select
+                      value={receiptSettings.paperSize || 'thermal'}
+                      onChange={e => persistReceiptSettings({ ...receiptSettings, paperSize: e.target.value })}
+                      style={{ fontWeight: 700 }}
+                    >
+                      <option value="thermal">🧾 Thermal Receipt (76mm Roll) — Fast POS counter printing</option>
+                      <option value="a4">📄 A4 Page (Standard Sheet) — Full branded invoice for laser/inkjet</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div className="receipt-field">
+                      <label>Thermal Receipt Printer</label>
+                      <select
+                        value={receiptSettings.thermalPrinter || receiptSettings.printer || ''}
+                        onChange={e => persistReceiptSettings({ ...receiptSettings, thermalPrinter: e.target.value })}
+                      >
+                        <option value="">Default POS Printer</option>
+                        {printerList.map(p => (
+                          <option key={p.name} value={p.name}>{p.name}{p.isDefault ? ' (Default)' : ''}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="receipt-field">
+                      <label>A4 Invoice Printer</label>
+                      <select
+                        value={receiptSettings.a4Printer || ''}
+                        onChange={e => persistReceiptSettings({ ...receiptSettings, a4Printer: e.target.value })}
+                      >
+                        <option value="">Default Office Printer</option>
+                        {printerList.map(p => (
+                          <option key={p.name} value={p.name}>{p.name}{p.isDefault ? ' (Default)' : ''}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div className="receipt-field">
+                      <label>Thermal Copies</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="5"
+                        value={receiptSettings.thermalCopies || 2}
+                        onChange={e => persistReceiptSettings({ ...receiptSettings, thermalCopies: parseInt(e.target.value, 10) || 1 })}
+                      />
+                    </div>
+                    <div className="receipt-field">
+                      <label>A4 Invoice Copies</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="5"
+                        value={receiptSettings.a4Copies || 1}
+                        onChange={e => persistReceiptSettings({ ...receiptSettings, a4Copies: parseInt(e.target.value, 10) || 1 })}
+                      />
+                    </div>
+                  </div>
+
                   <div className="receipt-field">
                     <label>Business Name</label>
                     <input
@@ -1973,7 +2117,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     />
                   </div>
                   <div className="receipt-field">
-                    <label>QR Code Layout & Position</label>
+                    <label>QR Code Layout & Position (Thermal)</label>
                     <select
                       value={receiptSettings.qrPosition || 'inline-right'}
                       onChange={e => persistReceiptSettings({ ...receiptSettings, qrPosition: e.target.value })}
@@ -1985,7 +2129,7 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     </select>
                   </div>
                   <div className="receipt-field">
-                    <label>QR Code Size</label>
+                    <label>QR Code Size (Thermal)</label>
                     <select
                       value={receiptSettings.qrSize || 48}
                       onChange={e => persistReceiptSettings({ ...receiptSettings, qrSize: Number(e.target.value) })}
@@ -2007,31 +2151,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                       Print Website QR Code at bottom of thermal receipt
                     </label>
                   </div>
-                  <div style={{ marginTop: '16px', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#475569', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>Live QR & Footer Preview</span>
-                      <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Thermal Width: ~76mm</span>
-                    </div>
-                    <div
-                      style={{
-                        background: '#ffffff',
-                        padding: '8px 10px',
-                        border: '1px dashed #cbd5e1',
-                        borderRadius: '4px',
-                        fontFamily: "'Courier New', Courier, monospace",
-                        fontWeight: 800,
-                        color: '#000',
-                        lineHeight: 1.2
-                      }}
-                      dangerouslySetInnerHTML={{ __html: renderWebsiteQrSection(receiptSettings) }}
-                    />
-                  </div>
                 </div>
               </div>
             ) : (
               <div className="receipt-preview-content">
                 <iframe
-                  srcDoc={generateReceiptHTML(previewPaymentData)}
+                  srcDoc={previewPaperFormat === 'a4'
+                    ? generateA4InvoiceHTML(previewPaymentData, { invoiceNo, saleDate, customerName, customerPhone, saleNotes, items, discount, miscCharges, totals }, receiptSettings)
+                    : generateReceiptHTML(previewPaymentData)}
                   style={{
                     width: '100%',
                     height: '100%',
@@ -2043,9 +2170,23 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
               </div>
             )}
 
-
-            <div className="receipt-preview-footer">
-              <button className="btn btn-secondary" onClick={() => setShowReceiptPreview(false)}>Close</button>
+            <div className="receipt-preview-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                Default Format: <strong>{receiptSettings.paperSize === 'a4' ? 'A4 Page (Standard Sheet)' : 'Thermal (76mm Roll)'}</strong>
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    printReceipt(previewPaymentData);
+                    setShowReceiptPreview(false);
+                  }}
+                >
+                  🖨️ Print Now
+                </button>
+                <button className="btn btn-secondary" onClick={() => setShowReceiptPreview(false)}>Close</button>
+              </div>
             </div>
           </div>
         </div>

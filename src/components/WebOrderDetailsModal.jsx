@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import './WebOrderDetailsModal.css';
+import { generateA4PackingSlipsHTML } from '../utils/orderLabelGenerator';
 
 const { ipcRenderer, shell } = window.require('electron');
 
@@ -341,6 +342,59 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
     }
   };
 
+  const handlePrintA4Slip = async () => {
+    setPrinting(true);
+    try {
+      const receiptSettings = (await ipcRenderer.invoke('get-receipt-settings')) || {};
+      let locationQr = '';
+      if (meta.locationUrl) {
+        const qr = await ipcRenderer.invoke('generate-qr-code', meta.locationUrl, { width: 140, margin: 1 });
+        if (qr && qr.success) locationQr = qr.dataUrl;
+      }
+
+      const singleOrder = {
+        ...order,
+        orderNumber: meta.orderNumber,
+        placedAt: order.created_at || order.sale_date,
+        customerName: order.customer_name,
+        customerPhone: order.customer_phone,
+        address: meta.deliveryAddress,
+        city: order.city,
+        locationQr,
+        paymentMethod: meta.paymentMethod,
+        paymentStatus: meta.paymentStatus,
+        items: items.map(it => ({
+          itemCode: it.item_code,
+          description: it.item_description,
+          quantity: it.quantity,
+          rate: it.sale_rate,
+          amount: it.quantity * it.sale_rate
+        })),
+        total: grandTotal,
+        delivery: order.misc_charges,
+        discount: order.discount
+      };
+
+      const a4HTML = generateA4PackingSlipsHTML([singleOrder], {
+        layout: '2-per-page',
+        receiptSettings
+      });
+
+      await ipcRenderer.invoke('print-receipt', {
+        html: a4HTML,
+        pageSize: 'A4',
+        printer: receiptSettings.a4Printer || undefined,
+        silent: false, // Opens standard print dialog so user can print or PDF
+        copies: 1
+      });
+    } catch (err) {
+      console.error('Print A4 error:', err);
+      alert('Print failed: ' + err.message);
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   if (!order) return null;
 
   return (
@@ -377,12 +431,21 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
           <div className="web-order-header-actions">
             <button
               type="button"
+              className="btn-web secondary"
+              onClick={handlePrintA4Slip}
+              disabled={printing}
+              title="Print Order Packing Slip on A4 Sheet"
+            >
+              📄 Print A4 Slip
+            </button>
+            <button
+              type="button"
               className="btn-web primary"
               onClick={handlePrintReceipt}
               disabled={printing}
-              title="Print Thermal Packing Slip / Receipt"
+              title="Print Thermal Packing Slip (76mm)"
             >
-              {printing ? 'Printing...' : '🖨️ Print Slip'}
+              {printing ? 'Printing...' : '🧾 Thermal Slip'}
             </button>
             <button
               type="button"
@@ -742,11 +805,21 @@ export default function WebOrderDetailsModal({ order, onClose, onConfirm, onCanc
             )}
             <button
               type="button"
+              className="btn-web secondary"
+              onClick={handlePrintA4Slip}
+              disabled={printing}
+              title="Print Order Packing Slip on A4 Sheet"
+            >
+              📄 Print A4 Slip
+            </button>
+            <button
+              type="button"
               className="btn-web primary"
               onClick={handlePrintReceipt}
               disabled={printing}
+              title="Print Thermal Packing Slip (76mm)"
             >
-              {printing ? 'Printing...' : '🖨️ Print Packing Slip'}
+              {printing ? 'Printing...' : '🧾 Thermal Slip (76mm)'}
             </button>
             <button
               type="button"

@@ -327,3 +327,62 @@ export const useSearchStore = create<SearchStore>()(
     }
   )
 );
+
+export type AutoSearchGender = 'boy' | 'girl' | 'newborn';
+export type AutoSearchStep = 'gender' | 'age' | 'results';
+
+interface AutoSearchStore {
+  isOpen: boolean;
+  step: AutoSearchStep;
+  selectedGender: AutoSearchGender | null;
+  selectedAgeId: string | null;
+  selectedSizes: string[];
+  openAutoSearch: () => void;
+  closeAutoSearch: () => void;
+  selectGender: (gender: AutoSearchGender) => void;
+  selectAge: (ageId: string, sizes: string[]) => void;
+  goToStep: (step: AutoSearchStep) => void;
+  reset: () => void;
+}
+
+export const useAutoSearchStore = create<AutoSearchStore>((set) => ({
+  isOpen: false,
+  step: 'gender',
+  selectedGender: null,
+  selectedAgeId: null,
+  selectedSizes: [],
+  openAutoSearch: () => set({ isOpen: true }),
+  closeAutoSearch: () => set({ isOpen: false }),
+  selectGender: (gender) => {
+    if (gender === 'newborn') {
+      // Newborn skips age selection and goes straight to results
+      set({
+        selectedGender: 'newborn',
+        selectedAgeId: null,
+        selectedSizes: [],
+        step: 'results',
+      });
+    } else {
+      set({
+        selectedGender: gender,
+        selectedAgeId: null,
+        selectedSizes: [],
+        step: 'age',
+      });
+    }
+  },
+  selectAge: (ageId, sizes) =>
+    set({
+      selectedAgeId: ageId,
+      selectedSizes: sizes,
+      step: 'results',
+    }),
+  goToStep: (step) => set({ step }),
+  reset: () =>
+    set({
+      step: 'gender',
+      selectedGender: null,
+      selectedAgeId: null,
+      selectedSizes: [],
+    }),
+}));

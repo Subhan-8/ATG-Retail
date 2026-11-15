@@ -3,8 +3,8 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, Search, ShoppingBag, Heart, ChevronRight, MessageCircle } from 'lucide-react';
-import { useCartStore, useWishlistStore, useSearchStore } from '@/store';
+import { Menu, Search, ShoppingBag, Heart, ChevronRight, MessageCircle, Sparkles } from 'lucide-react';
+import { useCartStore, useWishlistStore, useSearchStore, useAutoSearchStore } from '@/store';
 import { Drawer } from '@/components/ui/Drawer';
 import { formatPrice } from '@/lib/utils';
 import { useStoreSettings, whatsappDigits } from '@/lib/use-store-settings';
@@ -35,6 +35,7 @@ export function Header() {
   const { getItemCount, openCart } = useCartStore();
   const { items: wishlistItems } = useWishlistStore();
   const { openSearch } = useSearchStore();
+  const { openAutoSearch } = useAutoSearchStore();
   const settings = useStoreSettings();
   const hydrated = useHydrated();
 
@@ -83,15 +84,31 @@ export function Header() {
           <Logo />
 
           {/* Right: actions */}
-          <div className="flex items-center justify-end -mr-2">
-            <button onClick={openSearch} className="w-11 h-11 flex items-center justify-center" aria-label="Search">
+          <div className="flex items-center justify-end -mr-2 gap-1 sm:gap-2">
+            <button
+              onClick={openAutoSearch}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-surface border border-line hover:border-ink hover:bg-neutral-100 transition-colors cursor-pointer"
+              aria-label="Auto Search by Gender and Age"
+            >
+              <Sparkles size={13} className="text-amber-600" />
+              <span>Auto Search</span>
+            </button>
+            <button
+              onClick={openAutoSearch}
+              className="sm:hidden w-10 h-10 flex items-center justify-center text-ink-soft hover:text-ink cursor-pointer"
+              aria-label="Auto Search"
+              title="Auto Search"
+            >
+              <Sparkles size={19} className="text-amber-600" strokeWidth={1.8} />
+            </button>
+            <button onClick={openSearch} className="w-10 sm:w-11 h-10 sm:h-11 flex items-center justify-center" aria-label="Search">
               <Search size={20} strokeWidth={1.6} />
             </button>
             <Link href="/wishlist" className="hidden sm:flex relative w-11 h-11 items-center justify-center" aria-label="Wishlist">
               <Heart size={20} strokeWidth={1.6} />
               <CountBadge n={wishlistCount} ready={hydrated} className="top-2 right-1.5" />
             </Link>
-            <button onClick={openCart} className="relative w-11 h-11 flex items-center justify-center" aria-label={`Bag, ${cartCount} items`}>
+            <button onClick={openCart} className="relative w-10 sm:w-11 h-10 sm:h-11 flex items-center justify-center" aria-label={`Bag, ${cartCount} items`}>
               <ShoppingBag size={20} strokeWidth={1.6} />
               <CountBadge n={cartCount} ready={hydrated} className="top-2 right-1.5" />
             </button>
@@ -102,6 +119,23 @@ export function Header() {
       {/* Mobile menu */}
       <Drawer isOpen={menuOpen} onClose={() => setMenuOpen(false)} title="Menu" position="left">
         <div className="flex flex-col h-full">
+          {/* Quick Auto Search Banner in Mobile Menu */}
+          <div className="px-5 pt-3 pb-2 border-b border-line">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                openAutoSearch();
+              }}
+              className="w-full flex items-center justify-between p-3.5 rounded-xl bg-ink text-white text-sm font-semibold cursor-pointer shadow-xs active:scale-98 transition-transform"
+            >
+              <span className="flex items-center gap-2">
+                <Sparkles size={16} className="text-amber-300" />
+                Auto Search
+              </span>
+              <span className="text-[11px] text-white/75 font-normal">Find by Age & Size →</span>
+            </button>
+          </div>
           <nav className="px-5 py-2" aria-label="Categories">
             {NAV_CATEGORIES.map((cat) => (
               <Link

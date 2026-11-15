@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import './StoreSettings.css';
 
 const { ipcRenderer } = window.require('electron');
@@ -37,6 +37,20 @@ const DEFAULTS = {
 
 export default function StoreSettings({ onBack }) {
   const [form, setForm] = useState(DEFAULTS);
+  const [receiptForm, setReceiptForm] = useState({
+    businessName: 'AL-TOUHEED GARMENTS',
+    address: 'Your Address Here',
+    phone: 'Contact: 03XX-XXXXXXX',
+    footerText: 'Visit Again!',
+    paperSize: 'thermal', // 'thermal' or 'a4'
+    thermalPrinter: '',
+    a4Printer: '',
+    thermalCopies: 2,
+    a4Copies: 1,
+    websiteUrl: 'https://atg-brown.vercel.app/',
+    showWebsiteQr: true,
+  });
+  const [printers, setPrinters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [alert, setAlert] = useState(null);
@@ -52,8 +66,14 @@ export default function StoreSettings({ onBack }) {
   const loadSettings = async () => {
     setLoading(true);
     try {
-      const data = await ipcRenderer.invoke('get-store-settings');
+      const [data, rSettings, printerList] = await Promise.all([
+        ipcRenderer.invoke('get-store-settings').catch(() => null),
+        ipcRenderer.invoke('get-receipt-settings').catch(() => null),
+        ipcRenderer.invoke('get-printers').catch(() => [])
+      ]);
       if (data) setForm(prev => ({ ...prev, ...data }));
+      if (rSettings) setReceiptForm(prev => ({ ...prev, ...rSettings }));
+      if (printerList) setPrinters(printerList);
     } catch (err) { console.error('Failed to load store settings:', err); }
     finally { setLoading(false); }
   };
@@ -96,9 +116,12 @@ export default function StoreSettings({ onBack }) {
   const handleSave = async () => {
     setSaving(true); setAlert(null);
     try {
-      const result = await ipcRenderer.invoke('save-store-settings', form);
+      const [result] = await Promise.all([
+        ipcRenderer.invoke('save-store-settings', form),
+        ipcRenderer.invoke('save-receipt-settings', receiptForm)
+      ]);
       if (result?.success && result.warning) showAlert(result.warning, 'error');
-      else if (result?.success) showAlert('Store settings saved and synced to your web store!', 'success');
+      else if (result?.success) showAlert('Store & printing settings saved successfully!', 'success');
       else showAlert('Failed to save: ' + (result?.error || 'Unknown error'), 'error');
     } catch (err) { showAlert('Error: ' + err.message, 'error'); }
     finally { setSaving(false); }
@@ -108,6 +131,7 @@ export default function StoreSettings({ onBack }) {
     { id: 'delivery', icon: '🚚', label: 'Delivery' },
     { id: 'bank', icon: '🏦', label: 'Bank Account' },
     { id: 'store', icon: '🏪', label: 'Store Info' },
+    { id: 'print', icon: '🖨️', label: 'Print & Invoices' },
   ];
 
   if (loading) return <div className="ss-loading"><div className="ss-spinner" /><p>Loading store settings...</p></div>;
@@ -270,6 +294,144 @@ export default function StoreSettings({ onBack }) {
                   <div className="ss-field"><label>Facebook Page URL</label><input type="text" value={form.storeFacebook} onChange={e => handleChange('storeFacebook', e.target.value)} className="ss-input" placeholder="https://facebook.com/..." /></div>
                 </div>
                 <div className="ss-info-box"><span>💡</span><div><strong>Tip:</strong> Store name, phone and address also update your thermal receipt header automatically — no need to change Receipt Settings separately.</div></div>
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'print' && (
+            <div className="ss-section">
+              <div className="ss-section-head">
+                <span>🖨️</span>
+                <div>
+                  <h3>Sale Invoices & Receipt Printing Settings</h3>
+                  <p>Configure paper sizes (A4 Standard Sheet vs. 76mm Thermal Roll) and printers for sale receipts and packing slips.</p>
+                </div>
+              </div>
+
+              <div className="ss-fields">
+                <div className="ss-field" style={{ background: '#f5f3ff', padding: '14px', borderRadius: '10px', border: '1.5px solid #ddd6fe' }}>
+                  <label style={{ color: '#6d28d9', fontSize: '13px', fontWeight: 800 }}>Default Sale Invoice Printing Format</label>
+                  <select
+                    className="ss-input"
+                    style={{ fontWeight: 700, fontSize: '14px', marginTop: '6px' }}
+                    value={receiptForm.paperSize || 'thermal'}
+                    onChange={e => setReceiptForm(prev => ({ ...prev, paperSize: e.target.value }))}
+                  >
+                    <option value="thermal">🧾 Thermal Printer (76mm Roll) — Fast silent POS printing</option>
+                    <option value="a4">📄 A4 Page (Standard Sheet) — Full branded sale invoice for office printers</option>
+                  </select>
+                  <p className="ss-hint" style={{ marginTop: '6px' }}>
+                    {receiptForm.paperSize === 'a4'
+                      ? '✓ When completing or printing a sale, a full-size A4 invoice with items table, payments, and return policy will be printed.'
+                      : '✓ When completing or printing a sale, a 76mm thermal receipt slip will be printed on your thermal roll printer.'}
+                  </p>
+                </div>
+
+                <div className="ss-row">
+                  <div className="ss-field">
+                    <label>Thermal Receipt Printer</label>
+                    <select
+                      className="ss-input"
+                      value={receiptForm.thermalPrinter || receiptForm.printer || ''}
+                      onChange={e => setReceiptForm(prev => ({ ...prev, thermalPrinter: e.target.value }))}
+                    >
+                      <option value="">Default POS Printer</option>
+                      {printers.map(p => (
+                        <option key={p.name} value={p.name}>{p.name}{p.isDefault ? ' (Default)' : ''}</option>
+                      ))}
+                    </select>
+                    <p className="ss-hint">Printer used for 76mm thermal receipts</p>
+                  </div>
+
+                  <div className="ss-field">
+                    <label>A4 Document Printer</label>
+                    <select
+                      className="ss-input"
+                      value={receiptForm.a4Printer || ''}
+                      onChange={e => setReceiptForm(prev => ({ ...prev, a4Printer: e.target.value }))}
+                    >
+                      <option value="">Default Office Printer</option>
+                      {printers.map(p => (
+                        <option key={p.name} value={p.name}>{p.name}{p.isDefault ? ' (Default)' : ''}</option>
+                      ))}
+                    </select>
+                    <p className="ss-hint">Printer used for A4 invoices & packing slips</p>
+                  </div>
+                </div>
+
+                <div className="ss-row">
+                  <div className="ss-field">
+                    <label>Thermal Receipt Copies</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="5"
+                      className="ss-input"
+                      value={receiptForm.thermalCopies || 2}
+                      onChange={e => setReceiptForm(prev => ({ ...prev, thermalCopies: parseInt(e.target.value, 10) || 1 }))}
+                    />
+                    <p className="ss-hint">Default: 2 copies (Customer + Store Copy)</p>
+                  </div>
+
+                  <div className="ss-field">
+                    <label>A4 Invoice Copies</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="5"
+                      className="ss-input"
+                      value={receiptForm.a4Copies || 1}
+                      onChange={e => setReceiptForm(prev => ({ ...prev, a4Copies: parseInt(e.target.value, 10) || 1 }))}
+                    />
+                    <p className="ss-hint">Default: 1 copy</p>
+                  </div>
+                </div>
+
+                <hr className="ss-divider" />
+
+                <div className="ss-field">
+                  <label>Business Name on Invoices / Receipts</label>
+                  <input
+                    type="text"
+                    className="ss-input"
+                    value={receiptForm.businessName || ''}
+                    onChange={e => setReceiptForm(prev => ({ ...prev, businessName: e.target.value }))}
+                    placeholder="AL-TOUHEED GARMENTS"
+                  />
+                </div>
+
+                <div className="ss-field">
+                  <label>Store Address on Invoices</label>
+                  <input
+                    type="text"
+                    className="ss-input"
+                    value={receiptForm.address || ''}
+                    onChange={e => setReceiptForm(prev => ({ ...prev, address: e.target.value }))}
+                    placeholder="Main Bazaar, Shop #123, Lahore"
+                  />
+                </div>
+
+                <div className="ss-field">
+                  <label>Phone / Helpline on Invoices</label>
+                  <input
+                    type="text"
+                    className="ss-input"
+                    value={receiptForm.phone || ''}
+                    onChange={e => setReceiptForm(prev => ({ ...prev, phone: e.target.value }))}
+                    placeholder="0300-1234567"
+                  />
+                </div>
+
+                <div className="ss-field">
+                  <label>Footer / Exchange Policy Text</label>
+                  <textarea
+                    rows="2"
+                    className="ss-textarea"
+                    value={receiptForm.footerText || ''}
+                    onChange={e => setReceiptForm(prev => ({ ...prev, footerText: e.target.value }))}
+                    placeholder="Items once sold can be exchanged within 7 days with original receipt."
+                  />
+                </div>
               </div>
             </div>
           )}

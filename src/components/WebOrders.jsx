@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import './WebOrders.css';
 import WebOrderDetailsModal from './WebOrderDetailsModal';
+import WebOrderBatchPrintModal from './WebOrderBatchPrintModal';
 import { useDataVersion } from '../context/DataContext';
 
 const { ipcRenderer } = window.require('electron');
@@ -40,6 +41,10 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
   const [selected, setSelected] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
+
+  // Multi-order selection for A4 batch label printing
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [showBatchPrint, setShowBatchPrint] = useState(false);
 
   // Confirmation code checker (moved here from Sales History)
   const [showVerify, setShowVerify] = useState(false);
@@ -104,6 +109,34 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
   }, [orders, filter, search]);
 
   const filteredTotal = filtered.reduce((sum, o) => sum + (o.web_status === 'cancelled' ? 0 : o.net_total), 0);
+
+  const allFilteredSelected = filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id));
+  const someFilteredSelected = filtered.some((o) => selectedIds.has(o.id));
+
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        filtered.forEach((o) => next.delete(o.id));
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        filtered.forEach((o) => next.add(o.id));
+        return next;
+      });
+    }
+  };
 
   const confirmOrder = async (o) => {
     const clash = (o.stockConflicts || []).length
@@ -237,6 +270,34 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
         </div>
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="wo-bulk-bar">
+          <div className="wo-bulk-left">
+            <span className="wo-bulk-badge">🏷️ <strong>{selectedIds.size}</strong> of {filtered.length} order(s) selected</span>
+            <button type="button" className="wo-bulk-link" onClick={toggleSelectAll}>
+              {allFilteredSelected ? 'Deselect visible' : `Select all ${filtered.length} visible`}
+            </button>
+          </div>
+          <div className="wo-bulk-right">
+            <button
+              type="button"
+              className="wo-btn primary"
+              onClick={() => setShowBatchPrint(true)}
+              title="Print multiple packing slips on A4 pages"
+            >
+              📄 Print Slips (A4)
+            </button>
+            <button
+              type="button"
+              className="wo-btn ghost sm"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              ✕ Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="wo-tabs">
         {FILTERS.map((f) => (
           <button key={f} className={`wo-tab ${filter === f ? 'active' : ''} ${f}`} onClick={() => setFilter(f)}>
@@ -257,6 +318,15 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
           <table className="wo-table">
             <thead>
               <tr>
+                <th className="wo-th-check">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    ref={(el) => { if (el) el.indeterminate = !allFilteredSelected && someFilteredSelected; }}
+                    onChange={toggleSelectAll}
+                    title="Select/Deselect All Visible"
+                  />
+                </th>
                 <th>Order</th>
                 <th>Placed</th>
                 <th>Customer</th>
@@ -272,8 +342,17 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
               {filtered.map((o) => {
                 const st = STATUS[o.web_status] || STATUS.confirmed;
                 const busy = busyId === o.id;
+                const isSelected = selectedIds.has(o.id);
                 return (
-                  <tr key={o.id} className={`wo-row ${o.web_status}`} onClick={() => setSelected(o)}>
+                  <tr key={o.id} className={`wo-row ${o.web_status} ${isSelected ? 'selected' : ''}`} onClick={() => setSelected(o)}>
+                    <td className="wo-td-check" onClick={(e) => { e.stopPropagation(); toggleSelect(o.id); }}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(o.id)}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </td>
                     <td>
                       <div className="wo-order-no">{o.web_order_number}</div>
                       {o.invoice_no && o.invoice_no !== o.web_order_number && <div className="wo-muted">Invoice {o.invoice_no}</div>}
@@ -326,7 +405,7 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={5} className="num">{filtered.length} order{filtered.length === 1 ? '' : 's'}</td>
+                <td colSpan={6} className="num">{filtered.length} order{filtered.length === 1 ? '' : 's'}</td>
                 <td className="num wo-strong">{rs(filteredTotal)}</td>
                 <td colSpan={canManage ? 3 : 2} />
               </tr>
@@ -334,6 +413,13 @@ function WebOrders({ currentUser, isActive, canManage, onExit }) {
           </table>
         )}
       </div>
+
+      {showBatchPrint && (
+        <WebOrderBatchPrintModal
+          orderIds={Array.from(selectedIds)}
+          onClose={() => setShowBatchPrint(false)}
+        />
+      )}
 
       {selected && (
         <WebOrderDetailsModal

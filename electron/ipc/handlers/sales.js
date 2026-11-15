@@ -141,22 +141,32 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
     }
   });
   
-  // Print receipt directly to thermal printer
-  // Print receipt - Testing mode: Window with print dialog | Production mode: Silent thermal print
+  // Print receipt directly to thermal printer or A4 document
+  // Print receipt - Testing mode: Window with print dialog | Production mode: Silent thermal/A4 print
   ipcMain.handle('print-receipt', async (event, payload) => {
     try {
       let htmlContent = payload;
-      let copies = 2; // Default to 2 for NewSale as requested previously
+      let copies = 1; // Default to 1 copy unless configured
+      let deviceName = '';
+      let pageSize = undefined;
+      let silent = true;
+      let margins = { marginType: 'none' };
   
-      // If sent as an object (e.g. from Reports)
+      // If sent as an object (e.g. from Reports, NewSale, WebOrders)
       if (payload && typeof payload === 'object' && payload.html) {
         htmlContent = payload.html;
-        if (payload.copies) copies = payload.copies;
+        if (payload.copies !== undefined) copies = parseInt(payload.copies, 10) || 1;
+        if (payload.printer) deviceName = String(payload.printer).trim();
+        if (payload.pageSize) pageSize = payload.pageSize;
+        if (payload.silent !== undefined) silent = Boolean(payload.silent);
+        if (payload.margins) margins = payload.margins;
+      } else {
+        // Legacy single string payload from NewSale default
+        copies = 2;
       }
   
-      // ===== PRODUCTION MODE: Silent print to thermal printer =====
       const win = new BrowserWindow({
-        show: false,
+        show: !silent,
         webPreferences: {
           nodeIntegration: false,
           contextIsolation: true
@@ -165,15 +175,18 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
   
       await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
   
-      // Print configured copies for thermal printer
+      const printOpts = {
+        silent: silent,
+        printBackground: true,
+        margins: margins
+      };
+      if (deviceName) printOpts.deviceName = deviceName;
+      if (pageSize) printOpts.pageSize = pageSize;
+  
       for (let i = 0; i < copies; i++) {
         await new Promise((resolve) => {
-          win.webContents.print({
-            silent: true,
-            printBackground: true,
-            margins: { marginType: 'none' }
-          }, (success, errorType) => {
-            if (!success) console.error(`Silent print ${i + 1} failed:`, errorType);
+          win.webContents.print(printOpts, (success, errorType) => {
+            if (!success) console.error(`Print ${i + 1} failed:`, errorType);
             resolve(success);
           });
         });
@@ -181,8 +194,8 @@ module.exports = function registerSalesHandlers(ipcMain, db, saveDatabase, syncS
   
       setTimeout(() => {
         if (!win.isDestroyed()) win.close();
-      }, 500);
-      return { success: true, mode: 'thermal' };
+      }, 1000);
+      return { success: true, mode: silent ? 'silent' : 'dialog' };
   
     } catch (error) {
       console.error('Print error:', error);

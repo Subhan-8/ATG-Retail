@@ -148,6 +148,21 @@ module.exports = function registerWebOrderHandlers(ipcMain, db, saveDatabase, sy
     }
   });
 
+  ipcMain.handle('get-web-orders-batch', async (event, saleIds) => {
+    try {
+      if (!Array.isArray(saleIds) || saleIds.length === 0) return [];
+      const orders = [];
+      for (const id of saleIds) {
+        const order = loadWebOrder(id);
+        if (order) orders.push(order);
+      }
+      return orders;
+    } catch (err) {
+      console.error('[WEB-ORDERS] get-web-orders-batch failed:', err);
+      return [];
+    }
+  });
+
   ipcMain.handle('confirm-web-order', async (event, { saleId, userName } = {}) => {
     try {
       const s = getSale(saleId);
