@@ -7,6 +7,8 @@ import { Footer } from '@/components/common/Footer';
 import { MobileBottomNav } from '@/components/common/MobileBottomNav';
 import { CartDrawer } from '@/components/common/CartDrawer';
 import { SearchModal } from '@/components/common/SearchModal';
+import { AutoSearchModal } from '@/components/common/AutoSearchModal';
+import { AutoSearchLauncher } from '@/components/common/AutoSearchLauncher';
 import { TouchFeedbackInit } from '@/components/common/TouchFeedbackInit';
 import { NavigationProgressBar } from '@/components/common/NavigationProgressBar';
 import { LiveStockSync } from '@/components/common/LiveStockSync';
@@ -55,6 +57,8 @@ export default function RootLayout({
         <MobileBottomNav />
         <CartDrawer />
         <SearchModal />
+        <AutoSearchModal />
+        <AutoSearchLauncher />
         <LiveStockSync />
       </body>
     </html>

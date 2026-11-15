@@ -86,6 +86,11 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
         phone: settings.phone || 'Contact: 03XX-XXXXXXX',
         footerText: settings.footerText || 'Visit Again!',
         printer: settings.printer || '',
+        paperSize: settings.paperSize || 'thermal', // 'thermal' or 'a4'
+        thermalPrinter: settings.thermalPrinter || settings.printer || '',
+        a4Printer: settings.a4Printer || '',
+        thermalCopies: settings.thermalCopies || 2,
+        a4Copies: settings.a4Copies || 1,
         websiteUrl,
         showWebsiteQr,
         qrSize: settings.qrSize || 48,

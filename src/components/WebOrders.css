@@ -250,3 +250,80 @@
   resize: vertical;
 }
 .wo-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ── Bulk Actions Bar ── */
+.wo-bulk-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 16px;
+  background: #eff6ff;
+  border: 1.5px solid #bfdbfe;
+  border-radius: 10px;
+  gap: 12px;
+  animation: woSlideDown 0.15s ease-out;
+}
+
+@keyframes woSlideDown {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.wo-bulk-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wo-bulk-badge {
+  font-size: 0.88rem;
+  color: #1e3a8a;
+  font-weight: 600;
+}
+
+.wo-bulk-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2563eb;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.wo-bulk-link:hover {
+  color: #1d4ed8;
+}
+
+.wo-bulk-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Checkboxes in Table */
+.wo-th-check,
+.wo-td-check {
+  width: 36px;
+  text-align: center;
+  padding: 8px 10px !important;
+}
+
+.wo-th-check input,
+.wo-td-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.wo-row.selected {
+  background: #f0f7ff !important;
+}
+
+.wo-row.selected td {
+  border-bottom-color: #bfdbfe;
+}
