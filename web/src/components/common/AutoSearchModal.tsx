@@ -282,7 +282,7 @@ export function AutoSearchModal() {
 
                 <div className="bg-surface rounded-xl p-3.5 text-center text-xs text-muted flex items-center justify-center gap-2">
                   <PackageCheck size={16} className="text-ink" />
-                  <span>Real-time stock synced directly with our physical store in Jaranwala.</span>
+                  <span>Real-time stock </span>
                 </div>
               </div>
             )}
@@ -476,11 +476,10 @@ export function AutoSearchModal() {
                             {product.sizes.slice(0, 3).map((sz) => (
                               <span
                                 key={sz}
-                                className={`text-[9px] px-1 py-0.2 rounded font-mono ${
-                                  selectedSizes.some((s) => s.toLowerCase() === sz.toLowerCase())
+                                className={`text-[9px] px-1 py-0.2 rounded font-mono ${selectedSizes.some((s) => s.toLowerCase() === sz.toLowerCase())
                                     ? 'bg-ink text-white font-bold'
                                     : 'bg-surface text-muted'
-                                }`}
+                                  }`}
                               >
                                 {sz}
                               </span>
@@ -520,8 +519,8 @@ export function AutoSearchModal() {
                             selectedGender === 'boy'
                               ? 'boys'
                               : selectedGender === 'girl'
-                              ? 'girls'
-                              : 'baby';
+                                ? 'girls'
+                                : 'baby';
                           router.push(`/shop/${cat}`);
                         }}
                         className="px-4 py-2 rounded-lg bg-ink text-white text-xs font-semibold cursor-pointer"
