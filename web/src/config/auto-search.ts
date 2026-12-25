@@ -47,58 +47,58 @@ export const AUTO_SEARCH_TIMER_SECONDS = 30;
  */
 export const BOY_AGE_GROUPS: AgeGroupConfig[] = [
   {
-    id: 'boy-0-1y',
-    label: '0 - 1 Year',
-    subtitle: 'Infant',
-    sizes: ['Zero', '0', '1', '14', '16', '0-1Y', '0-12M', '6-12M'],
+    id: 'boy new-born',
+    label: 'boy new-born',
+    subtitle: 'New Born',
+    sizes: ['0','Zero'],
   },
   {
     id: 'boy-1-2y',
     label: '1 - 2 Years',
     subtitle: 'Toddler',
-    sizes: ['1', '2', '16', '18', '1-2', '1-2Y', '12-18M', '18-24M'],
+    sizes: ['14', 'S'],
   },
   {
     id: 'boy-2-3y',
     label: '2 - 3 Years',
     subtitle: 'Toddler',
-    sizes: ['2', '3', '18', '20', '2-3', '2-3Y'],
+    sizes: ['16', 'M'],
   },
   {
     id: 'boy-3-4y',
     label: '3 - 4 Years',
     subtitle: 'Preschool',
-    sizes: ['20', '22', '3-4', '3-4Y', 'S'],
+    sizes: ['18', 'L',],
   },
   {
     id: 'boy-4-5y',
     label: '4 - 5 Years',
     subtitle: 'Preschool',
-    sizes: ['22', '24', '4-5', '4-5Y', 'M'],
+    sizes: ['20', 'XL'],
   },
   {
     id: 'boy-5-6y',
     label: '5 - 6 Years',
     subtitle: 'Early School',
-    sizes: ['24', '26', '5-6', '5-6Y', 'M'],
+    sizes: ['22','24'],
   },
   {
     id: 'boy-7-8y',
     label: '7 - 8 Years',
     subtitle: 'Junior',
-    sizes: ['26', '28', '7-8', '7-8Y', 'L'],
+    sizes: ['24','26'],
   },
   {
     id: 'boy-9-10y',
     label: '9 - 10 Years',
     subtitle: 'Pre-teen',
-    sizes: ['28', '30', '9-10', '9-10Y', 'XL'],
+    sizes: ['26','28'],
   },
   {
     id: 'boy-11-12y',
     label: '11 - 12 Years',
     subtitle: 'Teen',
-    sizes: ['30', '32', '34', '11-12Y', '12-13Y', 'XXL'],
+    sizes: ['28','30'],
   },
 ];
 
@@ -108,28 +108,28 @@ export const BOY_AGE_GROUPS: AgeGroupConfig[] = [
  */
 export const GIRL_AGE_GROUPS: AgeGroupConfig[] = [
   {
-    id: 'girl-0-1y',
-    label: '0 - 1 Year',
-    subtitle: 'Infant',
-    sizes: ['Zero', '0', '1', '14', '16', '0-1Y', '0-12M', '6-12M'],
+    id: 'girl-newborn',
+    label: 'girl-newborn',
+    subtitle: 'New Born',
+    sizes: ['Zero', '0'],
   },
   {
     id: 'girl-1-2y',
     label: '1 - 2 Years',
     subtitle: 'Toddler',
-    sizes: ['1', '2', '16', '18', '1-2', '1-2Y', '12-18M', '18-24M'],
+    sizes: ['18', 'S'],
   },
   {
     id: 'girl-2-3y',
     label: '2 - 3 Years',
     subtitle: 'Toddler',
-    sizes: ['2', '3', '18', '20', '2-3', '2-3Y'],
+    sizes: ['20', 'M'],
   },
   {
     id: 'girl-3-4y',
     label: '3 - 4 Years',
     subtitle: 'Preschool',
-    sizes: ['20', '22', '3-4', '3-4Y', 'S'],
+    sizes: ['L', '22'],
   },
   {
     id: 'girl-4-5y',
