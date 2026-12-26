@@ -26,7 +26,7 @@ import StoreSettings from './components/StoreSettings';
 import './App.css';
 
 // Memoized window content to prevent unnecessary re-renders of background tabs
-const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWindow, hasPermission, handleViewDetails, handleBackToList, handleEditPurchase, handlePurchaseAction, handleEditSale, handleEditReturn, handleReturnAction, handleEditProduct, handleEditSalesReturn, handleSalesReturnAction, setShowLayoutTabs }) => {
+const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, swapTopWindow, openWindow, hasPermission, handleViewDetails, handleBackToList, handleEditPurchase, handlePurchaseAction, handleEditSale, handleEditReturn, handleReturnAction, handleEditProduct, handleEditSalesReturn, handleSalesReturnAction, setShowLayoutTabs }) => {
   const tabKey = win.rootKey || win.key;
 
   if (tabKey === 'sale') {
@@ -106,6 +106,9 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
         onClearEdit={() => {
           closeTopWindow();
         }}
+        onAutoPurchase={hasPermission('manage_purchases') ? (sessionItems) => {
+          swapTopWindow('new-purchase', { autoPurchaseItems: sessionItems });
+        } : undefined}
         isActive={isActive}
       />
     );
@@ -129,6 +132,7 @@ const WindowContent = memo(({ win, isActive, currentUser, closeTopWindow, openWi
       <NewPurchase
         currentUser={currentUser}
         purchaseToEdit={win.purchaseToEdit}
+        autoPurchaseItems={win.autoPurchaseItems}
         onSaveSuccess={() => { closeTopWindow(); handlePurchaseAction('saved'); }}
         onCancelEdit={() => { closeTopWindow(); handlePurchaseAction('cancel'); }}
         isActive={isActive}
@@ -335,6 +339,17 @@ function App() {
     setWindowStack(prev => prev.slice(0, -1));
   };
 
+  const swapTopWindow = (newKey, props = {}) => {
+    setWindowStack(prev => {
+      if (prev.length === 0) {
+        return [{ id: `window-${Date.now()}-${Math.floor(Math.random() * 1000)}`, key: newKey, rootKey: newKey, ...props }];
+      }
+      const next = prev.slice(0, -1);
+      const winId = `window-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      return [...next, { id: winId, key: newKey, rootKey: newKey, ...props }];
+    });
+  };
+
   const closeSpecificWindow = (idToClose, e) => {
     if (e) e.stopPropagation();
     setWindowStack(prev => prev.filter(win => win.id !== idToClose));
@@ -372,7 +387,7 @@ function App() {
           // let the component handle its own exit logic (e.g. unsaved changes guard).
           // App.jsx will only close non-fullscreen windows globally.
           const activeBaseKey = windowStack[windowStack.length - 1]?.rootKey || activeTab;
-          const isSelfManaging = ['sale', 'sales-return', 'open-sales-return'].includes(activeBaseKey);
+          const isSelfManaging = ['sale', 'sales-return', 'open-sales-return', 'new-item'].includes(activeBaseKey);
 
           if (isSelfManaging) {
             // The component has its own listener which will trigger handleExit -> onExit -> closeTopWindow
@@ -828,6 +843,7 @@ function App() {
                   isActive={isTop}
                   currentUser={currentUser}
                   closeTopWindow={closeTopWindow}
+                  swapTopWindow={swapTopWindow}
                   openWindow={openWindow}
                   hasPermission={hasPermission}
                   handleViewDetails={handleViewDetails}

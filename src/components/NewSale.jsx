@@ -662,8 +662,13 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
     const isRateField = rateRefs.current[index] === currentField;
 
     // Handle Ctrl+D to delete item
-    if (e.ctrlKey && e.key.toLowerCase() === 'd') {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
       e.preventDefault();
+      if (!canDeleteRecords) {
+        setMessage('You do not have permission to delete sale items');
+        setTimeout(() => setMessage(''), 2500);
+        return;
+      }
       removeItem(index);
       setTimeout(() => inputRef.current?.focus(), 0);
       return;
@@ -1015,6 +1020,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
   };
 
   const removeItem = (index) => {
+    if (!canDeleteRecords) {
+      setMessage('You do not have permission to delete sale items');
+      setTimeout(() => setMessage(''), 2500);
+      return;
+    }
     setItems(prev => {
       const newItems = prev.filter((_, i) => i !== index);
       // Update last item image if items remain
@@ -1745,7 +1755,14 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                   </td>
 
                   <td className="center">
-                    <button className="btn-icon" onClick={() => removeItem(index)} tabIndex="-1">
+                    <button
+                      className="btn-icon"
+                      onClick={() => removeItem(index)}
+                      tabIndex="-1"
+                      disabled={!canDeleteRecords}
+                      style={!canDeleteRecords ? { opacity: 0.3, cursor: 'not-allowed' } : undefined}
+                      title={!canDeleteRecords ? 'You do not have permission to delete sale items' : 'Remove item'}
+                    >
                       ✖
                     </button>
                   </td>
@@ -1794,6 +1811,11 @@ function NewSale({ onExit, onSaveSuccess, onViewSalesList, onNewSale, saleToEdit
                     codeRefs.current[items.length - 1]?.focus();
                   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
                     e.preventDefault();
+                    if (!canDeleteRecords) {
+                      setMessage('You do not have permission to delete sale items');
+                      setTimeout(() => setMessage(''), 2500);
+                      return;
+                    }
                     if (items.length > 0) {
                       removeItem(items.length - 1);
                       setMessage('Last item removed');

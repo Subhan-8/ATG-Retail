@@ -3,7 +3,7 @@ import './NewItemForm.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewItemForm({ editItemData, onClearEdit, isActive }) {
+function NewItemForm({ editItemData, onClearEdit, onAutoPurchase, isActive }) {
   const PACKING_OPTIONS = [1, 3, 4, 6, 8];
   const SIZE_CONFIG = {
     'Boy': {
@@ -98,6 +98,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
   const companyDropdownRef = React.useRef(null);
   const newCompanyInputRef = React.useRef(null);
   const [isEditing, setIsEditing] = useState(false);
+  const [sessionItems, setSessionItems] = useState([]);
 
   // Get all unique sizes across all categories for legacy dropdown
   const allAvailableSizes = Array.from(new Set(
@@ -1133,6 +1134,15 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
           }
 
           const galleryNote = await saveGallery(result.productId);
+          setSessionItems(prev => [
+            ...prev,
+            {
+              productId: result.productId,
+              itemNo: result.itemNo,
+              description: productData.description,
+              purchaseRate: productData.purchaseRate
+            }
+          ]);
           setSuccessMsg(`✅ Saved! Item No: ${result.itemNo}${galleryNote}`);
           setTimeout(() => setSuccessMsg(''), galleryNote.includes('not saved') || galleryNote.includes('skipped') ? 8000 : 3000);
           handleReset();
@@ -1214,7 +1224,7 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
     }
   };
 
-  // Add Keyboard Shortcut: Ctrl+S to save
+  // Add Keyboard Shortcuts: Ctrl+S to save, Ctrl+X to close modal / open auto-purchase / exit
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (!isActive) return;
@@ -1228,16 +1238,61 @@ function NewItemForm({ editItemData, onClearEdit, isActive }) {
           // Save item
           handleSubmit(e);
         }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
+        const hasSelection = isInput && e.target.selectionStart !== e.target.selectionEnd;
+        if (hasSelection) return;
+
+        e.preventDefault();
+        if (showProfitSheet) {
+          setShowProfitSheet(false);
+          return;
+        }
+        if (showCompanySheet) {
+          setShowCompanySheet(false);
+          return;
+        }
+        if (showPhotoModal) {
+          setShowPhotoModal(false);
+          return;
+        }
+        if (!isEditing && sessionItems.length > 0 && onAutoPurchase) {
+          onAutoPurchase(sessionItems);
+        } else if (onClearEdit) {
+          onClearEdit();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSubmit, showProfitSheet, isActive]);
+  }, [handleSubmit, showProfitSheet, showCompanySheet, showPhotoModal, isEditing, sessionItems, onAutoPurchase, onClearEdit, isActive]);
 
   return (
     <div className="new-item-dashboard">
       <header className="dashboard-header">
-        <h2 className="title">{isEditing ? `Edit Item: ${itemNo}` : 'New Stock Entry'}</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <h2 className="title">{isEditing ? `Edit Item: ${itemNo}` : 'New Stock Entry'}</h2>
+          {!isEditing && sessionItems.length > 0 && (
+            <span
+              style={{
+                background: '#e0f2fe',
+                color: '#0369a1',
+                padding: '3px 9px',
+                borderRadius: '12px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                border: '1px solid #bae6fd',
+                whiteSpace: 'nowrap'
+              }}
+              title="Press Ctrl+X to open New Purchase with all items created in this session (Qty 1)"
+            >
+              Session: {sessionItems.length} {sessionItems.length === 1 ? 'item' : 'items'} (Ctrl+X → Purchase)
+            </span>
+          )}
+        </div>
         <div className="status-msg">
           {successMsg && <span className={successMsg.includes('Error') ? 'error' : 'success'}>{successMsg}</span>}
         </div>

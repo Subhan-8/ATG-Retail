@@ -3,7 +3,7 @@ import './NewPurchase.css';
 
 const { ipcRenderer } = window.require('electron');
 
-function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit, isActive }) {
+function NewPurchase({ currentUser, purchaseToEdit, autoPurchaseItems, onSaveSuccess, onCancelEdit, isActive }) {
   // Format date as DD/MM/YYYY
   const getTodayDate = () => {
     const today = new Date();
@@ -116,11 +116,76 @@ function NewPurchase({ currentUser, purchaseToEdit, onSaveSuccess, onCancelEdit,
         }
       };
       loadItems();
+    } else if (autoPurchaseItems && autoPurchaseItems.length > 0) {
+      // Reset header fields without wiping out the rows we're about to load
+      setDate(getTodayDate());
+      setInvoiceNo('');
+      setSupplier('');
+      setNotes('');
+      setDiscount('');
+      setMiscCharges('');
+
+      const loadAutoPurchaseItems = async () => {
+        try {
+          const allRows = [];
+          let rowSeq = 1;
+          const baseTs = Date.now();
+
+          for (const prod of autoPurchaseItems) {
+            const rate = parseFloat(prod.purchaseRate) || 0;
+            let variants = [];
+            try {
+              variants = await ipcRenderer.invoke('get-product-variants', prod.productId);
+            } catch (err) {
+              console.error('Error loading variants for auto-purchase item:', prod.itemNo, err);
+            }
+
+            if (variants && variants.length > 0) {
+              variants.forEach((v, idx) => {
+                const letter = String.fromCharCode(65 + (v.position !== undefined ? v.position : idx));
+                const code = v.item_code || `${prod.itemNo}${letter}`;
+                allRows.push({
+                  id: baseTs + rowSeq++,
+                  itemNo: code,
+                  productId: prod.productId,
+                  variantItemCode: code,
+                  description: v.value || `${prod.description} (${v.size})`,
+                  quantity: '1',
+                  rate: rate,
+                  amount: rate
+                });
+              });
+            } else {
+              allRows.push({
+                id: baseTs + rowSeq++,
+                itemNo: prod.itemNo || '',
+                productId: prod.productId,
+                variantItemCode: prod.itemNo || '',
+                description: prod.description || '',
+                quantity: '1',
+                rate: rate,
+                amount: rate
+              });
+            }
+          }
+
+          allRows.push({ id: baseTs + rowSeq++, itemNo: '', description: '', quantity: '', rate: '', amount: 0 });
+          setItems(allRows);
+          setSuccessMsg(`✅ Auto-loaded ${autoPurchaseItems.length} item(s) from session (Qty: 1)`);
+          setTimeout(() => setSuccessMsg(''), 4000);
+          setTimeout(() => supplierRef.current?.focus(), 150);
+        } catch (error) {
+          console.error('Error auto-loading session items for purchase:', error);
+          resetFormState();
+        }
+      };
+
+      loadAutoPurchaseItems();
     } else {
       // If creating new purchase, reset to initial state (which already has empty row)
       resetFormState();
     }
-  }, [purchaseToEdit]);
+  }, [purchaseToEdit, autoPurchaseItems]);
 
 
   const loadProducts = async () => {
