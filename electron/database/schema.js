@@ -519,6 +519,39 @@ function runMigrations(db) {
     );
   `);
 
+  // ── Bank & Wallet Accounts ──────────────────────────────────────────────
+  db.run(`
+    CREATE TABLE IF NOT EXISTS bank_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      method TEXT NOT NULL,
+      bank_name TEXT DEFAULT '',
+      account_title TEXT DEFAULT '',
+      account_number TEXT NOT NULL,
+      opening_balance REAL DEFAULT 0,
+      opening_date DATE,
+      is_active INTEGER DEFAULT 1,
+      is_default INTEGER DEFAULT 0,
+      notes TEXT DEFAULT '',
+      created_at DATETIME DEFAULT (datetime('now', 'localtime')),
+      updated_at DATETIME DEFAULT (datetime('now', 'localtime'))
+    );
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS account_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      tx_type TEXT NOT NULL,
+      amount REAL NOT NULL,
+      tx_date DATE NOT NULL,
+      description TEXT DEFAULT '',
+      reference TEXT DEFAULT '',
+      created_by TEXT DEFAULT '',
+      created_at DATETIME DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (account_id) REFERENCES bank_accounts(id)
+    );
+  `);
+
   // ── Indexes ─────────────────────────────────────────────────────────────
   db.run('CREATE INDEX IF NOT EXISTS idx_variant_item_code ON product_variants(item_code);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_item_code ON sale_items(item_code);');
@@ -531,6 +564,8 @@ function runMigrations(db) {
   db.run('CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase_id ON purchase_items(purchase_id);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);');
   db.run('CREATE INDEX IF NOT EXISTS idx_sales_returns_return_id ON sales_return_items(return_id);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_account_tx_account_id ON account_transactions(account_id);');
+  db.run('CREATE INDEX IF NOT EXISTS idx_account_tx_date ON account_transactions(tx_date);');
 }
 
 module.exports = { runMigrations };

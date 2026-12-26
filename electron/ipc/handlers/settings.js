@@ -57,7 +57,28 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
   // JazzCash/EasyPaisa account numbers and per-method defaults.
 
   ipcMain.handle('get-payment-accounts', async () => {
-    return store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
+    const stored = store.get('paymentAccounts', { savedAccounts: [], defaultAccounts: {} });
+    const savedAccounts = Array.isArray(stored.savedAccounts) ? stored.savedAccounts : [];
+    const defaultAccounts = { ...(stored.defaultAccounts || {}) };
+
+    let bankAccounts = [];
+    const accountsByMethod = {};
+    try {
+      const { getAllActiveAccounts } = require('./accounts');
+      bankAccounts = getAllActiveAccounts(db);
+      bankAccounts.forEach((acc) => {
+        const key = acc.method || 'Bank Transfer';
+        if (!accountsByMethod[key]) accountsByMethod[key] = [];
+        accountsByMethod[key].push(acc);
+        if (acc.is_default && acc.account_number) {
+          defaultAccounts[key] = acc.account_number;
+        }
+      });
+    } catch (err) {
+      console.error('Error loading bank_accounts for payment modal:', err);
+    }
+
+    return { savedAccounts, defaultAccounts, bankAccounts, accountsByMethod };
   });
 
   ipcMain.handle('save-payment-accounts', async (event, { savedAccounts, defaultAccounts }) => {

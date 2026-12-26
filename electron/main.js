@@ -910,6 +910,7 @@ app.whenReady().then(async () => {
     setInterval(cloudCatchUp, 60000);
   }
   require('./ipc/handlers/reports')(ipcMain, dbProxy);
+  require('./ipc/handlers/accounts')(ipcMain, dbProxy, saveDatabase);
 
   // Backup handlers — need loadDatabaseFromFile and state accessors
   _backupHelpers = require('./ipc/handlers/backup')(

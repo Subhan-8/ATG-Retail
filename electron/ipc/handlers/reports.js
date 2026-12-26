@@ -1,15 +1,12 @@
+const { computeAccountBalances, isDigitalMethod } = require('./accounts');
+
 module.exports = function registerReportsHandlers(ipcMain, db) {
 // Website orders count only once the shop confirms them (Web Orders page); pending and
 // cancelled ones are left out. In-store sales have web_status NULL.
 const COUNTED = "COALESCE(web_status, 'confirmed') = 'confirmed'";
 const COUNTED_S = "COALESCE(s.web_status, 'confirmed') = 'confirmed'";
 // Helper for identifying digital payments
-const isDigitalPaymentMethod = (pm) => {
-  const normalized = (pm || '').toLowerCase();
-  return normalized.includes('bank') || normalized.includes('card') || 
-         normalized.includes('jazzcash') || normalized.includes('easypaisa') || 
-         normalized.includes('online');
-};
+const isDigitalPaymentMethod = isDigitalMethod;
 
     ipcMain.handle('get-daily-report', async (event, { startDate, endDate, startTime, endTime }) => {
       try {
@@ -148,10 +145,18 @@ const isDigitalPaymentMethod = (pm) => {
   
         // Net cash = cash collected from sales minus cash refunded for returns
         const netCash = totalCash - totalReturns;
-  
+
+        let accountsSummary = { accounts: [], total_balance: 0, total_opening: 0, total_sales_in: 0, total_deposits_in: 0, total_payments_out: 0 };
+        try {
+          accountsSummary = computeAccountBalances(db);
+        } catch (accErr) {
+          console.error('Error computing account balances for daily report:', accErr);
+        }
+
         return {
           sales: enrichedSales,
           returns: enrichedReturns,
+          accountsSummary,
           summary: {
             totalSales, totalSoldItems, totalReturns, totalReturnedItems,
             netSales: totalSales - totalReturns,

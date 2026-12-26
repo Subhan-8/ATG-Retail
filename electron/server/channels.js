@@ -41,6 +41,11 @@ const WRITE_EVENTS = {
   'register': ['users'],
   'update-user': ['users'],
   'delete-user': ['users'],
+  'save-bank-account': ['accounts'],
+  'update-bank-account': ['accounts'],
+  'delete-bank-account': ['accounts'],
+  'add-account-transaction': ['accounts'],
+  'delete-account-transaction': ['accounts'],
 };
 
 module.exports = { LOCAL_CHANNELS, WRITE_EVENTS };

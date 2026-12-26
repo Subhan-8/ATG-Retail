@@ -8,10 +8,38 @@ const PRESET_METHODS = ['Cash Received', 'JazzCash', 'EasyPaisa', 'Raast', 'Bank
 function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayments, onConfirm, onCancel, onChange, cashOnly }) {
   const [lines, setLines] = useState([{ id: Date.now(), method: 'Cash Received', accNo: '', amount: '' }]);
   const [savedAccounts, setSavedAccounts] = useState([]);
+  const [bankAccounts, setBankAccounts] = useState([]);
+  const [accountsByMethod, setAccountsByMethod] = useState({});
   const [defaultAccounts, setDefaultAccounts] = useState({});
   const [addingNewAcc, setAddingNewAcc] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const inputRef = useRef({});
+
+  // Build available payment methods: presets + any custom bank/method created in Reports → Accounts
+  const availableMethods = React.useMemo(() => {
+    const list = [...PRESET_METHODS];
+    const seen = new Set(list.map(m => m.toLowerCase()));
+    bankAccounts.forEach(acc => {
+      const m = (acc.method || '').trim();
+      if (m && !seen.has(m.toLowerCase())) {
+        seen.add(m.toLowerCase());
+        list.push(m);
+      }
+    });
+    return list;
+  }, [bankAccounts]);
+
+  const getManagedAccountsForMethod = (method) => {
+    const key = String(method || '').trim().toLowerCase();
+    return bankAccounts.filter(acc => String(acc.method || '').trim().toLowerCase() === key);
+  };
+
+  const getLegacyAccountsForMethod = (method) => {
+    const managedNums = new Set(
+      getManagedAccountsForMethod(method).map(a => String(a.account_number || '').trim().toLowerCase())
+    );
+    return savedAccounts.filter(acc => !managedNums.has(String(acc || '').trim().toLowerCase()));
+  };
 
   const setDefaultAccount = (method, accNo) => {
     const updated = { ...defaultAccounts, [method]: accNo };
@@ -36,10 +64,12 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
     if (open) {
       setIsSubmitting(false);
 
-      // Load shared account numbers from server on every open so all PCs stay in sync
+      // Load shared account numbers & managed bank accounts from server on every open so all PCs stay in sync
       ipcRenderer.invoke('get-payment-accounts').then(data => {
         if (data) {
           setSavedAccounts(data.savedAccounts || []);
+          setBankAccounts(data.bankAccounts || []);
+          setAccountsByMethod(data.accountsByMethod || {});
           setDefaultAccounts(data.defaultAccounts || {});
         }
       }).catch(() => {});
@@ -178,12 +208,16 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                     cursor: 'pointer'
                   }}
                 >
-                  {cashOnly ? <option value="Cash Received">Cash Received</option> : PRESET_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+                  {cashOnly ? <option value="Cash Received">Cash Received</option> : availableMethods.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
 
-                {line.method !== 'Cash Received' && (
+                {line.method !== 'Cash Received' && (() => {
+                  const managedForMethod = getManagedAccountsForMethod(line.method);
+                  const legacyForMethod = getLegacyAccountsForMethod(line.method);
+                  const hasAnyOption = managedForMethod.length > 0 || legacyForMethod.length > 0;
+                  return (
                   <>
-                    {(addingNewAcc[index] || savedAccounts.length === 0) ? (
+                    {(addingNewAcc[index] || !hasAnyOption) ? (
                       <input
                         type="text"
                         placeholder="Type Account No"
@@ -191,7 +225,7 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                         value={line.accNo}
                         onChange={(e) => updateLine(index, 'accNo', e.target.value)}
                         onBlur={() => {
-                          if (!line.accNo && savedAccounts.length > 0) {
+                          if (!line.accNo && hasAnyOption) {
                             setAddingNewAcc(prev => ({ ...prev, [index]: false }));
                           }
                         }}
@@ -223,11 +257,35 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                         }}
                       >
                         <option value="" disabled>Select Account</option>
-                        {savedAccounts.map(acc => (
-                          <option key={acc} value={acc}>
-                            {acc} {defaultAccounts[line.method] === acc ? '(Default)' : ''}
-                          </option>
-                        ))}
+                        {managedForMethod.length > 0 && (
+                          <optgroup label={`${line.method} Accounts`}>
+                            {managedForMethod.map(acc => {
+                              const labelParts = [];
+                              if (acc.bank_name && acc.bank_name.toLowerCase() !== line.method.toLowerCase()) {
+                                labelParts.push(acc.bank_name);
+                              }
+                              labelParts.push(acc.account_number);
+                              if (acc.account_title) {
+                                labelParts.push(acc.account_title);
+                              }
+                              const isDef = acc.is_default || defaultAccounts[line.method] === acc.account_number;
+                              return (
+                                <option key={`bank-${acc.id}`} value={acc.account_number}>
+                                  {labelParts.join(' · ')}{isDef ? ' (Default)' : ''}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        )}
+                        {legacyForMethod.length > 0 && (
+                          <optgroup label={managedForMethod.length > 0 ? 'Other Saved Accounts' : 'Saved Accounts'}>
+                            {legacyForMethod.map(acc => (
+                              <option key={`leg-${acc}`} value={acc}>
+                                {acc} {defaultAccounts[line.method] === acc ? '(Default)' : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                         <option value="ADD_NEW">+ Add New Account</option>
                       </select>
                     )}
@@ -247,7 +305,8 @@ function PaymentModal({ open, invoiceNo, grandTotal, isEditMode, existingPayment
                       </button>
                     )}
                   </>
-                )}
+                  );
+                })()}
               </div>
 
               <input

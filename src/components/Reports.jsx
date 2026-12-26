@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './UserManagement.css';
 import './Reports.css';
+import AccountsPage from './AccountsPage';
 
 
 const { ipcRenderer } = window.require('electron');
@@ -322,6 +323,7 @@ function Reports({ currentUser, isActive }) {
                     { id: 'users', label: '👤 User Performance' },
                     { id: 'invoices', label: '🧾 Invoice Summary' },
                     { id: 'summary', label: '📅 Date Summary' },
+                    { id: 'accounts', label: '🏦 Accounts' },
                 ].map(t => (
                     <button
                         key={t.id}
@@ -333,7 +335,7 @@ function Reports({ currentUser, isActive }) {
                 ))}
             </div>
 
-            {activeTab !== 'stock' && (
+            {activeTab !== 'stock' && activeTab !== 'accounts' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px', padding: '12px', background: '#f3f4f6', borderRadius: '8px' }}>
                   <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <label style={filterLabelStyle}>From:
@@ -429,15 +431,72 @@ function Reports({ currentUser, isActive }) {
                 {/* ==================== DAILY REPORT ==================== */}
                 {!loading && activeTab === 'daily' && dailyReport && !dailyReport.error && (
                     <div ref={printRef}>
-                        {/* Print Header */}
-                        <div className="header" style={{ textAlign: 'center', marginBottom: '16px', borderBottom: '2px solid #1e40af', paddingBottom: '10px' }}>
-                            <h1 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e40af' }}>Al-Touheed Garments</h1>
-                            <div style={{ color: '#374151', marginTop: '4px' }}>
-                                Daily Report: <strong>{startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</strong>
-                                {(startTime || endTime) && (
-                                    <strong> ({startTime || '00:00'} – {endTime || '23:59'})</strong>
-                                )}
+                        {/* Print Header + Account Squares on the right */}
+                        <div className="header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '16px', borderBottom: '2px solid #1e40af', paddingBottom: '10px' }}>
+                            <div style={{ textAlign: 'left' }}>
+                                <h1 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e40af', margin: 0 }}>Al-Touheed Garments</h1>
+                                <div style={{ color: '#374151', marginTop: '4px' }}>
+                                    Daily Report: <strong>{startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</strong>
+                                    {(startTime || endTime) && (
+                                        <strong> ({startTime || '00:00'} – {endTime || '23:59'})</strong>
+                                    )}
+                                </div>
                             </div>
+
+                            {dailyReport.accountsSummary?.accounts?.length > 0 && (
+                                <div className="no-print" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'stretch' }}>
+                                    {dailyReport.accountsSummary.accounts.map((acc) => {
+                                        const m = String(acc.method || '').toLowerCase();
+                                        const accent = m.includes('jazzcash')
+                                            ? '#dc2626'
+                                            : m.includes('easypaisa')
+                                            ? '#16a34a'
+                                            : m.includes('raast')
+                                            ? '#2563eb'
+                                            : '#7c3aed';
+                                        const label = acc.bank_name && acc.bank_name.toLowerCase() !== m
+                                            ? `${acc.method} (${acc.bank_name})`
+                                            : acc.method;
+                                        return (
+                                            <div
+                                                key={acc.id}
+                                                onClick={() => setActiveTab('accounts')}
+                                                title="Click to manage account, deposits & payments"
+                                                style={{
+                                                    minWidth: '125px',
+                                                    minHeight: '78px',
+                                                    padding: '8px 12px',
+                                                    background: '#ffffff',
+                                                    border: '1px solid #cbd5e1',
+                                                    borderTop: `3px solid ${accent}`,
+                                                    borderRadius: '8px',
+                                                    boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                                                    cursor: 'pointer',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    justifyContent: 'space-between',
+                                                    textAlign: 'left',
+                                                }}
+                                            >
+                                                <div style={{ fontSize: '14px', fontWeight: 800, color: accent, textTransform: 'uppercase', letterSpacing: '0.03em', lineHeight: 1.2 }}>
+                                                    {label}
+                                                </div>
+                                                <div style={{ fontSize: '20px', fontWeight: 800, color: acc.current_balance >= 0 ? '#0f172a' : '#dc2626', lineHeight: 1.2, margin: '3px 0' }}>
+                                                    {fmt(acc.current_balance)}
+                                                </div>
+                                                <div style={{ fontSize: '14px', color: '#334155', fontFamily: 'monospace', fontWeight: 700, lineHeight: 1.25 }}>
+                                                    {acc.account_number}
+                                                </div>
+                                                {acc.account_title && (
+                                                    <div style={{ fontSize: '14px', color: '#334155', fontWeight: 700, lineHeight: 1.25, marginTop: '1px' }}>
+                                                        {acc.account_title}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
 
 
@@ -981,6 +1040,16 @@ function Reports({ currentUser, isActive }) {
                 )}
                 {!loading && activeTab === 'summary' && dateSummary?.error && (
                     <div style={{ color: '#dc2626', padding: '20px' }}>Error loading report: {dateSummary.error}</div>
+                )}
+
+                {/* ==================== BANK & WALLET ACCOUNTS ==================== */}
+                {activeTab === 'accounts' && (
+                    <AccountsPage
+                        currentUser={currentUser}
+                        onAccountsChanged={(accData) =>
+                            setDailyReport((prev) => (prev ? { ...prev, accountsSummary: accData } : prev))
+                        }
+                    />
                 )}
             </div>
         </div>
