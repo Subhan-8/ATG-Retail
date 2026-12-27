@@ -4,10 +4,10 @@ import './CloudSettings.css';
 const { ipcRenderer, shell } = window.require('electron');
 
 const DEFAULT_SETTINGS = {
-  supabaseUrl: 'https://fmhopmvmicietfjkxguu.supabase.co',
-  supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwODc2MzUsImV4cCI6MjEwNTY2MzYzNX0.S5JQwjMRWBzYLocTx56DHG5OsiSrwiM2MFUkvo4QFPc',
-  supabaseServiceKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDA4NzYzNSwiZXhwIjoyMTA1NjYzNjM1fQ.xasoxM9sDWHLxKgqq552y_Uuak_zCgLmsevQja540Ic',
-  websiteUrl: 'https://atg-brown.vercel.app/'
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  supabaseServiceKey: '',
+  websiteUrl: ''
 };
 
 export default function CloudSettings({ onBack }) {
@@ -45,10 +45,10 @@ export default function CloudSettings({ onBack }) {
     try {
       const data = await ipcRenderer.invoke('get-cloud-settings');
       if (data) {
-        setSupabaseUrl(data.supabaseUrl || DEFAULT_SETTINGS.supabaseUrl);
-        setSupabaseAnonKey(data.supabaseAnonKey || DEFAULT_SETTINGS.supabaseAnonKey);
-        setSupabaseServiceKey(data.supabaseServiceKey || DEFAULT_SETTINGS.supabaseServiceKey);
-        const webUrl = data.websiteUrl || DEFAULT_SETTINGS.websiteUrl;
+        setSupabaseUrl(data.supabaseUrl || '');
+        setSupabaseAnonKey(data.supabaseAnonKey || '');
+        setSupabaseServiceKey(data.supabaseServiceKey || '');
+        const webUrl = data.websiteUrl || '';
         setWebsiteUrl(webUrl);
 
         if (data.websiteQrCode) {
@@ -66,7 +66,8 @@ export default function CloudSettings({ onBack }) {
   };
 
   const updateQrCode = async (url) => {
-    const targetUrl = url || 'https://atg-brown.vercel.app/';
+    const targetUrl = String(url || '').trim();
+    if (!targetUrl) { setQrCodeDataUrl(''); return; }
     try {
       const res = await ipcRenderer.invoke('generate-qr-code', targetUrl, { width: 180, margin: 1 });
       if (res && res.dataUrl) {
@@ -112,8 +113,8 @@ export default function CloudSettings({ onBack }) {
 
   const handleSave = async (e) => {
     if (e) e.preventDefault();
-    if (!supabaseUrl.trim() || !supabaseServiceKey.trim()) {
-      showAlert('Supabase Project URL and Service Role Key cannot be empty.', 'error');
+    if ((supabaseUrl.trim() && !supabaseServiceKey.trim()) || (!supabaseUrl.trim() && supabaseServiceKey.trim())) {
+      showAlert('Enter both the Supabase Project URL and Service Role Key, or leave both empty to disable cloud sync.', 'error');
       return;
     }
 
@@ -123,7 +124,7 @@ export default function CloudSettings({ onBack }) {
         supabaseUrl: supabaseUrl.trim(),
         supabaseAnonKey: supabaseAnonKey.trim(),
         supabaseServiceKey: supabaseServiceKey.trim(),
-        websiteUrl: websiteUrl.trim() || 'https://atg-brown.vercel.app/'
+        websiteUrl: websiteUrl.trim()
       });
 
       if (res.success) {
@@ -169,20 +170,21 @@ export default function CloudSettings({ onBack }) {
 
   const handleResetDefaults = () => {
     const confirmed = window.confirm(
-      'Reset all Supabase credentials and website URL to defaults?'
+      'Clear all cloud credentials and website URL?'
     );
     if (!confirmed) return;
 
     setSupabaseUrl(DEFAULT_SETTINGS.supabaseUrl);
     setSupabaseAnonKey(DEFAULT_SETTINGS.supabaseAnonKey);
     setSupabaseServiceKey(DEFAULT_SETTINGS.supabaseServiceKey);
-    setWebsiteUrl(DEFAULT_SETTINGS.websiteUrl);
-    updateQrCode(DEFAULT_SETTINGS.websiteUrl);
+    setWebsiteUrl('');
+    updateQrCode('');
     showAlert('Reset fields to defaults. Click "Save Settings" to persist.', 'info');
   };
 
   const handleOpenWebsite = () => {
-    const url = websiteUrl.trim() || 'https://atg-brown.vercel.app/';
+    const url = websiteUrl.trim();
+    if (!url) { showAlert('Configure a store website URL first.', 'info'); return; }
     try {
       shell.openExternal(url);
     } catch (_) {
