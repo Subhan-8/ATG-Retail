@@ -1,6 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import './LoginPage.css';
 import NetworkSettings from './NetworkSettings';
+import FaceScanner, { preloadFaceModels } from './FaceScanner';
 
 const { ipcRenderer } = window.require('electron');
 
@@ -17,6 +18,10 @@ function LoginPage({ onLoginSuccess }) {
   const [networkMode, setNetworkMode] = useState('server');
   const [serverUnreachable, setServerUnreachable] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFaceLogin, setShowFaceLogin] = useState(false);
+  const [faceLoginError, setFaceLoginError] = useState('');
+  const [faceResetKey, setFaceResetKey] = useState(0);
+  const [hasFaceUsers, setHasFaceUsers] = useState(false);
   const passwordRef = useRef(null);
   const codeRef = useRef(null);
 
@@ -48,7 +53,40 @@ function LoginPage({ onLoginSuccess }) {
       // Assume users exist so the login form stays visible
       setUsersExist(true);
     });
+
+    ipcRenderer.invoke('check-any-face-users').then(has => {
+      setHasFaceUsers(!!has);
+      if (has) {
+        // Silently preload models in the background so "Login with Face" opens instantaneously
+        preloadFaceModels().catch(() => {});
+      }
+    }).catch(() => {
+      setHasFaceUsers(false);
+    });
   }, [networkMode]);
+
+  const handleFaceDescriptor = useCallback(async (descriptor) => {
+    setFaceLoginError('');
+    try {
+      const result = await ipcRenderer.invoke('face-login', { descriptor });
+      if (result.success) {
+        setMessage(`✅ Welcome back, ${result.username}!`);
+        setShowFaceLogin(false);
+        onLoginSuccess(result.userId, result.username, null, result.role, result.permissions);
+      } else {
+        setFaceLoginError(result.error || 'Face not recognized.');
+        setTimeout(() => {
+          setFaceResetKey(k => k + 1);
+        }, 1200);
+      }
+    } catch (err) {
+      const msg = err.message || String(err);
+      setFaceLoginError(networkMode === 'client' ? 'Cannot reach server PC — ' + msg : 'Face login failed — ' + msg);
+      setTimeout(() => {
+        setFaceResetKey(k => k + 1);
+      }, 1500);
+    }
+  }, [networkMode, onLoginSuccess]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -252,7 +290,18 @@ function LoginPage({ onLoginSuccess }) {
           </div>
         )}
 
-        {twoFA ? (
+        {showFaceLogin ? (
+          <FaceScanner
+            mode="login"
+            externalError={faceLoginError}
+            resetKey={faceResetKey}
+            onMatchDescriptor={handleFaceDescriptor}
+            onCancel={() => {
+              setShowFaceLogin(false);
+              setFaceLoginError('');
+            }}
+          />
+        ) : twoFA ? (
           <form onSubmit={handleVerifyCode} className="login-form">
             <h2 className="form-title">Two-Step Verification</h2>
 
@@ -360,10 +409,26 @@ function LoginPage({ onLoginSuccess }) {
           >
             {isLoading ? 'Loading...' : isRegistering ? 'Create Account' : 'Login'}
           </button>
+
+          {!isRegistering && hasFaceUsers && (
+            <button
+              type="button"
+              className="btn-face-login"
+              disabled={isLoading}
+              onClick={() => {
+                setMessage('');
+                setFaceLoginError('');
+                setFaceResetKey(k => k + 1);
+                setShowFaceLogin(true);
+              }}
+            >
+              <span>📷</span> Login with Face
+            </button>
+          )}
         </form>
         )}
 
-        {!twoFA && (
+        {!twoFA && !showFaceLogin && (
         <div className="form-footer">
           <p>
             {isRegistering ? 'Already have an account?' : (usersExist ? '' : "Don't have an account?")}
@@ -387,7 +452,7 @@ function LoginPage({ onLoginSuccess }) {
         )}
 
         {/* Network Settings Icon at Top Right */}
-        {!twoFA && !isRegistering && (
+        {!twoFA && !isRegistering && !showFaceLogin && (
           <div className="settings-btn-container">
             <button
               type="button"

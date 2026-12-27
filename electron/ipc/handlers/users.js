@@ -323,7 +323,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
   // User Management Handlers
   ipcMain.handle('get-users', async () => {
     try {
-      const result = db.exec('SELECT id, username, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone, created_at FROM users ORDER BY id ASC');
+      const result = db.exec('SELECT id, username, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone, face_enabled, face_updated_at, created_at FROM users ORDER BY id ASC');
       if (result.length === 0) return [];
   
       const columns = result[0].columns;
@@ -398,6 +398,176 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
     } catch (error) {
       console.error('Error checking users:', error);
       return false;
+    }
+  });
+
+  // ==================== FACIAL RECOGNITION LOGIN ====================
+  const FACE_MATCH_THRESHOLD = 0.48; // Lower = stricter matching
+
+  function euclideanDistance(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 128 || b.length !== 128) {
+      return Infinity;
+    }
+    let sum = 0;
+    for (let i = 0; i < 128; i++) {
+      const d = Number(a[i]) - Number(b[i]);
+      sum += d * d;
+    }
+    return Math.sqrt(sum);
+  }
+
+  function parseFaceDescriptors(raw) {
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(v => Array.isArray(v) && v.length === 128 && v.every(n => typeof n === 'number' && Number.isFinite(n)));
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function isAdminUser(userId) {
+    if (!userId) return false;
+    const res = db.exec('SELECT role FROM users WHERE id = ?', [userId]);
+    if (res.length === 0 || res[0].values.length === 0) return false;
+    return res[0].values[0][0] === 'admin';
+  }
+
+  ipcMain.handle('check-any-face-users', async () => {
+    try {
+      const result = db.exec('SELECT COUNT(*) FROM users WHERE face_enabled = 1 AND IFNULL(face_descriptors, \'[]\') <> \'[]\'');
+      return result.length > 0 && result[0].values[0][0] > 0;
+    } catch (error) {
+      console.error('Error checking face users:', error);
+      return false;
+    }
+  });
+
+  ipcMain.handle('enroll-face', async (event, { userId, descriptors, actorUserId }) => {
+    try {
+      if (!isAdminUser(actorUserId)) {
+        return { success: false, error: 'Only administrators can enroll face scans.' };
+      }
+      if (!userId) {
+        return { success: false, error: 'User ID is required.' };
+      }
+
+      const validDescriptors = parseFaceDescriptors(descriptors);
+      if (validDescriptors.length === 0) {
+        return { success: false, error: 'No valid face descriptors received. Please try scanning again.' };
+      }
+
+      // Confirm target user exists
+      const targetRes = db.exec('SELECT id, username FROM users WHERE id = ?', [userId]);
+      if (targetRes.length === 0 || targetRes[0].values.length === 0) {
+        return { success: false, error: 'User not found.' };
+      }
+
+      // Check that this face is not already enrolled under a different user
+      const existing = db.exec('SELECT id, username, face_descriptors FROM users WHERE face_enabled = 1 AND id <> ?', [userId]);
+      if (existing.length > 0 && existing[0].values.length > 0) {
+        for (const row of existing[0].values) {
+          const [, otherUsername, otherRaw] = row;
+          const otherDescriptors = parseFaceDescriptors(otherRaw);
+          for (const candidate of validDescriptors) {
+            for (const saved of otherDescriptors) {
+              const dist = euclideanDistance(candidate, saved);
+              if (dist < FACE_MATCH_THRESHOLD) {
+                return {
+                  success: false,
+                  error: `This face is already registered to user "${otherUsername}".`
+                };
+              }
+            }
+          }
+        }
+      }
+
+      const now = new Date().toISOString();
+      db.run(
+        'UPDATE users SET face_enabled = 1, face_descriptors = ?, face_updated_at = ? WHERE id = ?',
+        [JSON.stringify(validDescriptors), now, userId]
+      );
+      saveDatabase();
+      console.log(`[FACE] Enrolled ${validDescriptors.length} sample(s) for user ID ${userId}`);
+      return { success: true, sampleCount: validDescriptors.length, updatedAt: now };
+    } catch (error) {
+      console.error('[FACE] Enroll error:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('remove-face', async (event, { userId, actorUserId }) => {
+    try {
+      if (!isAdminUser(actorUserId)) {
+        return { success: false, error: 'Only administrators can remove face scans.' };
+      }
+      if (!userId) {
+        return { success: false, error: 'User ID is required.' };
+      }
+      db.run(
+        "UPDATE users SET face_enabled = 0, face_descriptors = '[]', face_updated_at = NULL WHERE id = ?",
+        [userId]
+      );
+      saveDatabase();
+      console.log(`[FACE] Removed face scan for user ID ${userId}`);
+      return { success: true };
+    } catch (error) {
+      console.error('[FACE] Remove error:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // Matches an incoming 128-float descriptor against all enrolled users.
+  // Skips 2FA on successful face match per user preference.
+  ipcMain.handle('face-login', async (event, { descriptor }) => {
+    try {
+      if (!Array.isArray(descriptor) || descriptor.length !== 128) {
+        return { success: false, error: 'Invalid face scan data.' };
+      }
+
+      const result = db.exec(
+        'SELECT id, username, role, permissions, face_descriptors FROM users WHERE face_enabled = 1'
+      );
+      if (result.length === 0 || result[0].values.length === 0) {
+        return { success: false, error: 'No users have Face Login enrolled yet.' };
+      }
+
+      let bestMatch = null;
+      let bestDistance = Infinity;
+
+      for (const row of result[0].values) {
+        const [userId, dbUsername, role, permissions, rawDescriptors] = row;
+        const savedDescriptors = parseFaceDescriptors(rawDescriptors);
+        if (savedDescriptors.length === 0) continue;
+
+        let minForUser = Infinity;
+        for (const saved of savedDescriptors) {
+          const d = euclideanDistance(descriptor, saved);
+          if (d < minForUser) minForUser = d;
+        }
+
+        if (minForUser < bestDistance) {
+          bestDistance = minForUser;
+          bestMatch = { userId, dbUsername, role, permissions };
+        }
+      }
+
+      if (!bestMatch || bestDistance > FACE_MATCH_THRESHOLD) {
+        return {
+          success: false,
+          error: 'Face not recognized. Please try again or log in with your password.'
+        };
+      }
+
+      console.log(`[FACE LOGIN] Matched user: ${bestMatch.dbUsername} (distance: ${bestDistance.toFixed(3)})`);
+      return {
+        ...buildLoginPayload(bestMatch.userId, bestMatch.dbUsername, bestMatch.role, bestMatch.permissions),
+        distance: Number(bestDistance.toFixed(3))
+      };
+    } catch (error) {
+      console.error('[FACE LOGIN] Error:', error);
+      return { success: false, error: error.message };
     }
   });
 };

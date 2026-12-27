@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './UserManagement.css';
+import FaceScanner from './FaceScanner';
 
 const { ipcRenderer } = window.require('electron');
 
@@ -33,6 +34,10 @@ function UserManagement({ currentUser }) {
     const [showForm, setShowForm] = useState(false);
     const [editingUser, setEditingUser] = useState(null);
     const [message, setMessage] = useState('');
+    const [enrollingFaceUser, setEnrollingFaceUser] = useState(null);
+    const [faceError, setFaceError] = useState('');
+
+    const isAdmin = currentUser?.role === 'admin';
 
     // Form State
     const [formData, setFormData] = useState({
@@ -200,6 +205,56 @@ function UserManagement({ currentUser }) {
         }
     };
 
+    const handleEnrollFaceComplete = async (descriptors) => {
+        if (!enrollingFaceUser) return;
+        setFaceError('');
+        try {
+            const result = await ipcRenderer.invoke('enroll-face', {
+                userId: enrollingFaceUser.id,
+                descriptors,
+                actorUserId: currentUser?.id,
+            });
+            if (result.success) {
+                setMessage({
+                    type: 'success',
+                    text: `Face scan enrolled for "${enrollingFaceUser.username}" (${result.sampleCount} samples saved).`
+                });
+                setEnrollingFaceUser(null);
+                await loadUsers();
+                if (editingUser && editingUser.id === enrollingFaceUser.id) {
+                    setEditingUser(prev => prev ? { ...prev, face_enabled: 1, face_updated_at: result.updatedAt } : prev);
+                }
+            } else {
+                setFaceError(result.error || 'Failed to save face scan.');
+            }
+        } catch (error) {
+            console.error('Error enrolling face:', error);
+            setFaceError('Error saving face scan: ' + (error.message || error));
+        }
+    };
+
+    const handleRemoveFace = async (user) => {
+        if (!window.confirm(`Remove Face Login scan for "${user.username}"?`)) return;
+        try {
+            const result = await ipcRenderer.invoke('remove-face', {
+                userId: user.id,
+                actorUserId: currentUser?.id,
+            });
+            if (result.success) {
+                setMessage({ type: 'success', text: `Face scan removed for "${user.username}".` });
+                await loadUsers();
+                if (editingUser && editingUser.id === user.id) {
+                    setEditingUser(prev => prev ? { ...prev, face_enabled: 0, face_updated_at: null } : prev);
+                }
+            } else {
+                setMessage({ type: 'error', text: result.error || 'Failed to remove face scan.' });
+            }
+        } catch (error) {
+            console.error('Error removing face:', error);
+            setMessage({ type: 'error', text: 'Error removing face scan.' });
+        }
+    };
+
     return (
         <div className="user-management-container">
             <div className="user-management-header">
@@ -324,6 +379,40 @@ function UserManagement({ currentUser }) {
                             )}
                         </div>
 
+                        {editingUser && isAdmin && (
+                            <div className="shop-permissions-section">
+                                <h4>Facial Recognition Login</h4>
+                                <p style={{ fontSize: '12px', opacity: 0.75, margin: '0 0 10px' }}>
+                                    {editingUser.face_enabled
+                                        ? `Enrolled${editingUser.face_updated_at ? ` (${new Date(editingUser.face_updated_at).toLocaleDateString()})` : ''}. Face login bypasses 2FA and uses a blink check for anti-spoofing.`
+                                        : 'Not enrolled yet. Only administrators can enroll or remove face scans.'}
+                                </p>
+                                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        className="btn-add-user"
+                                        style={{ padding: '8px 14px', fontSize: '13px' }}
+                                        onClick={() => {
+                                            setFaceError('');
+                                            setEnrollingFaceUser(editingUser);
+                                        }}
+                                    >
+                                        {editingUser.face_enabled ? '🔄 Re-scan Face' : '📷 Enroll Face Scan'}
+                                    </button>
+                                    {editingUser.face_enabled ? (
+                                        <button
+                                            type="button"
+                                            className="btn-cancel"
+                                            style={{ padding: '8px 14px', fontSize: '13px', color: '#d9214e', borderColor: '#fcd9e2' }}
+                                            onClick={() => handleRemoveFace(editingUser)}
+                                        >
+                                            Remove Face
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </div>
+                        )}
+
                         <div className="form-actions">
                             <button type="button" className="btn-cancel" onClick={resetForm}>
                                 Cancel
@@ -336,6 +425,23 @@ function UserManagement({ currentUser }) {
                 </div>
             )}
 
+            {enrollingFaceUser && (
+                <div className="face-modal-backdrop">
+                    <div className="face-modal-card">
+                        <FaceScanner
+                            mode="enroll"
+                            targetLabel={enrollingFaceUser.username}
+                            externalError={faceError}
+                            onCaptureComplete={handleEnrollFaceComplete}
+                            onCancel={() => {
+                                setEnrollingFaceUser(null);
+                                setFaceError('');
+                            }}
+                        />
+                    </div>
+                </div>
+            )}
+
             <div className="users-table-container">
                 <table className="users-table">
                     <thead>
@@ -344,6 +450,7 @@ function UserManagement({ currentUser }) {
                             <th>Username</th>
                             <th>Role</th>
                             <th>2FA</th>
+                            <th>Face ID</th>
                             <th>Permissions</th>
                             <th>Created At</th>
                             <th>Actions</th>
@@ -372,6 +479,15 @@ function UserManagement({ currentUser }) {
                                                 <span className="perm-tag">On</span>
                                             )}
                                         </div>
+                                    ) : (
+                                        <span className="perm-tag" style={{ opacity: 0.5 }}>Off</span>
+                                    )}
+                                </td>
+                                <td>
+                                    {user.face_enabled ? (
+                                        <span className="perm-tag" style={{ background: '#e8fff3', color: '#0f766e' }}>
+                                            ✅ Enrolled
+                                        </span>
                                     ) : (
                                         <span className="perm-tag" style={{ opacity: 0.5 }}>Off</span>
                                     )}
@@ -423,7 +539,7 @@ function UserManagement({ currentUser }) {
                         ))}
                         {users.length === 0 && !isLoading && (
                             <tr>
-                                <td colSpan="7" className="empty-state">
+                                <td colSpan="8" className="empty-state">
                                     No users found
                                 </td>
                             </tr>

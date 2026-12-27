@@ -138,6 +138,14 @@ function runMigrations(db) {
     db.run("UPDATE users SET two_factor_phone = two_factor_contact WHERE two_factor_method = 'whatsapp' AND IFNULL(two_factor_contact,'') <> '';");
   }
 
+  // Facial Recognition Login columns (additive, idempotent)
+  if (!uHasCol('face_enabled')) {
+    console.log('[MIGRATION] Adding facial recognition columns to users table');
+    db.run("ALTER TABLE users ADD COLUMN face_enabled INTEGER DEFAULT 0;");
+    db.run("ALTER TABLE users ADD COLUMN face_descriptors TEXT DEFAULT '[]';");
+    db.run("ALTER TABLE users ADD COLUMN face_updated_at DATETIME;");
+  }
+
   // ── Purchases ───────────────────────────────────────────────────────────
   db.run(`
     CREATE TABLE IF NOT EXISTS purchases (

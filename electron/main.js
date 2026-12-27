@@ -502,6 +502,15 @@ function createWindow() {
     },
   });
 
+  // Allow camera/media access for facial recognition login (built-in or USB webcam)
+  mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {
+    if (permission === 'media') {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
   // Show the window only after the renderer has painted its first frame.
   // Over Remote Desktop this is critical — without it the window can appear
   // blank because the GPU/compositor hasn't finished before RDP captures it.
