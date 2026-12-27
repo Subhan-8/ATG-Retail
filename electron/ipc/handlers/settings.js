@@ -94,7 +94,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     try {
       const settings = store.get('receiptSettings') || {};
       const cloud = getCloudConfig();
-      const websiteUrl = settings.websiteUrl || cloud.websiteUrl || 'https://atg-brown.vercel.app/';
+      const websiteUrl = settings.websiteUrl || cloud.websiteUrl || '';
       const showWebsiteQr = settings.showWebsiteQr !== undefined ? settings.showWebsiteQr : true;
       let websiteQrCode = '';
       try {
@@ -147,7 +147,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
       const config = getCloudConfig();
       let websiteQrCode = '';
       try {
-        websiteQrCode = await QRCode.toDataURL(config.websiteUrl || 'https://atg-brown.vercel.app/', { margin: 1, width: 160 });
+        websiteQrCode = await QRCode.toDataURL(config.websiteUrl || '', { margin: 1, width: 160 });
       } catch (_) { }
       return { ...config, websiteQrCode };
     } catch (error) {
@@ -162,12 +162,12 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
         supabaseUrl: (settings.supabaseUrl || '').trim(),
         supabaseAnonKey: (settings.supabaseAnonKey || '').trim(),
         supabaseServiceKey: (settings.supabaseServiceKey || '').trim(),
-        websiteUrl: (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/'
+        websiteUrl: (settings.websiteUrl || '').trim() || ''
       });
 
       // Also sync websiteUrl to receiptSettings so thermal invoices get the updated URL
       const rSettings = store.get('receiptSettings') || {};
-      rSettings.websiteUrl = (settings.websiteUrl || '').trim() || 'https://atg-brown.vercel.app/';
+      rSettings.websiteUrl = (settings.websiteUrl || '').trim() || '';
       store.set('receiptSettings', rSettings);
 
       // Re-initialize cloud sync with new credentials & restart order listener
@@ -195,7 +195,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
 
   ipcMain.handle('generate-qr-code', async (event, text, options = {}) => {
     try {
-      const dataUrl = await QRCode.toDataURL(text || 'https://atg-brown.vercel.app/', {
+      const dataUrl = await QRCode.toDataURL(text || '', {
         margin: options.margin !== undefined ? options.margin : 1,
         width: options.width || 160
       });

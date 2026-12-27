@@ -33,10 +33,11 @@ const store = new Store({ cwd: sharedDataDir });
 
 // ── Default Fallback Configuration ──────────────────────────────────────────
 const DEFAULT_CLOUD_SETTINGS = {
-  supabaseUrl: 'https://fmhopmvmicietfjkxguu.supabase.co',
-  supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwODc2MzUsImV4cCI6MjEwNTY2MzYzNX0.S5JQwjMRWBzYLocTx56DHG5OsiSrwiM2MFUkvo4QFPc',
-  supabaseServiceKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtaG9wbXZtaWNpZXRmamt4Z3V1Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MDA4NzYzNSwiZXhwIjoyMTA1NjYzNjM1fQ.xasoxM9sDWHLxKgqq552y_Uuak_zCgLmsevQja540Ic',
-  websiteUrl: 'https://atg-brown.vercel.app/'
+  // Cloud integrations are opt-in; configure credentials in Cloud Settings.
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  supabaseServiceKey: '',
+  websiteUrl: ''
 };
 
 /**
