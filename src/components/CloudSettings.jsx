@@ -154,7 +154,7 @@ export default function CloudSettings({ onBack }) {
         const hidden = res.hiddenLiveItems || [];
         showAlert(
           `Sync complete! On the website: ${res.productsCount || 0} products & ${res.variantsCount || 0} variants (only variants with their own photo).` +
-            (hidden.length ? ` Live but hidden — no variant photos: ${hidden.join(', ')}.` : ''),
+          (hidden.length ? ` Live but hidden — no variant photos: ${hidden.join(', ')}.` : ''),
           'success'
         );
       } else {

@@ -26,7 +26,6 @@ const { sendShopWhatsapp, rs } = require('./shop-alerts');
 const nodemailer = require('nodemailer');
 const { generateOrderCode } = require('./order-code');
 const { MIME_BY_EXT, hashOf, sniffImageMime, mediaDir } = require('./media-files');
-const { compressImage } = require('./image-compress');
 
 // ── Shared Storage for Configuration ─────────────────────────────────────────
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -46,17 +45,17 @@ const DEFAULT_CLOUD_SETTINGS = {
 function getCloudConfig() {
   const saved = store.get('cloudSettings');
   return {
-    supabaseUrl: (saved && typeof saved.supabaseUrl === 'string' && saved.supabaseUrl.trim()) 
-      ? saved.supabaseUrl.trim() 
+    supabaseUrl: (saved && typeof saved.supabaseUrl === 'string' && saved.supabaseUrl.trim())
+      ? saved.supabaseUrl.trim()
       : DEFAULT_CLOUD_SETTINGS.supabaseUrl,
-    supabaseAnonKey: (saved && typeof saved.supabaseAnonKey === 'string' && saved.supabaseAnonKey.trim()) 
-      ? saved.supabaseAnonKey.trim() 
+    supabaseAnonKey: (saved && typeof saved.supabaseAnonKey === 'string' && saved.supabaseAnonKey.trim())
+      ? saved.supabaseAnonKey.trim()
       : DEFAULT_CLOUD_SETTINGS.supabaseAnonKey,
-    supabaseServiceKey: (saved && typeof saved.supabaseServiceKey === 'string' && saved.supabaseServiceKey.trim()) 
-      ? saved.supabaseServiceKey.trim() 
+    supabaseServiceKey: (saved && typeof saved.supabaseServiceKey === 'string' && saved.supabaseServiceKey.trim())
+      ? saved.supabaseServiceKey.trim()
       : DEFAULT_CLOUD_SETTINGS.supabaseServiceKey,
-    websiteUrl: (saved && typeof saved.websiteUrl === 'string' && saved.websiteUrl.trim()) 
-      ? saved.websiteUrl.trim() 
+    websiteUrl: (saved && typeof saved.websiteUrl === 'string' && saved.websiteUrl.trim())
+      ? saved.websiteUrl.trim()
       : DEFAULT_CLOUD_SETTINGS.websiteUrl,
   };
 }
@@ -129,12 +128,12 @@ const supabase = new Proxy({}, {
       }
       if (prop === 'channel') {
         return () => ({
-          on: function() { return this; },
+          on: function () { return this; },
           subscribe: () => ({})
         });
       }
       if (prop === 'removeChannel') {
-        return () => {};
+        return () => { };
       }
       return undefined;
     }
@@ -253,7 +252,7 @@ function toCloudProduct(p, imageUrl = null) {
     try {
       const parsed = JSON.parse(finalImageUrl);
       if (parsed.main) cloudPhotoPath = parsed.main;
-    } catch {}
+    } catch { }
   } else if (finalImageUrl && typeof finalImageUrl === 'string' && (finalImageUrl.startsWith('http://') || finalImageUrl.startsWith('https://'))) {
     cloudPhotoPath = finalImageUrl;
   }
@@ -348,14 +347,12 @@ async function uploadProductPhoto(productId, localFilePath) {
     const existingUrl = await publicUrlIfExists(fileName);
     if (existingUrl) return existingUrl;
 
-    const uploadBuffer = await compressImage(fileBuffer, contentType);
-
     let lastError = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const { error: uploadError } = await supabase.storage
           .from(BUCKET_NAME)
-          .upload(fileName, uploadBuffer, {
+          .upload(fileName, fileBuffer, {
             contentType,
             upsert: true
           });
@@ -421,7 +418,7 @@ async function uploadMediaFile(productId, fileName) {
     const contentType = MIME_BY_EXT[path.extname(fileName).toLowerCase()] || 'application/octet-stream';
     const { error } = await supabase.storage
       .from(BUCKET_NAME)
-      .upload(objectPath, await compressImage(fs.readFileSync(localPath), contentType), { contentType, upsert: true, cacheControl: '31536000' });
+      .upload(objectPath, fs.readFileSync(localPath), { contentType, upsert: true, cacheControl: '31536000' });
     if (error) {
       // Typical causes: the bucket's file-size limit or allowed MIME types (videos)
       console.warn(`[CLOUD-SYNC] Media upload failed for ${objectPath}: ${error.message}`);
@@ -462,13 +459,13 @@ async function removeCloudMedia(urls) {
 // One row per kind+key, so repeated failures for the same thing don't pile up.
 
 const MAX_ATTEMPTS = 40; // with backoff capped at 1 h that is well over a day of retrying
-let saveAfterQueue = () => {};
+let saveAfterQueue = () => { };
 let uploadFailures = 0;
 const cloudStatus = { online: null, lastCheckAt: null, lastOnlineAt: null, lastError: null };
 
 /** main.js passes saveDatabase so queue changes made in the background are written to disk */
 function setCloudQueueSaver(fn) {
-  if (typeof fn !== 'function') { saveAfterQueue = () => {}; return; }
+  if (typeof fn !== 'function') { saveAfterQueue = () => { }; return; }
   // Debounced: a failed push of many item codes queues them one by one
   let timer = null;
   saveAfterQueue = () => {
@@ -1269,7 +1266,7 @@ function handleStockReservationExpiry(db, order) {
 
 /** Shop alert (email + WhatsApp) when a checkout hold ends without an order being placed */
 function notifyCheckoutEnded(order) {
-  sendCheckoutExpiredEmail(order).catch(() => {});
+  sendCheckoutExpiredEmail(order).catch(() => { });
   sendShopWhatsapp(store,
     `⏰ *Checkout ended — ${order.order_number}*\n` +
     `${order.customer_name || 'The customer'} didn't place the order within 20 minutes. The held items are back in stock.`,
@@ -1459,7 +1456,7 @@ function processWebOrderToSale(db, order) {
   // If order was previously in temporary reservation, mark it confirmed
   try {
     db.run("UPDATE stock_reservations SET status = 'confirmed' WHERE web_order_number = ?", [order.order_number]);
-  } catch (_) {}
+  } catch (_) { }
 
   // 1. Prevent duplicate invoices
   try {
@@ -1608,7 +1605,7 @@ function processWebOrderToSale(db, order) {
   const siCols = db.exec("PRAGMA table_info(sale_items);");
   const siHasPhoto = Array.isArray(siCols) && siCols.length > 0 && siCols[0].values.some(r => r[1] === 'photo_path');
   if (!siHasPhoto) {
-    try { db.run("ALTER TABLE sale_items ADD COLUMN photo_path TEXT;"); } catch (e) {}
+    try { db.run("ALTER TABLE sale_items ADD COLUMN photo_path TEXT;"); } catch (e) { }
   }
 
   // 7. Insert items into sale_items (AUTOMATICALLY DEDUCTS LIVE STOCK)
@@ -1819,7 +1816,7 @@ function startRealtimeOrderListener(db, onNewOrderReceived) {
   if (realtimeChannel) {
     try {
       client.removeChannel(realtimeChannel);
-    } catch (_) {}
+    } catch (_) { }
   }
 
   realtimeChannel = client
@@ -1870,14 +1867,14 @@ async function testCloudConnection(customConfig) {
     try {
       const { error: oErr } = await testClient.from('web_orders').select('id').limit(1);
       webOrdersOk = !oErr;
-    } catch (_) {}
+    } catch (_) { }
 
     // 3. Test storage bucket
     let bucketFound = false;
     try {
       const { data: buckets } = await testClient.storage.listBuckets();
       bucketFound = Array.isArray(buckets) && buckets.some(b => b.name === BUCKET_NAME);
-    } catch (_) {}
+    } catch (_) { }
 
     const latency = Date.now() - startTime;
     return {
@@ -1902,7 +1899,7 @@ function reloadCloudSettings(db, onNewOrderReceived) {
   if (realtimeChannel && currentClient) {
     try {
       currentClient.removeChannel(realtimeChannel);
-    } catch (_) {}
+    } catch (_) { }
     realtimeChannel = null;
   }
   currentClient = null;
@@ -1935,7 +1932,7 @@ async function fetchWebOrderReceipt(db, webOrderNumber, saleId) {
             if (m) return { success: true, receiptUrl: m[1].trim() };
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // 2. Fetch from Supabase
@@ -1969,7 +1966,7 @@ async function fetchWebOrderReceipt(db, webOrderNumber, saleId) {
           } else if (webOrderNumber) {
             db.run(`UPDATE sales SET receipt_url = ? WHERE web_order_number = ?`, [cloudReceiptUrl, webOrderNumber]);
           }
-        } catch (_) {}
+        } catch (_) { }
       }
       return { success: true, receiptUrl: cloudReceiptUrl };
     }
