@@ -1,5 +1,6 @@
 'use client';
 
+import { compressImage } from '@/lib/compress-image';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -199,7 +200,7 @@ export default function CheckoutPage() {
     setIsUploadingReceipt(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', await compressImage(file));
       fd.append('orderRef', formValues.phone ? formValues.phone.slice(-4) : 'web');
       const res = await fetch('/api/upload-receipt', {
         method: 'POST',

@@ -233,6 +233,17 @@ function UserManagement({ currentUser }) {
         }
     };
 
+    const handleFaceRequired = async (required) => {
+        const result = await ipcRenderer.invoke('set-face-required', { userId: editingUser.id, required, actorUserId: currentUser.id });
+        if (result.success) {
+            setEditingUser(prev => prev ? { ...prev, face_required: required ? 1 : 0 } : prev);
+            setMessage({ type: 'success', text: required ? 'Face is now required after the password.' : 'Face is no longer required.' });
+            loadUsers();
+        } else {
+            setMessage({ type: 'error', text: result.error });
+        }
+    };
+
     const handleRemoveFace = async (user) => {
         if (!window.confirm(`Remove Face Login scan for "${user.username}"?`)) return;
         try {
@@ -244,7 +255,7 @@ function UserManagement({ currentUser }) {
                 setMessage({ type: 'success', text: `Face scan removed for "${user.username}".` });
                 await loadUsers();
                 if (editingUser && editingUser.id === user.id) {
-                    setEditingUser(prev => prev ? { ...prev, face_enabled: 0, face_updated_at: null } : prev);
+                    setEditingUser(prev => prev ? { ...prev, face_enabled: 0, face_required: 0, face_updated_at: null } : prev);
                 }
             } else {
                 setMessage({ type: 'error', text: result.error || 'Failed to remove face scan.' });
@@ -384,9 +395,18 @@ function UserManagement({ currentUser }) {
                                 <h4>Facial Recognition Login</h4>
                                 <p style={{ fontSize: '12px', opacity: 0.75, margin: '0 0 10px' }}>
                                     {editingUser.face_enabled
-                                        ? `Enrolled${editingUser.face_updated_at ? ` (${new Date(editingUser.face_updated_at).toLocaleDateString()})` : ''}. Face login bypasses 2FA and uses a blink check for anti-spoofing.`
+                                        ? `Enrolled${editingUser.face_updated_at ? ` (${new Date(editingUser.face_updated_at).toLocaleDateString()})` : ''}. Uses a blink check against photos.`
                                         : 'Not enrolled yet. Only administrators can enroll or remove face scans.'}
                                 </p>
+                                <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={!!editingUser.face_required}
+                                        disabled={!editingUser.face_enabled}
+                                        onChange={(e) => handleFaceRequired(e.target.checked)}
+                                    />
+                                    Require face after entering password
+                                </label>
                                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                                     <button
                                         type="button"

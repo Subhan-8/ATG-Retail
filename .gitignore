@@ -41,3 +41,5 @@ out/
 scratch/
 web_old/
 tmp_*
+
+storage-backup/

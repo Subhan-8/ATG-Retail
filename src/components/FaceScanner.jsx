@@ -67,6 +67,7 @@ function FaceScanner({
   targetLabel = '',
   externalError = '',
   resetKey = 0,
+  cancelLabel = 'Use Password Instead',
 }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -491,7 +492,7 @@ function FaceScanner({
           </button>
         )}
         <button type="button" className="face-btn face-btn-cancel" onClick={onCancel}>
-          {mode === 'login' ? 'Use Password Instead' : 'Cancel'}
+          {mode === 'login' ? cancelLabel : 'Cancel'}
         </button>
       </div>
     </div>

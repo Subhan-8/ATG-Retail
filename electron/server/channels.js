@@ -43,6 +43,7 @@ const WRITE_EVENTS = {
   'delete-user': ['users'],
   'enroll-face': ['users'],
   'remove-face': ['users'],
+  'set-face-required': ['users'],
   'save-bank-account': ['accounts'],
   'update-bank-account': ['accounts'],
   'delete-bank-account': ['accounts'],

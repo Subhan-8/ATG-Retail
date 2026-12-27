@@ -21,7 +21,7 @@ function LoginPage({ onLoginSuccess }) {
   const [showFaceLogin, setShowFaceLogin] = useState(false);
   const [faceLoginError, setFaceLoginError] = useState('');
   const [faceResetKey, setFaceResetKey] = useState(0);
-  const [hasFaceUsers, setHasFaceUsers] = useState(false);
+  const [faceUserId, setFaceUserId] = useState(null); // set while face is required after password
   const passwordRef = useRef(null);
   const codeRef = useRef(null);
 
@@ -55,20 +55,60 @@ function LoginPage({ onLoginSuccess }) {
     });
 
     ipcRenderer.invoke('check-any-face-users').then(has => {
-      setHasFaceUsers(!!has);
       if (has) {
         // Silently preload models in the background so "Login with Face" opens instantaneously
         preloadFaceModels().catch(() => {});
       }
-    }).catch(() => {
-      setHasFaceUsers(false);
-    });
+    }).catch(() => {});
   }, [networkMode]);
+
+  // Ctrl+Shift+F: face-only login, administrators only (deliberately no button)
+  React.useEffect(() => {
+    const onKey = async (e) => {
+      if (!(e.ctrlKey && e.shiftKey && e.code === 'KeyF')) return;
+      e.preventDefault();
+      if (isRegistering || twoFA || faceUserId || showSettings) return;
+      const has = await ipcRenderer.invoke('check-any-face-users').catch(() => false);
+      if (!has) return;
+      setMessage('');
+      setFaceLoginError('');
+      setFaceResetKey(k => k + 1);
+      setShowFaceLogin(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isRegistering, twoFA, faceUserId, showSettings]);
+
+  const askForFace = (userId) => {
+    setTwoFA(null);
+    setCode('');
+    setMessage('');
+    setFaceLoginError('');
+    setFaceResetKey(k => k + 1);
+    setFaceUserId(userId);
+    setShowFaceLogin(true);
+    setIsLoading(false);
+  };
+
+  const closeFace = () => {
+    setShowFaceLogin(false);
+    setFaceUserId(null);
+    setFaceLoginError('');
+    setPassword('');
+    setIsLoading(false);
+  };
 
   const handleFaceDescriptor = useCallback(async (descriptor) => {
     setFaceLoginError('');
     try {
-      const result = await ipcRenderer.invoke('face-login', { descriptor });
+      const result = faceUserId
+        ? await ipcRenderer.invoke('verify-face', { userId: faceUserId, descriptor })
+        : await ipcRenderer.invoke('face-login', { descriptor });
+      if (result.restart) {
+        closeFace();
+        setMessage(`❌ ${result.error}`);
+        return;
+      }
       if (result.success) {
         setMessage(`✅ Welcome back, ${result.username}!`);
         setShowFaceLogin(false);
@@ -86,7 +126,7 @@ function LoginPage({ onLoginSuccess }) {
         setFaceResetKey(k => k + 1);
       }, 1500);
     }
-  }, [networkMode, onLoginSuccess]);
+  }, [networkMode, onLoginSuccess, faceUserId]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -98,6 +138,11 @@ function LoginPage({ onLoginSuccess }) {
     setIsLoading(true);
     try {
       const result = await ipcRenderer.invoke('login', { username, password });
+
+      if (result.requiresFace) {
+        askForFace(result.userId);
+        return;
+      }
 
       if (result.requires2FA) {
         setTwoFA({ userId: result.userId, maskedContact: result.maskedContact });
@@ -133,6 +178,11 @@ function LoginPage({ onLoginSuccess }) {
     setIsLoading(true);
     try {
       const result = await ipcRenderer.invoke('verify-2fa', { userId: twoFA.userId, code });
+
+      if (result.requiresFace) {
+        askForFace(result.userId);
+        return;
+      }
 
       if (result.success) {
         setMessage('✅ Login successful!');
@@ -296,10 +346,8 @@ function LoginPage({ onLoginSuccess }) {
             externalError={faceLoginError}
             resetKey={faceResetKey}
             onMatchDescriptor={handleFaceDescriptor}
-            onCancel={() => {
-              setShowFaceLogin(false);
-              setFaceLoginError('');
-            }}
+            cancelLabel={faceUserId ? 'Cancel' : 'Use Password Instead'}
+            onCancel={closeFace}
           />
         ) : twoFA ? (
           <form onSubmit={handleVerifyCode} className="login-form">
@@ -410,21 +458,6 @@ function LoginPage({ onLoginSuccess }) {
             {isLoading ? 'Loading...' : isRegistering ? 'Create Account' : 'Login'}
           </button>
 
-          {!isRegistering && hasFaceUsers && (
-            <button
-              type="button"
-              className="btn-face-login"
-              disabled={isLoading}
-              onClick={() => {
-                setMessage('');
-                setFaceLoginError('');
-                setFaceResetKey(k => k + 1);
-                setShowFaceLogin(true);
-              }}
-            >
-              <span>📷</span> Login with Face
-            </button>
-          )}
         </form>
         )}
 

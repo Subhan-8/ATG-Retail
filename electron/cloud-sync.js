@@ -26,6 +26,7 @@ const { sendShopWhatsapp, rs } = require('./shop-alerts');
 const nodemailer = require('nodemailer');
 const { generateOrderCode } = require('./order-code');
 const { MIME_BY_EXT, hashOf, sniffImageMime, mediaDir } = require('./media-files');
+const { compressImage } = require('./image-compress');
 
 // ── Shared Storage for Configuration ─────────────────────────────────────────
 const sharedDataDir = path.join(process.env.ALLUSERSPROFILE || 'C:\\ProgramData', 'al-touheed-garments');
@@ -347,12 +348,14 @@ async function uploadProductPhoto(productId, localFilePath) {
     const existingUrl = await publicUrlIfExists(fileName);
     if (existingUrl) return existingUrl;
 
+    const uploadBuffer = await compressImage(fileBuffer, contentType);
+
     let lastError = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const { error: uploadError } = await supabase.storage
           .from(BUCKET_NAME)
-          .upload(fileName, fileBuffer, {
+          .upload(fileName, uploadBuffer, {
             contentType,
             upsert: true
           });
@@ -418,7 +421,7 @@ async function uploadMediaFile(productId, fileName) {
     const contentType = MIME_BY_EXT[path.extname(fileName).toLowerCase()] || 'application/octet-stream';
     const { error } = await supabase.storage
       .from(BUCKET_NAME)
-      .upload(objectPath, fs.readFileSync(localPath), { contentType, upsert: true, cacheControl: '31536000' });
+      .upload(objectPath, await compressImage(fs.readFileSync(localPath), contentType), { contentType, upsert: true, cacheControl: '31536000' });
     if (error) {
       // Typical causes: the bucket's file-size limit or allowed MIME types (videos)
       console.warn(`[CLOUD-SYNC] Media upload failed for ${objectPath}: ${error.message}`);

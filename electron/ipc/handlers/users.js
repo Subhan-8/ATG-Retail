@@ -238,7 +238,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
   
       // No 2FA -> log in directly
       if (!twoFactorEnabled || (!tfEmail && !tfPhone)) {
-        return payload;
+        return finishLogin(userId, payload);
       }
   
       // 2FA enabled -> generate, store and send a one-time code to every channel
@@ -283,7 +283,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
   
       const payload = entry.payload;
       pending2FA.delete(userId);
-      return payload;
+      return finishLogin(userId, payload);
     } catch (error) {
       return { success: false, error: error.message };
     }
@@ -323,7 +323,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
   // User Management Handlers
   ipcMain.handle('get-users', async () => {
     try {
-      const result = db.exec('SELECT id, username, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone, face_enabled, face_updated_at, created_at FROM users ORDER BY id ASC');
+      const result = db.exec('SELECT id, username, role, permissions, two_factor_enabled, two_factor_email, two_factor_phone, face_enabled, face_required, face_updated_at, created_at FROM users ORDER BY id ASC');
       if (result.length === 0) return [];
   
       const columns = result[0].columns;
@@ -435,11 +435,107 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
 
   ipcMain.handle('check-any-face-users', async () => {
     try {
-      const result = db.exec('SELECT COUNT(*) FROM users WHERE face_enabled = 1 AND IFNULL(face_descriptors, \'[]\') <> \'[]\'');
+      const result = db.exec('SELECT COUNT(*) FROM users WHERE role = \'admin\' AND IFNULL(face_required, 0) = 0 AND face_enabled = 1 AND IFNULL(face_descriptors, \'[]\') <> \'[]\'');
       return result.length > 0 && result[0].values[0][0] > 0;
     } catch (error) {
       console.error('Error checking face users:', error);
       return false;
+    }
+  });
+
+  function saveFace(userId, descriptors) {
+    const validDescriptors = parseFaceDescriptors(descriptors);
+    if (validDescriptors.length === 0) {
+      return { success: false, error: 'No valid face descriptors received. Please try scanning again.' };
+    }
+
+    // Confirm target user exists
+    const targetRes = db.exec('SELECT id, username FROM users WHERE id = ?', [userId]);
+    if (targetRes.length === 0 || targetRes[0].values.length === 0) {
+      return { success: false, error: 'User not found.' };
+    }
+
+    // Check that this face is not already enrolled under a different user
+    const existing = db.exec('SELECT id, username, face_descriptors FROM users WHERE face_enabled = 1 AND id <> ?', [userId]);
+    if (existing.length > 0 && existing[0].values.length > 0) {
+      for (const row of existing[0].values) {
+        const [, otherUsername, otherRaw] = row;
+        const otherDescriptors = parseFaceDescriptors(otherRaw);
+        for (const candidate of validDescriptors) {
+          for (const saved of otherDescriptors) {
+            const dist = euclideanDistance(candidate, saved);
+            if (dist < FACE_MATCH_THRESHOLD) {
+              return {
+                success: false,
+                error: `This face is already registered to user "${otherUsername}".`
+              };
+            }
+          }
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    db.run(
+      'UPDATE users SET face_enabled = 1, face_descriptors = ?, face_updated_at = ? WHERE id = ?',
+      [JSON.stringify(validDescriptors), now, userId]
+    );
+    saveDatabase();
+    console.log(`[FACE] Enrolled ${validDescriptors.length} sample(s) for user ID ${userId}`);
+    return { success: true, sampleCount: validDescriptors.length, updatedAt: now };
+  }
+
+  // Admin-only: ask for this user's face after their password (like 2FA)
+  ipcMain.handle('set-face-required', async (event, { userId, required, actorUserId }) => {
+    try {
+      if (!isAdminUser(actorUserId)) {
+        return { success: false, error: 'Only administrators can change this.' };
+      }
+      if (required) {
+        const res = db.exec('SELECT face_enabled, role FROM users WHERE id = ?', [userId]);
+        const [enrolled, role] = res[0]?.values[0] || [];
+        if (!enrolled) return { success: false, error: 'Enroll this user\'s face first.' };
+        // Keep one admin who can get in without a camera
+        const others = db.exec("SELECT COUNT(*) FROM users WHERE role = 'admin' AND IFNULL(face_required, 0) = 0 AND id <> ?", [userId]);
+        if (role === 'admin' && !others[0].values[0][0]) {
+          return { success: false, error: 'At least one admin must be able to log in without a face scan (in case the camera fails).' };
+        }
+      }
+      db.run('UPDATE users SET face_required = ? WHERE id = ?', [required ? 1 : 0, userId]);
+      saveDatabase();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  const pendingFace = new Map(); // userId -> { payload, expiresAt, attempts }
+
+  // Called once the password (and 2FA, if on) has passed
+  function finishLogin(userId, payload) {
+    const res = db.exec('SELECT face_required FROM users WHERE id = ?', [userId]);
+    if (!res[0]?.values[0]?.[0]) return payload;
+    pendingFace.set(userId, { payload, expiresAt: Date.now() + TWOFA_TTL_MS, attempts: 0 });
+    return { success: true, requiresFace: true, userId };
+  }
+
+  ipcMain.handle('verify-face', async (event, { userId, descriptor }) => {
+    try {
+      const entry = pendingFace.get(userId);
+      entry && (entry.attempts += 1);
+      if (!entry || Date.now() > entry.expiresAt || entry.attempts > TWOFA_MAX_ATTEMPTS) {
+        pendingFace.delete(userId);
+        return { success: false, restart: true, error: 'Face check expired or failed too many times. Please log in again.' };
+      }
+      const res = db.exec('SELECT face_descriptors FROM users WHERE id = ?', [userId]);
+      const saved = parseFaceDescriptors(res[0]?.values[0]?.[0]);
+      if (!saved.some((d) => euclideanDistance(descriptor, d) <= FACE_MATCH_THRESHOLD)) {
+        return { success: false, error: 'Face does not match this account.' };
+      }
+      pendingFace.delete(userId);
+      return entry.payload;
+    } catch (error) {
+      return { success: false, error: error.message };
     }
   });
 
@@ -452,45 +548,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
         return { success: false, error: 'User ID is required.' };
       }
 
-      const validDescriptors = parseFaceDescriptors(descriptors);
-      if (validDescriptors.length === 0) {
-        return { success: false, error: 'No valid face descriptors received. Please try scanning again.' };
-      }
-
-      // Confirm target user exists
-      const targetRes = db.exec('SELECT id, username FROM users WHERE id = ?', [userId]);
-      if (targetRes.length === 0 || targetRes[0].values.length === 0) {
-        return { success: false, error: 'User not found.' };
-      }
-
-      // Check that this face is not already enrolled under a different user
-      const existing = db.exec('SELECT id, username, face_descriptors FROM users WHERE face_enabled = 1 AND id <> ?', [userId]);
-      if (existing.length > 0 && existing[0].values.length > 0) {
-        for (const row of existing[0].values) {
-          const [, otherUsername, otherRaw] = row;
-          const otherDescriptors = parseFaceDescriptors(otherRaw);
-          for (const candidate of validDescriptors) {
-            for (const saved of otherDescriptors) {
-              const dist = euclideanDistance(candidate, saved);
-              if (dist < FACE_MATCH_THRESHOLD) {
-                return {
-                  success: false,
-                  error: `This face is already registered to user "${otherUsername}".`
-                };
-              }
-            }
-          }
-        }
-      }
-
-      const now = new Date().toISOString();
-      db.run(
-        'UPDATE users SET face_enabled = 1, face_descriptors = ?, face_updated_at = ? WHERE id = ?',
-        [JSON.stringify(validDescriptors), now, userId]
-      );
-      saveDatabase();
-      console.log(`[FACE] Enrolled ${validDescriptors.length} sample(s) for user ID ${userId}`);
-      return { success: true, sampleCount: validDescriptors.length, updatedAt: now };
+      return saveFace(userId, descriptors);
     } catch (error) {
       console.error('[FACE] Enroll error:', error);
       return { success: false, error: error.message };
@@ -506,7 +564,7 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
         return { success: false, error: 'User ID is required.' };
       }
       db.run(
-        "UPDATE users SET face_enabled = 0, face_descriptors = '[]', face_updated_at = NULL WHERE id = ?",
+        "UPDATE users SET face_enabled = 0, face_descriptors = '[]', face_required = 0, face_updated_at = NULL WHERE id = ?",
         [userId]
       );
       saveDatabase();
@@ -527,10 +585,10 @@ module.exports = function registerUsersHandlers(ipcMain, db, saveDatabase, store
       }
 
       const result = db.exec(
-        'SELECT id, username, role, permissions, face_descriptors FROM users WHERE face_enabled = 1'
+        "SELECT id, username, role, permissions, face_descriptors FROM users WHERE role = 'admin' AND IFNULL(face_required, 0) = 0 AND face_enabled = 1"
       );
       if (result.length === 0 || result[0].values.length === 0) {
-        return { success: false, error: 'No users have Face Login enrolled yet.' };
+        return { success: false, error: 'No administrator has Face Login set up.' };
       }
 
       let bestMatch = null;
