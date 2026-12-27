@@ -33,6 +33,7 @@ const DEFAULTS = {
   storeEmail: '',
   storeInstagram: '',
   storeFacebook: '',
+  comingSoonMode: false,
 };
 
 export default function StoreSettings({ onBack }) {
@@ -131,6 +132,7 @@ export default function StoreSettings({ onBack }) {
     { id: 'delivery', icon: '🚚', label: 'Delivery' },
     { id: 'bank', icon: '🏦', label: 'Bank Account' },
     { id: 'store', icon: '🏪', label: 'Store Info' },
+    { id: 'website', icon: '🚧', label: 'Website Status', badge: form.comingSoonMode ? 'ON' : null },
     { id: 'print', icon: '🖨️', label: 'Print & Invoices' },
   ];
 
@@ -165,7 +167,9 @@ export default function StoreSettings({ onBack }) {
         <div className="ss-sidebar">
           {sections.map(s => (
             <button key={s.id} className={'ss-section-btn' + (activeSection === s.id ? ' active' : '')} onClick={() => setActiveSection(s.id)}>
-              <span>{s.icon}</span><span>{s.label}</span>
+              <span>{s.icon}</span>
+              <span>{s.label}</span>
+              {s.badge && <span className="ss-nav-badge">{s.badge}</span>}
             </button>
           ))}
         </div>
@@ -294,6 +298,56 @@ export default function StoreSettings({ onBack }) {
                   <div className="ss-field"><label>Facebook Page URL</label><input type="text" value={form.storeFacebook} onChange={e => handleChange('storeFacebook', e.target.value)} className="ss-input" placeholder="https://facebook.com/..." /></div>
                 </div>
                 <div className="ss-info-box"><span>💡</span><div><strong>Tip:</strong> Store name, phone and address also update your thermal receipt header automatically — no need to change Receipt Settings separately.</div></div>
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'website' && (
+            <div className="ss-section">
+              <div className="ss-section-head">
+                <span>🚧</span>
+                <div>
+                  <h3>Website Status (Coming Soon Mode)</h3>
+                  <p>Temporarily hide your entire online store and show only a &ldquo;Coming Soon — Try again later&rdquo; page to visitors.</p>
+                </div>
+              </div>
+              <div className="ss-fields">
+                <label className={'ss-toggle-card' + (form.comingSoonMode ? ' is-on' : '')}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.comingSoonMode)}
+                    onChange={e => handleChange('comingSoonMode', e.target.checked)}
+                  />
+                  <div className="ss-toggle-copy">
+                    <strong>Show &ldquo;Coming Soon&rdquo; page</strong>
+                    <span>
+                      {form.comingSoonMode
+                        ? 'ON — Only "Coming Soon — Try again later" is shown on the website. Remember to click "Save & Sync to Web".'
+                        : 'OFF — Your normal online store is live and visible to customers.'}
+                    </span>
+                  </div>
+                  <span className={'ss-toggle-pill' + (form.comingSoonMode ? ' is-on' : '')}>
+                    {form.comingSoonMode ? 'COMING SOON' : 'LIVE'}
+                  </span>
+                </label>
+
+                {form.comingSoonMode && (
+                  <div className="ss-coming-soon-preview">
+                    <div className="ss-preview-title">Visitor Preview</div>
+                    <div className="ss-cs-box">
+                      <div className="ss-cs-brand">{form.storeName || 'Al-Touheed Garments'}</div>
+                      <div className="ss-cs-title">Coming Soon</div>
+                      <div className="ss-cs-sub">Try again later</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="ss-info-box">
+                  <span>💡</span>
+                  <div>
+                    <strong>How it works:</strong> After toggling this setting, click <strong>Save &amp; Sync to Web</strong> in the top-right corner. The website updates on the next page load with no rebuild required.
+                  </div>
+                </div>
               </div>
             </div>
           )}

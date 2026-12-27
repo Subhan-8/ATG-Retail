@@ -1,4 +1,4 @@
-﻿import type { CityDeliveryRule } from '@/lib/delivery';
+import type { CityDeliveryRule } from '@/lib/delivery';
 
 /**
  * Fetches store settings from the API (populated by the desktop app via Supabase).
@@ -25,6 +25,7 @@ export interface StoreSettings {
   store_email: string;
   store_instagram: string;
   store_facebook: string;
+  coming_soon_mode: boolean;
 }
 
 // Bank and contact details are intentionally blank: they must come from the desktop app's
@@ -48,6 +49,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   store_email: '',
   store_instagram: '',
   store_facebook: '',
+  coming_soon_mode: false,
 };
 
 let _cached: StoreSettings | null = null;
@@ -78,5 +80,41 @@ export async function getStoreSettings(): Promise<StoreSettings> {
   } catch (err) {
     console.warn('[store-settings] Could not fetch, using defaults:', err);
     return DEFAULT_STORE_SETTINGS;
+  }
+}
+
+/**
+ * Uncached server-side check for temporary Coming Soon / maintenance mode.
+ * Reads directly from Supabase so toggling the switch in the desktop app
+ * takes effect on the very next page load without waiting for a cache TTL.
+ */
+export async function getComingSoonState(): Promise<{ enabled: boolean; storeName: string }> {
+  const fallback = { enabled: false, storeName: DEFAULT_STORE_SETTINGS.store_name };
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseKey) return fallback;
+
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/store_settings?select=coming_soon_mode,store_name&id=eq.1&limit=1`,
+      {
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+        },
+        cache: 'no-store',
+      }
+    );
+    if (!res.ok) return fallback;
+    const rows = await res.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return fallback;
+    return {
+      enabled: Boolean(row.coming_soon_mode),
+      storeName: row.store_name || DEFAULT_STORE_SETTINGS.store_name,
+    };
+  } catch {
+    return fallback;
   }
 }

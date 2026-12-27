@@ -1,4 +1,4 @@
-﻿/* ── StoreSettings.css ── */
+/* ── StoreSettings.css ── */
 .ss-page { display: flex; flex-direction: column; height: 100%; background: #f8f9fa; font-family: 'Segoe UI', sans-serif; }
 
 .ss-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 16px; color: #6b7280; }
@@ -84,3 +84,21 @@
 .ss-add-city { align-self: flex-start; background: #fff; border: 1px dashed #a78bfa; color: #6d28d9; border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .ss-add-city:hover:not(:disabled) { background: #f5f3ff; }
 .ss-add-city:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Website Status / Coming Soon mode */
+.ss-nav-badge { margin-left: auto; background: #fef3c7; color: #b45309; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; letter-spacing: 0.3px; }
+.ss-toggle-card { display: flex; align-items: center; gap: 14px; background: #fff; border: 1.5px solid #e5e7eb; border-radius: 12px; padding: 16px 18px; cursor: pointer; transition: all 0.15s; }
+.ss-toggle-card:hover { border-color: #c4b5fd; }
+.ss-toggle-card.is-on { background: #fffbeb; border-color: #f59e0b; }
+.ss-toggle-card input[type="checkbox"] { width: 18px; height: 18px; accent-color: #d97706; flex-shrink: 0; cursor: pointer; }
+.ss-toggle-copy { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.ss-toggle-copy strong { font-size: 14px; color: #111827; }
+.ss-toggle-copy span { font-size: 12px; color: #6b7280; line-height: 1.4; }
+.ss-toggle-card.is-on .ss-toggle-copy span { color: #92400e; }
+.ss-toggle-pill { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #d1fae5; color: #065f46; white-space: nowrap; }
+.ss-toggle-pill.is-on { background: #fef3c7; color: #b45309; }
+.ss-coming-soon-preview { background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 10px; padding: 16px; }
+.ss-cs-box { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 28px 20px; text-align: center; }
+.ss-cs-brand { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.5px; color: #6b7280; }
+.ss-cs-title { font-size: 22px; font-weight: 700; color: #111827; margin-top: 8px; }
+.ss-cs-sub { font-size: 14px; color: #6b7280; margin-top: 4px; }

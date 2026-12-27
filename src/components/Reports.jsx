@@ -264,6 +264,7 @@ function Reports({ currentUser, isActive }) {
                     /* Invoice Summary print: shrink the table to its content so the columns sit
                        close together (no full-width spread) and compact the rows so more fit per
                        page. !important overrides the on-screen inline padding/width. */
+                    .invoice-summary-date { font-size: 18px !important; }
                     .invoice-summary-table { width: auto !important; }
                     .invoice-summary-table th, .invoice-summary-table td { padding: 0 40px 0 0 !important; white-space: nowrap; font-size: 15px !important; line-height: 1.25 !important; }
                     /* Date separator row carries the date + that date's returns, in a larger font. */
@@ -789,7 +790,7 @@ function Reports({ currentUser, isActive }) {
                     <div ref={printRef} style={{ padding: '20px', background: 'white', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
                         <div className="header" style={{ display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: '20px', marginBottom: '12px', borderBottom: '2px solid #ccc', paddingBottom: '8px' }}>
                             <h2 style={{ fontSize: '18px', margin: 0 }}>Invoice Summary</h2>
-                            <div style={{ color: '#555' }}>Date: {startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</div>
+                            <div className="invoice-summary-date" style={{ color: '#555', fontSize: '18px' }}>Date: {startDate === endDate ? reformatDateDisplay(startDate) : `${reformatDateDisplay(startDate)} to ${reformatDateDisplay(endDate)}`}</div>
                         </div>
 
                         <div style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '15px', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px' }}>

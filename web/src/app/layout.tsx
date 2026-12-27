@@ -12,6 +12,10 @@ import { AutoSearchLauncher } from '@/components/common/AutoSearchLauncher';
 import { TouchFeedbackInit } from '@/components/common/TouchFeedbackInit';
 import { NavigationProgressBar } from '@/components/common/NavigationProgressBar';
 import { LiveStockSync } from '@/components/common/LiveStockSync';
+import { ComingSoonPage } from '@/components/common/ComingSoonPage';
+import { getComingSoonState } from '@/lib/store-settings';
+
+export const dynamic = 'force-dynamic';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -37,29 +41,37 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const comingSoon = await getComingSoonState();
+
   return (
     <html lang="en" className={inter.variable}>
       <body className="min-h-screen flex flex-col font-sans bg-canvas text-ink selection:bg-ink selection:text-white">
-        <Suspense fallback={null}>
-          <NavigationProgressBar />
-        </Suspense>
-        <Header />
-        <TouchFeedbackInit />
-        
-        <main className="flex-1">{children}</main>
+        {comingSoon.enabled ? (
+          <ComingSoonPage storeName={comingSoon.storeName} />
+        ) : (
+          <>
+            <Suspense fallback={null}>
+              <NavigationProgressBar />
+            </Suspense>
+            <Header />
+            <TouchFeedbackInit />
 
-        <Footer />
-        <MobileBottomNav />
-        <CartDrawer />
-        <SearchModal />
-        <AutoSearchModal />
-        <AutoSearchLauncher />
-        <LiveStockSync />
+            <main className="flex-1">{children}</main>
+
+            <Footer />
+            <MobileBottomNav />
+            <CartDrawer />
+            <SearchModal />
+            <AutoSearchModal />
+            <AutoSearchLauncher />
+            <LiveStockSync />
+          </>
+        )}
       </body>
     </html>
   );

@@ -742,6 +742,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
     storeEmail: '',
     storeInstagram: '',
     storeFacebook: '',
+    comingSoonMode: false,
   };
 
   // Same shape the website reads (web/src/lib/delivery.ts → normalizeCityRules)
@@ -810,6 +811,7 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
           store_instagram: settings.storeInstagram || '',
           store_facebook: settings.storeFacebook || '',
           city_delivery_rules: normalizeCityRules(settings.cityDeliveryRules),
+          coming_soon_mode: Boolean(settings.comingSoonMode),
           updated_at: new Date().toISOString(),
         };
 
@@ -817,13 +819,31 @@ module.exports = function registerSettingsHandlers(ipcMain, store, reloadCloudSe
           .from('store_settings')
           .upsert(payload, { onConflict: 'id' });
 
-        // city_delivery_rules needs supabase/migrations/city_delivery.sql — save the rest anyway
-        if (error && (error.code === 'PGRST204' || /city_delivery_rules/i.test(error.message || ''))) {
-          const { city_delivery_rules, ...withoutCities } = payload;
-          ({ error } = await supabase.from('store_settings').upsert(withoutCities, { onConflict: 'id' }));
-          if (!error && city_delivery_rules.length) {
-            cloudWarning = 'Saved, but city offers are not on the website yet: run supabase/migrations/city_delivery.sql in the Supabase SQL Editor, then save again.';
+        // Handle optional migration columns gracefully so the rest of store settings still save
+        const missingWarnings = [];
+        let fallbackPayload = { ...payload };
+        for (let attempt = 0; attempt < 2 && error; attempt++) {
+          const msg = error.message || '';
+          if (error.code === 'PGRST204' && /coming_soon_mode/i.test(msg) || /coming_soon_mode/i.test(msg)) {
+            const { coming_soon_mode, ...rest } = fallbackPayload;
+            fallbackPayload = rest;
+            if (coming_soon_mode) {
+              missingWarnings.push('run supabase/migrations/coming_soon.sql to enable Coming Soon mode on the website');
+            }
+            ({ error } = await supabase.from('store_settings').upsert(fallbackPayload, { onConflict: 'id' }));
+          } else if (error.code === 'PGRST204' && /city_delivery_rules/i.test(msg) || /city_delivery_rules/i.test(msg)) {
+            const { city_delivery_rules, ...rest } = fallbackPayload;
+            fallbackPayload = rest;
+            if (city_delivery_rules && city_delivery_rules.length) {
+              missingWarnings.push('run supabase/migrations/city_delivery.sql to sync city offers to the website');
+            }
+            ({ error } = await supabase.from('store_settings').upsert(fallbackPayload, { onConflict: 'id' }));
+          } else {
+            break;
           }
+        }
+        if (!error && missingWarnings.length) {
+          cloudWarning = `Saved, but ${missingWarnings.join(' and ')} in the Supabase SQL Editor, then save again.`;
         }
 
         if (error) {
