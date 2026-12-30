@@ -37,8 +37,8 @@ function Reports({ currentUser, isActive }) {
     const timeFilterMounted = useRef(false);
 
     const timeInputStyle = { padding: '8px 11px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '17px', fontWeight: 700, background: '#fff', color: '#1e293b' };
-    const dateInputStyle = { marginLeft: '6px', padding: '8px 11px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '17px', fontWeight: 700, color: '#1e293b' };
-    const filterLabelStyle = { fontSize: '15px', fontWeight: 700, color: '#334155' };
+    const dateInputStyle = { marginLeft: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, color: '#1e293b' };
+    const filterLabelStyle = { fontSize: '14px', fontWeight: 700, color: '#334155', whiteSpace: 'nowrap' };
 
     const fetchReport = async (silent = false) => {
         // silent = update data in place without flipping `loading`. Used for the
@@ -311,12 +311,12 @@ function Reports({ currentUser, isActive }) {
     }, [isActive, activeTab, dailyReport, printSummaryOnly, handlePrint]);
 
     return (
-        <div className="user-management-container">
+        <div className="user-management-container reports-page">
             <div className="header-row">
                 <h2>📊 Reports</h2>
             </div>
 
-            <div className="tabs-container" style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap' }}>
+            <div className="tabs-container report-tabs">
                 {[
                     { id: 'daily', label: '📋 Daily Report' },
                     { id: 'sales', label: '📈 Sales Summary' },
@@ -337,8 +337,8 @@ function Reports({ currentUser, isActive }) {
             </div>
 
             {activeTab !== 'stock' && activeTab !== 'accounts' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px', padding: '12px', background: '#f3f4f6', borderRadius: '8px' }}>
-                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="report-filters-card">
+                  <div className="report-filters-row">
                     <label style={filterLabelStyle}>From:
                         <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
                             style={dateInputStyle} />
@@ -359,7 +359,7 @@ function Reports({ currentUser, isActive }) {
                             >
                                 {showProfit ? '🟢 Profit ON' : '⚪ Show Profit'}
                             </button>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '13px', cursor: 'pointer', userSelect: 'none' }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '13px', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                                 <input
                                     type="checkbox"
                                     checked={printSummaryOnly}
@@ -371,7 +371,7 @@ function Reports({ currentUser, isActive }) {
                         </>
                     )}
                     {(activeTab === 'daily' || activeTab === 'invoices') && (
-                        <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto' }}>
+                        <button className="btn btn-secondary" onClick={handlePrint} style={{ marginLeft: 'auto', flexShrink: 0 }}>
                             🖨️ Print Report
                         </button>
                     )}

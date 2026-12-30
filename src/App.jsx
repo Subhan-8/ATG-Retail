@@ -23,6 +23,7 @@ import BackupSettings from './components/BackupSettings';
 import NetworkSettings from './components/NetworkSettings';
 import CloudSettings from './components/CloudSettings';
 import StoreSettings from './components/StoreSettings';
+import { version as appVersion } from '../package.json';
 import './App.css';
 
 // Memoized window content to prevent unnecessary re-renders of background tabs
@@ -811,7 +812,7 @@ function App() {
           <button onClick={handleLogout} className="btn-logout">
             🚪 Logout
           </button>
-          <small>v1.2.0</small>
+          <small>v{appVersion}</small>
         </div>
       </aside>
 
